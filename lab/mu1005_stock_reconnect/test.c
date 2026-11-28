@@ -30,5 +30,20 @@ int main(void){
  assert(mu_stock_reconnect_step(&s,1,4006)==0);
  assert(mu_stock_reconnect_step(&s,1,8006)==CP_WCP_WAIT&&f.opens==2);
  assert(mu_stock_reconnect_step(&s,0,8007)==0&&f.cancels==2);
+ /* Confirmed transport re-publication, same already-connected phone:
+  * no new ACL or pairing operation. Only a fresh iAP2 request. */
+ assert(s.resume_generation==7);
+ assert(mu_stock_reconnect_step(&s,0,8008)==CP_WCP_WAIT&&f.opens==2);
+ assert(mu_stock_reconnect_step(&s,1,8009)==0);
+ assert(mu_stock_reconnect_step(&s,1,12009)==CP_WCP_WAIT&&f.opens==3);
+ /* Unknown handoff status cannot enable an automatic retry. */
+ assert(mu_stock_reconnect_step(&s,-1,12010)==0&&f.cancels==3);
+ assert(s.resume_generation==0);
+ assert(mu_stock_reconnect_step(&s,1,12011)==CP_WCP_WAIT&&f.opens==3);
+ /* A new native ACL generation can still start independently. */
+ f.gen=8;
+ assert(mu_stock_reconnect_step(&s,1,12012)==0);
+ assert(mu_stock_reconnect_step(&s,1,16012)==CP_WCP_WAIT&&f.opens==4);
+ puts("R105325_SAME_PAIRED_ACL_IAP2_REPUBLICATION_PASS_FIXTURE_ONLY");
  puts("STOCK_AUTO_ACL_REUSE_USB_HANDOFF_PASS_HOST_FIXTURE");
 }

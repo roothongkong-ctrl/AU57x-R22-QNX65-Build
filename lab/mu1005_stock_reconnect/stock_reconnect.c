@@ -11,8 +11,19 @@ int mu_stock_reconnect_step(MuPairedStart*s,int ready,uint64_t now){
     b->ops.wired_idle_verified(s->ctx)!=1)
   return mu_paired_start_tick(s,now);
  if(ready!=1){
-  if(b->state!=CP_WCP_IDLE&&b->state!=CP_WCP_BLOCKED)
+  if(b->state!=CP_WCP_IDLE&&b->state!=CP_WCP_BLOCKED){
+   uint32_t gen=0;
+   /* A confirmed withdrawal of the iAP2 transport is not an ACL
+    * disconnect. Preserve the current bonded ACL as a retry candidate.
+    * An unknown publication status never grants a fresh retry. The
+    * existing paired-start path checks actual old release, wired idle,
+    * peer generation and absence of a still-connected iAP2 channel. */
+   if(ready==0&&s->snapshot(s->ctx,&gen)==1&&gen&&gen==b->generation)
+    s->resume_generation=gen;
+   else
+    s->resume_generation=0;
    return cp_wcp_bt_abort(b,b->generation,1);
+  }
   return CP_WCP_WAIT;
  }
  /* No stock ACL connect call: wait for the existing paired phone.
