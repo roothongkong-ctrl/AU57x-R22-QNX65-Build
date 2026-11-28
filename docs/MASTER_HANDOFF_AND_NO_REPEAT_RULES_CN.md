@@ -6,9 +6,9 @@
 状态：**SOURCE REVIEW ONLY / NO INSTALL / NOT VEHICLE VERIFIED**
 
 ## 最新接续快照（2026-11-29，覆盖旧版下一任务）
-- R105.335 `b553ec7d3e2156680f1d9396014061737dc0b52c` [run46169523223](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46169523223) 两路 SUCCESS（job141054532101/141054532298）。原厂激活 0x166a70、deferred pending 修复已过 host/ARM；原厂 publish/cancel/remove 真实绑定未闭环。
-- 用户确定原厂优先，成熟 GitHub 方案备用，自动切换，两路线同包。R105.336 [说明](../lab/mu1005_auto_routes/STATUS_CN.md)：复用 R105.305 selector，新增自动执行 dispatcher、恢复后新 epoch 切备用、插线优先；两路 host/ARM 并行，成功后集中打包已验收 R105.328 与新统一 SI 模块。两条路线真实 provider 仍需绑定，公共原厂接口不能通过备用跳过。NO INSTALL。
-- 下一任务：完成原厂 publisher/cancel/remove 真实调用路径与 LuKa 对应适配，连接 dispatcher 的真实 provider；优先首连、无重复模拟测试，保留 MFi、有线及恢复。正式超时未决定。
+- R105.336 `14d6fc763b84a01d695ec7e54f806d8b99e3c448` [run46170022224](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46170022224) 三路 SUCCESS（141056097687/141056097929/141056262919），双路线研发集中包 artifact15273192929。用户确定原厂优先、LuKa+原厂DIO备用、自动切换，只有恢复完才切，不并发车机运行。R105.335 已过。
+- R105.337 [说明](../lab/mu1005_siw2_publish/STATUS_CN.md)：原厂实际三参数设备发现通知 0x180de0 接入源码（publisher 子对象、id、record+8），非完整连接状态发布；实际 owner/通知条件仍需证明。新 host/ARM 两路与真实原厂退出定向分析一路，待验收。NO INSTALL，不重跑旧测试。
+- 下一任务：读取实际退出调用证据，接原厂状态对象/退出/删除及真实 publisher 子对象，接两路线 provider。不得照搬 MU1316 地址、不能跳过 MFi；正式超时未定，首连优先。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
 
