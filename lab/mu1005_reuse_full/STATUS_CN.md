@@ -1,0 +1,2 @@
+# R105.328 集中复用，不再从头开发
+R105.327 run 46165284942 成功，仍为静态证据。Congo 223b42f9 公开 Git 树只有 AltScreen.sh、wcp.tar.gz、README 与技术文档等；文档提到的 libbthook/wcpstart 等 C 源码和 build_wcp.bat 未公开在该树，不能假称能直接编译。保留其原厂架构，实际可编译整套 LuKa 20c94f51c 已有 ARM daemon，复用 R105.248 的制品，和最新 R105.326 BT / R105.303 DIO 构建集中为一个研发复核包。固定成功 run + commit、校验 ELF 和 SHA、保留许可证与现有备份恢复脚本，不重建任何 SDK，不分发原厂或 Congo 未适配二进制。该集中包不是连接成功或可安装包；真正 OEM owner 启动与认证尚缺，不通过强行跳过保护实现。后续只针对真实入口修复，避免再次编译全部库。

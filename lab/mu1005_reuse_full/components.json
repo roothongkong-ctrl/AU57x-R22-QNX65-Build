@@ -1,0 +1,41 @@
+{
+  "target": "MHI2_CN_AU57x_K1006_2 / MU1005",
+  "strategy": "Reuse complete LuKa source-based iAP2 daemon and original MU1005 Bluetooth/DIO adapters; Congo reference architecture, not a source build of Congo.",
+  "installable": false,
+  "vehicle_verified": false,
+  "components": [
+    {
+      "role": "bt",
+      "run": 46164854864,
+      "name": "R105326-stock-native-client-runtime-NO-INSTALL",
+      "commit": "976a8843ce77f8674e631d93543d66604a4e6928",
+      "binary": "libmu1005_bt_runtime_review.so",
+      "elf_type": 3
+    },
+    {
+      "role": "daemon",
+      "run": 46109600160,
+      "name": "R105248-full-donor-auto-ie-arm-NO-INSTALL",
+      "commit": "de5d7643645c3d486a258cc10758ae6ca4cbb9a7",
+      "binary": "donor-daemon-MU1005-INHERITED-ACK-NO-INSTALL.bin",
+      "elf_type": 2
+    },
+    {
+      "role": "dio",
+      "run": 46132705687,
+      "name": "R105303-stock-unified-DIO-ARM-NO-INSTALL",
+      "commit": "5341746ee8aacd16dd9d188b5d4506bc2c080be0",
+      "binary": "libmu1005_stock_unified_review.so",
+      "elf_type": 3
+    }
+  ],
+  "upstream": {
+    "congo": "https://github.com/congobg/MHI2Q_WiFi_CarPlay/tree/223b42f90bf7c15fbbbef23259da36caa9bd4994",
+    "luka": "https://github.com/luka-dev/mib2q-carplay-rgi/tree/20c94f51c0f0ae88b154c12e4f604643ba23022c"
+  },
+  "remaining": [
+    "actual btstack owner callback and original paired ACL/SDP provider",
+    "actual SI/DIO receiver owner and MFi session",
+    "reversible vehicle activation and real phone test"
+  ]
+}

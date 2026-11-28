@@ -1,0 +1,33 @@
+name: R105.328 reuse full upstream daemon and latest MU1005 adapters (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105328-reuse-full.yml','lab/mu1005_reuse_full/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  assemble:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+      - name: Recover already successful exact ARM artifacts without rebuilding
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir inputs
+          jq -r '.components[] | [.role,.run,.name,.commit] | @tsv' lab/mu1005_reuse_full/components.json | while IFS=$'\t' read -r role run name commit; do
+            test "$(gh run view "$run" --repo "$GITHUB_REPOSITORY" --json conclusion,headSha --jq '.conclusion+" "+.headSha')" = "success $commit"
+            mkdir "inputs/$role"
+            gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "$name" --dir "inputs/$role"
+          done
+          python3 lab/mu1005_reuse_full/assemble.py inputs MU1005-R105328-REUSE-REVIEW-NO-INSTALL.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MU1005-R105328-REUSE-REVIEW-NO-INSTALL
+          path: MU1005-R105328-REUSE-REVIEW-NO-INSTALL.zip
+          if-no-files-found: error
+          retention-days: 30
