@@ -1,0 +1,91 @@
+name: MediaSkin R39 QNX runtime primitives (NO INSTALL)
+on:
+  push:
+    branches: [mediasskin-r39-qnx-runtime]
+    paths: ['.github/workflows/mediasskin-r39-qnx.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reuse original QNX6.5 ARM toolchain
+        run: |
+          mkdir -p r39_qnx_result
+          git clone --depth=1 https://github.com/luka-dev/qnx65-armv7-toolchain.git /tmp/qnx65-toolchain
+          git -C /tmp/qnx65-toolchain rev-parse HEAD | tee r39_qnx_result/upstream-commit.txt
+          docker build --platform linux/amd64 --target base-env --build-arg BASE=base-8.5 -t qnx65-armv7-toolchain:8.5 /tmp/qnx65-toolchain
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-arm
+      - name: Compile native checksum and filesystem capability probe
+        shell: bash
+        run: |
+          cat > r39_qnx_result/probe.c <<'C'
+          #define _POSIX_C_SOURCE 200112L
+          #include <stdio.h>
+          #include <stdint.h>
+          #include <string.h>
+          #include <errno.h>
+          #include <fcntl.h>
+          #include <unistd.h>
+          #include <time.h>
+          #ifndef __QNXNTO__
+          #error not QNX
+          #endif
+          static uint32_t feed(uint32_t c, unsigned b) {
+              int i; c ^= (uint32_t)b << 24;
+              for(i=0;i<8;i++) c=(c<<1)^((c&0x80000000u)?0x04c11db7u:0u);
+              return c;
+          }
+          static uint32_t checksum(const char *s, size_t n) {
+              size_t i,k=n; uint32_t c=0;
+              for(i=0;i<n;i++) c=feed(c,(unsigned char)s[i]);
+              for(;k;k>>=8)c=feed(c,k&255);
+              return ~c;
+          }
+          int main(void) {
+              const char *a="/dev/shmem/r39-test-stage", *b="/dev/shmem/r39-test-final";
+              const char *data="123456789"; char buf[10]={0};
+              struct timespec t1,t2, delay={0,100000000};
+              int f,rc,ok=1;
+              uint32_t c=checksum(data,9);
+              printf("R39_CKSUM=%lu\n",(unsigned long)c);
+              if(c!=930766865u)ok=0;
+              if(clock_gettime(CLOCK_MONOTONIC,&t1)||nanosleep(&delay,0)||clock_gettime(CLOCK_MONOTONIC,&t2)) return 2;
+              if(t2.tv_sec<t1.tv_sec || (t2.tv_sec==t1.tv_sec && t2.tv_nsec<=t1.tv_nsec))return 3;
+              puts("R39_MONOTONIC=PASS");
+              f=open(a,O_CREAT|O_EXCL|O_WRONLY,0600);
+              if(f<0){printf("R39_SHMEM_CREATE=UNAVAILABLE errno=%d\n",errno);goto end;}
+              if(write(f,data,9)!=9){close(f);unlink(a);return 4;}
+              rc=fsync(f); printf("R39_SHMEM_FSYNC=%s errno=%d\n",rc==0?"PASS":"UNAVAILABLE",rc?errno:0);
+              if(close(f))return 5;
+              rc=rename(a,b);
+              if(rc){printf("R39_SHMEM_RENAME=UNAVAILABLE errno=%d\n",errno);unlink(a);goto end;}
+              f=open(b,O_RDONLY); if(f<0)return 6;
+              if(read(f,buf,9)!=9||memcmp(buf,data,9)){close(f);return 7;}
+              close(f); if(unlink(b))return 8;
+              puts("R39_SHMEM_RENAME_READBACK=PASS");
+          end:
+              if(!ok)return 9;
+              puts("R39_NATIVE_CRC_CLOCK_PASS");
+              puts("R39_QNX6_PERSIST_J9_HMI_SWDL_NOT_TESTED");
+              return 0;
+          }
+          C
+          docker run --rm --platform linux/amd64 -v "$PWD":/src -w /src qnx65-armv7-toolchain:8.5 arm-unknown-nto-qnx6.5.0eabi-gcc -std=c99 -Wall -Wextra -Werror -O2 r39_qnx_result/probe.c -o r39_qnx_result/r39_probe
+          file r39_qnx_result/r39_probe | tee r39_qnx_result/elf.txt
+      - name: Boot real QNX ARM kernel and execute probe
+        shell: bash
+        run: |
+          set -o pipefail
+          QEMU_KEEP_LOG="$PWD/r39_qnx_result/serial.log" /tmp/qnx65-toolchain/tests/qemu-run.sh "$PWD/r39_qnx_result/r39_probe" 8.5 | tee r39_qnx_result/probe.log
+          tr -d '\r' < r39_qnx_result/probe.log | grep -Fx R39_NATIVE_CRC_CLOCK_PASS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MediaSkin-R39-QNX-runtime-NO-INSTALL
+          path: r39_qnx_result/
+          if-no-files-found: warn
