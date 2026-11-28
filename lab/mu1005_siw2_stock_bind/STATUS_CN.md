@@ -1,0 +1,3 @@
+# R105.334 本车原厂已确认函数直接绑定
+R105.333 三项 SUCCESS：run 46167997253/job141049763398，run46167997297/job141049763407、141049763631。真实原厂日志证实 update 调用 0x17ca98→0x16f898，add 0x17c75c→0x16ff4c，三字符串 +24/64/104 构造及逆序析构；setString 27处直接调用，其中0x163ad4/0x163b24明确 r2=3，不能把其他位置编码2当作无线字段。原厂 deferred 窗口上次整体解码为空，改逐字解码并检查真实 Apple 分支、publish 后续，不重跑前次调用列表。原厂值尚未证明无线 metadata，不能拿 USB 对象直接冒充。
+新增 QNX ARM 专用精确地址表，真实 SI image SHA/可执行地址/owner lease 验证者必须独立提供；宿主机不得直接调用固定地址。原厂构造、析构、赋值、setString、三参登记、更新六个函数可在该条件下绑定；原厂已构造且独立验证的无线 metadata 用原厂 assignment 复制三字符串，不浅拷贝 C++ 对象。当前没有原厂真实无线 metadata 提供者、执行进程身份/lease、publish/activate/remove/cancel 完整原厂入口，不能声称已经原厂执行。仅新 host fixture、ARM 链接和独立实际固件专项3路；旧 R105.328–333 不重跑。NO INSTALL。

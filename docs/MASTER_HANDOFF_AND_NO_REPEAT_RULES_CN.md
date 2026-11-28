@@ -6,9 +6,9 @@
 状态：**SOURCE REVIEW ONLY / NO INSTALL / NOT VEHICLE VERIFIED**
 
 ## 最新接续快照（2026-11-29，覆盖旧版下一任务）
-- R105.332 [run 46167672057](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46167672057) 两路 SUCCESS（job 141048719098 / 141048719350），实际 LuKa 原版客户端 AF_UNIX 主机联调及 QNX ARM 构建；非原厂实车运行。R105.331 3项 SUCCESS：原厂 SI job 141048153525 确认 0x17c75c→0x16ff4c，默认 ctor 0x115180、dtor 0x1147cc，setString PLT 0x114694；原厂 metadata/编码/publish 尚未确认。
-- R105.333 [说明](../lab/mu1005_siw2_objects/STATUS_CN.md)：本车原生对象构造/逆序析构连接 R105.330 prepare/release ABI，三项新专项（host、ARM、原厂实际参数），待验收。真实 SI provider 尚缺，不重复已验收模块，最多20路不凑数。NO INSTALL。
-- 下一任务：读取原厂参数分析，确定原厂 metadata/编码及实际 activate/publish 函数，再接真实 owner 及启动/退出，保留原厂有线和 MFi，首阶段只求真实无线首连。
+- R105.333 `43b8c18dcb8b0bbed2dca255715c3d225c5c47fa` 三项实际 SUCCESS：[原厂参数 run 46167997253](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46167997253) job141049763398；[对象 run 46167997297](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46167997297) job141049763407/141049763631。R105.332 两项已过。实际原厂 update 0x17ca98→0x16f898、add 0x17c75c→0x16ff4c、ctor/dtor、assign 0x114b50、setString 0x114694，27处直接调用，部分 r2=3。没有原厂无线 metadata 证据；不直接复制 USB。
+- R105.334 [说明](../lab/mu1005_siw2_stock_bind/STATUS_CN.md)：六个已确认原厂地址的 QNX ARM 函数绑定（需独立真实 image/owner 验证）、原厂对象赋值复制；新增 host/ARM 两路及原厂 Apple 分支、publish/deferred 激活逐字解码一路，待验收。上次 deferred 窗口为空，不作为成功。最多20路，不重跑旧组合。NO INSTALL。
+- 下一任务：根据 R105.334 原厂证据直接闭合实际 publish/activate 调用及无线 metadata 来源，然后接真实 owner 与退出。保留有线、MFi，首阶段真实无线首连优先。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
 
