@@ -1,0 +1,61 @@
+name: R105.335 original activation and deferred upstream session (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105335-native-activation.yml','lab/mu1005_siw2_activate/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host-deferred-session:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -eux
+          git init donor
+          git -C donor remote add origin https://github.com/luka-dev/mib2q-carplay-rgi.git
+          git -C donor fetch --depth 1 origin 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          git -C donor checkout --detach FETCH_HEAD
+          test "$(git -C donor rev-parse HEAD)" = 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          d=donor/wireless/si
+          l=lab/mu1005_siw2_activate
+          python3 "$l"/adapt_controller.py "$d"
+          cc -std=gnu99 -Wall -Wextra -Werror -O2 -I"$d" "$d"/{si_wire,si_controller}.c "$l"/test_deferred.c -pthread -o /tmp/deferred
+          /tmp/deferred
+  qnx-native-activation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - run: |
+          set -eux
+          git init donor
+          git -C donor remote add origin https://github.com/luka-dev/mib2q-carplay-rgi.git
+          git -C donor fetch --depth 1 origin 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          git -C donor checkout --detach FETCH_HEAD
+          test "$(git -C donor rev-parse HEAD)" = 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          python3 lab/mu1005_siw2_activate/adapt_controller.py donor/wireless/si
+          mkdir output
+          docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 bash -ec '
+            d=donor/wireless/si
+            m=integration/mu1005_si_native
+            r=lab/mu1005_siw2_native_records
+            o=lab/mu1005_siw2_objects
+            b=lab/mu1005_siw2_stock_bind
+            l=lab/mu1005_siw2_activate
+            arm-unknown-nto-qnx6.5.0eabi-gcc -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -O2 -fPIC -shared -Wl,--no-undefined -Wl,--hash-style=sysv -I"$d" -I"$m" -I"$r" -I"$o" -I"$b" -I"$l" "$d"/{si_wire,si_controller}.c "$m"/si_mu1005_{activation,snapshot,layout}.c "$b"/stock_bind.c "$l"/activation.c -lc -o output/libmu1005_siw2_activation_review.so
+            arm-unknown-nto-qnx6.5.0eabi-readelf -h -sW output/libmu1005_siw2_activation_review.so > output/elf.txt
+            grep -E "Machine:.*ARM" output/elf.txt
+            grep -F mu_siw2_stock_activation output/elf.txt
+          '
+          cp lab/mu1005_siw2_activate/{activation.c,activation.h,adapt_controller.py,STATUS_CN.md} output/
+          cp donor/wireless/si/{si_controller.c,si_controller.h,si_wire.c,si_wire.h,si_child_state.h,si_media_watch.h} output/
+          cp donor/LICENSE output/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R105335-SI-ACTIVATION-ARM-NO-INSTALL
+          path: output/

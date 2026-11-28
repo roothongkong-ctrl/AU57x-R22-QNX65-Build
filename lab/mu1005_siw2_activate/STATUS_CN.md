@@ -1,0 +1,3 @@
+# R105.335 原厂激活入口及延迟启动会话修复
+R105.334 3项 SUCCESS：run46168546426 jobs141051492289/141051492618，run46168546441 job141051492331。原厂实际指令 0x166b60 ldr r1,[r0,r2]、0x166b70 ldr r2,[r0,r2]、0x166b74 b 0x166a70，证明延迟 ID/app 原厂启动尾跳；新 QNX ARM 绑定该地址，复用已存在 mu_si_activate_once 与原厂 snapshot，不借用 MU1316 地址。原厂 publish 0x17c90c→0x180de0 接收特定子对象、ID、info，不是无参 publish，不强行绑定；需实际 publisher 对象证据。
+发现上游控制器 tick 遇 native app=-1 且无 DIO PID 会清 active，即使 MU1005 正在 deferred launch；新最小目标补丁使用真实独立 deferred/retired observer，保留 pending session，禁止重复 activate，pending remove 先走 cancel，未确认退出不移除记录；不伪造 native app 或 PID。针对这一行为新增上游实际 ledger 测试及 ARM 组合链接。当前真实 metadata、owner、publisher、cancel/remove 尚未接线，非原厂执行或实车连接证据。最大20路、不重复前面验收，NO INSTALL。
