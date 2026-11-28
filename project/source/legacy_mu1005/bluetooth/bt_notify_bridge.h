@@ -12,6 +12,7 @@ typedef struct {
  void (*after)(void*);
  unsigned inside;
 } MuNotifyGate;
+int mu_notify_handoff_ready(Au98State);
 void mu_notify_call(MuNotifyGate*,MuNotifyOriginal,void*,unsigned char);
 /* Experimental QNX owner-only binding. Caller owns all referenced storage,
  * must prove mapped images, SDK lock exclusion and daemon identity.

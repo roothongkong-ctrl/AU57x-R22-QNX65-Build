@@ -1,5 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "bt_notify_bridge.h"
+int mu_notify_handoff_ready(Au98State state){
+ /* Empty means reclaimed or never published. Retired/draining/poisoned
+  * are NOT a certified released publication. */
+ return state==AU98_PUBLISHED?1:state==AU98_EMPTY?0:-1;
+}
 void mu_notify_call(MuNotifyGate*g,MuNotifyOriginal original,void*self,unsigned char value){
  if(!original)return;
  if(!g||!g->on_owner||g->on_owner(g->opaque)!=1||g->inside||
@@ -61,7 +66,7 @@ static void after(void*p){
   (void)close(*n.b.prepared_fd);*n.b.prepared_fd=-1;
  }
  if(n.reconnect&&safe(&n.b)&&mu_bt_osapi_identity_matches(&n.thread,tid(),n.b.owner.read_live,n.b.owner.opaque))
-  n.reconnect(n.reconnect_context,n.b.handoff->state==AU98_PUBLISHED);
+  n.reconnect(n.reconnect_context,mu_notify_handoff_ready(n.b.handoff->state));
 }
 static void notify(void*self,unsigned char value){
  MuNotifyOriginal original=(MuNotifyOriginal)(uintptr_t)ORIGINAL;
