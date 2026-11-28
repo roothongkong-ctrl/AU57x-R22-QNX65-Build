@@ -1,0 +1,58 @@
+name: R105.330 reuse MU1005 native record ABI (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105330-native-records.yml','lab/mu1005_siw2_native_records/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host-record-integration:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -eux
+          git init donor
+          git -C donor remote add origin https://github.com/luka-dev/mib2q-carplay-rgi.git
+          git -C donor fetch --depth 1 origin 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          git -C donor checkout --detach FETCH_HEAD
+          test "$(git -C donor rev-parse HEAD)" = 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          d=donor/wireless/si
+          l=lab/mu1005_siw2_native_records
+          m=integration/mu1005_si_native
+          cc -std=gnu99 -Wall -Wextra -Werror -O2 -I"$d" -I"$m" -I"$l" "$m"/si_mu1005_{registration,layout,snapshot}.c "$l"/{native_records,test_records}.c -o /tmp/records
+          /tmp/records
+  qnx-native-record-integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - run: |
+          set -eux
+          git init donor
+          git -C donor remote add origin https://github.com/luka-dev/mib2q-carplay-rgi.git
+          git -C donor fetch --depth 1 origin 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          git -C donor checkout --detach FETCH_HEAD
+          test "$(git -C donor rev-parse HEAD)" = 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          mkdir output
+          docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 bash -ec '
+            d=donor/wireless/si
+            l=lab/mu1005_siw2_native_records
+            m=integration/mu1005_si_native
+            arm-unknown-nto-qnx6.5.0eabi-gcc -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -O2 -fPIC -shared -Wl,--no-undefined -Wl,--hash-style=sysv -I"$d" -I"$m" -I"$l" "$m"/si_mu1005_{registration,layout,snapshot}.c "$l"/native_records.c -lc -o output/libmu1005_siw2_records_review.so
+            arm-unknown-nto-qnx6.5.0eabi-readelf -h -sW output/libmu1005_siw2_records_review.so > output/elf.txt
+            grep -E "Machine:.*ARM" output/elf.txt
+            grep -F mu_siw2_native_upsert output/elf.txt
+          '
+          cp lab/mu1005_siw2_native_records/{native_records.c,native_records.h,STATUS_CN.md} output/
+          cp integration/mu1005_si_native/si_mu1005_{registration,layout,snapshot,activation}.h output/
+          cp integration/mu1005_si_native/si_mu1005_{registration,layout,snapshot}.c output/
+          cp donor/LICENSE output/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R105330-RECORDS-ARM-NO-INSTALL
+          path: output/

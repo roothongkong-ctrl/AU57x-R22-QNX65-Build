@@ -1,0 +1,2 @@
+# R105.330：SIW2 接入本车原厂设备记录 ABI
+R105.329 两项实际通过（run 46166696409，job 141045703649 / 141045703814）；R105.328 run 46166026620 SUCCESS。直接复用已完成的 MU1005 si_mu1005_registration/layout/snapshot 实现，将 LuKa SIW2 的 snapshot/upsert 回调接至本车记录布局、三参数 addUniqueID 及原厂 UnicodeString8 对象接口。MU1316 donor 的 208 字节记录、双参数登记和状态偏移不得套用。已有 ID 只更新同一已核验设备，不再次登记；不确定结果禁止重复新增。新增独立模块及定向集成测试，只编译新组合，复用已有 QNX 缓存，不重复 R105.328/329。真实 owner、原厂构造/析构、同设备身份、rename/publish、activate/remove/cancel/child_state 及 socket/队列 caller 仍需接线；测试仅 fixture。未改变原厂 MFi、有线或许可，不可安装。下一步优先找出并直接调用本车原厂构造/析构及 publish 函数，再接入剩余操作，不再重写控制器。
