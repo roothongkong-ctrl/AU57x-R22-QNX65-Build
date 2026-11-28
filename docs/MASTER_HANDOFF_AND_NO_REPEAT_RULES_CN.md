@@ -6,9 +6,9 @@
 状态：**SOURCE REVIEW ONLY / NO INSTALL / NOT VEHICLE VERIFIED**
 
 ## 最新接续快照（2026-11-29，覆盖旧版下一任务）
-- R105.341 `996e4d8f845d093ed85dd1907ced2a732247d7fd` [run46172331416](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46172331416) 两路 SUCCESS（141063299777/141063299949）；R105.340 两项编译错误全部闭环，原厂路线整合已过 host/ARM。
-- R105.342 [说明](../lab/mu1005_dio_route/STATUS_CN.md)：备用 MuAutoProvider 直接复用 R105.303 原厂 DIO/R45/iAP2 路径，首连不要求视频，退出调用既有原厂流程；新 host 契约及 ARM 与现成 R303 产物链接两路待验收。R45 与 LuKa daemon 同端口，禁止共存；当前仅 R45 备用适配，LuKa 实际接线未闭合。真实 OEM 运行 callback、原厂部分退出、selector 连接瞬态问题仍待处理。NO INSTALL。
-- 下一任务：核验两路后，补真实 owner/configure/endpoint，使用已有 BT provider 与 LuKa 真实运行机制，修正已连接时异步采样误判；不要重跑独立旧模块。保留有线、MFi、原厂优先。
+- R105.342 `b2465c108ac12649fa4229c3e13c6bfb6baed80e` [run46172613589](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46172613589) 两路 SUCCESS（141064174813/141064175229），备用 R45+原厂 DIO provider 已通过契约及 ARM 链接，复用 R303 产物。R105.341 原厂主路线已过。
+- R105.343 修复 selector 一次异步采样为空即断开以及 stop 完成后全局 clean 等待中重复退出的两个实际代码问题；默认2秒宽限（可调，未实车调优），USB/明确失败不等待，未有新证明不宣称连接。新增针对差异的 host/ARM 两路；旧 R336 打包 workflow 留手动触发以免重复旧组件编译。
+- 下一任务：不要再增加无实际 OEM 接线的孤立适配层。集中落实真实 BT 配对/SDP/descriptor 与 SI 原厂 owner/metadata/publisher、DIO endpoint/cleanup，复用已有原厂/上游证据；LuKa 实际 daemon 接线尚缺，R45 与 LuKa 同端口不可并行。先首连，保留有线和 MFi。NO INSTALL。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
 

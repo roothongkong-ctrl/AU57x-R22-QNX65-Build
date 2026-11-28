@@ -25,10 +25,13 @@ typedef struct {
 typedef struct {
  MuRouteSelect select;
  MuAutoOps ops;
- uint64_t last,deadline;
- unsigned timeout_ms;
+ uint64_t last,deadline,loss_since,stopped_epoch;
+ unsigned timeout_ms,loss_grace_ms;
  int initialized;
 } MuAutoRoutes;
 int mu_auto_init(MuAutoRoutes*,const MuAutoOps*,unsigned);
+/* 2 seconds by default; only change while idle. No live status is
+ * asserted without current evidence. Explicit failures/USB bypass grace. */
+int mu_auto_set_loss_grace(MuAutoRoutes*,unsigned);
 int mu_auto_tick(MuAutoRoutes*,uint64_t,uint64_t);
 #endif

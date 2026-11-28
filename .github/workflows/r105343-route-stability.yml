@@ -1,0 +1,43 @@
+name: R105.343 route sample grace and one-shot restoration (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105343-route-stability.yml','lab/mu1005_auto_routes/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host-route-stability:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -eux
+          l=lab/mu1005_auto_routes
+          m=lab/mu1005_multiroute
+          cc -std=gnu99 -Wall -Wextra -Werror -O2 -I"$l" -I"$m" "$l"/{auto_routes,test_auto}.c "$m"/route_select.c -o /tmp/route-stability
+          /tmp/route-stability
+  qnx-route-stability:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - run: |
+          set -eux
+          mkdir output
+          docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 bash -ec '
+            l=lab/mu1005_auto_routes
+            m=lab/mu1005_multiroute
+            arm-unknown-nto-qnx6.5.0eabi-gcc -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -O2 -fPIC -shared -Wl,--no-undefined -Wl,--hash-style=sysv -I"$l" -I"$m" "$l"/auto_routes.c "$m"/route_select.c -lc -o output/libmu1005_route_stability_review.so
+            arm-unknown-nto-qnx6.5.0eabi-readelf -h -sW output/libmu1005_route_stability_review.so > output/elf.txt
+            grep -E "Machine:.*ARM" output/elf.txt
+            grep -F mu_auto_set_loss_grace output/elf.txt
+          '
+          cp lab/mu1005_auto_routes/{auto_routes.c,auto_routes.h,STATUS_CN.md} output/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R105343-ROUTE-STABILITY-ARM-NO-INSTALL
+          path: output/

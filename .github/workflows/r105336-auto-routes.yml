@@ -1,8 +1,5 @@
 name: R105.336 original first automatic alternate route (NO INSTALL)
 on:
-  push:
-    branches: [mu1005-si-cprx-real-review]
-    paths: ['.github/workflows/r105336-auto-routes.yml','lab/mu1005_auto_routes/**']
   workflow_dispatch:
 permissions:
   contents: read

@@ -21,7 +21,7 @@ int main(void){
  f.clean=0;assert(!mu_auto_tick(&s,1001,2)&&s.select.state==MU_ROUTE_RESTORE);
  assert(!mu_auto_tick(&s,1002,2)&&f.a.stops==1&&!f.b.starts);
  f.a.stop_rc=1;assert(!mu_auto_tick(&s,1003,2)&&!f.b.starts&&s.select.state==MU_ROUTE_RESTORE);
- f.clean=1;assert(!mu_auto_tick(&s,1004,2)&&s.select.state==MU_ROUTE_IDLE);
+ f.clean=1;assert(!mu_auto_tick(&s,1004,2)&&s.select.state==MU_ROUTE_IDLE&&f.a.stops==2);
  assert(!mu_auto_tick(&s,1005,1)&&!f.b.starts);
  assert(!mu_auto_tick(&s,1006,2)&&f.b.starts==1&&f.b.epoch==2);
  f.b.tick_rc=1;assert(!mu_auto_tick(&s,1007,3)&&s.select.state==MU_ROUTE_TRIAL);
@@ -36,5 +36,22 @@ int main(void){
  assert(!mu_auto_tick(&t,1,1)&&!g.a.starts&&!g.b.starts);
  g.a.probe=-1;assert(!mu_auto_tick(&t,2,1)&&!g.b.starts);
  assert(!mu_auto_tick(&t,3,1)&&g.b.starts==1&&!g.a.starts);
- puts("R105336_ORIGINAL_FIRST_AUTO_FALLBACK_AND_USB_RESTORE_PASS_FIXTURE_ONLY");return 0;
+ puts("R105336_ORIGINAL_FIRST_AUTO_FALLBACK_AND_USB_RESTORE_PASS_FIXTURE_ONLY");
+ F h={.own=1,.idle=1,.clean=1,.proof=1,.a={.probe=1,.tick_rc=1,.stop_rc=1},.b={.probe=1}};MuAutoRoutes u={0};init(&u,&h);
+ assert(!mu_auto_set_loss_grace(&u,2000));
+ assert(!mu_auto_tick(&u,1,10)&&mu_auto_tick(&u,2,11)==1);
+ assert(mu_auto_set_loss_grace(&u,500)==-1);
+ h.proof=0;assert(!mu_auto_tick(&u,3,11)&&u.select.state==MU_ROUTE_CONNECTED);
+ assert(!mu_auto_tick(&u,1003,11)&&u.select.state==MU_ROUTE_CONNECTED&&!h.a.stops);
+ h.proof=1;assert(mu_auto_tick(&u,1004,11)==1&&!u.loss_since);
+ h.a.tick_rc=0;assert(!mu_auto_tick(&u,1005,11)&&u.select.state==MU_ROUTE_CONNECTED);
+ assert(!mu_auto_tick(&u,3004,11)&&u.select.state==MU_ROUTE_CONNECTED);
+ assert(!mu_auto_tick(&u,3005,11)&&u.select.state==MU_ROUTE_RESTORE);
+ h.clean=0;assert(!mu_auto_tick(&u,3006,11)&&h.a.stops==1);
+ assert(!mu_auto_tick(&u,3007,11)&&h.a.stops==1&&!h.b.starts);
+ h.clean=1;assert(!mu_auto_tick(&u,3008,11)&&h.a.stops==1&&u.select.state==MU_ROUTE_IDLE);
+ assert(!mu_auto_tick(&u,3009,11)&&h.b.starts==1);
+ h.b.tick_rc=1;assert(mu_auto_tick(&u,3010,12)==1);
+ h.b.tick_rc=-1;assert(!mu_auto_tick(&u,3011,12)&&u.select.state==MU_ROUTE_RESTORE);
+ puts("R105343_TRANSIENT_SAMPLE_AND_ONE_SHOT_RESTORE_PASS_FIXTURE_ONLY");return 0;
 }
