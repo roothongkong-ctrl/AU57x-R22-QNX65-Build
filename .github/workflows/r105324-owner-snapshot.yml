@@ -1,0 +1,36 @@
+name: R105.324 original owner snapshot and existing R29 source contract (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105324-owner-snapshot.yml','lab/mu1005_owner_snapshot/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  owner-observation:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sh -n lab/mu1005_owner_snapshot/observe.sh
+          sh lab/mu1005_owner_snapshot/test.sh
+  existing-transport:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract immutable existing R29 source and locate real plugin entry
+        run: |
+          set -euxo pipefail
+          mkdir evidence
+          sh integration/mu1005_si_native/r29_full_source/unpack.sh "$RUNNER_TEMP/r29"
+          cd "$RUNNER_TEMP/r29"
+          find . -type f -print | sort > "$GITHUB_WORKSPACE/evidence/source-files.txt"
+          grep -nE 'ipod_module|ipod_transport|permanently_stopped|(^|[^[:alnum:]_])([a-zA-Z_]*owner[a-zA-Z_]*|[a-zA-Z_]*init[a-zA-Z_]*|[a-zA-Z_]*stop[a-zA-Z_]*)[[:space:]]*\(' wcp_ipod_transport_v4_lab.c > "$GITHUB_WORKSPACE/evidence/entry-contract.txt" || true
+          cat "$GITHUB_WORKSPACE/evidence/entry-contract.txt"
+          cat build_qnx_review.sh > "$GITHUB_WORKSPACE/evidence/existing-build-contract.txt"
+          echo R105324_EXISTING_SOURCE_EXTRACTED_NOT_OEM_OWNER_PROOF
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R105324-existing-source-contract-NO-INSTALL
+          path: evidence/

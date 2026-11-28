@@ -1,0 +1,2 @@
+# R105.324 停止无效 CarLife EA 路线，集中真实端点取证
+R105.323 run 46148519189：iap_nativeea 依赖 libusbdci.so.2 + libc，真实 USB insertion/removal/bulk callbacks 和 nativeea read/write handlers，CarLife 依赖自身协议库；无无线 CarPlay 依据，排除该接口，不改车机。原厂 driver 宿主旧 R105.138 未找到 HID 提供者，不重复 QEMU；已有 R29 v4 源码及 R29/R45 数据面，不重写。新增一次性只读采集（pidin ar / fds、节点存在及少数已知插件路径），仅收集白名单、隐藏手机标识、不打开设备、改配置、启停服务。fd 输出仅候选，不证明原厂 owner；不明格式/不支持明确处理。主机测试合成 pidin，只验证过滤与故障行为。并行解包既有 R29，获取真实 init/stop/owner 合同，为下一实际整合准备；无重复 SDK 构建。尚未在实车运行，不能安装，也不将观察脚本作为无线功能。
