@@ -3,7 +3,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-typedef struct {int owner,peer,adds,starts;struct si_native_status state;} F;
+typedef struct {int owner,peer,adds,starts,events,child_ok;struct si_native_status state;} F;
 static int own(void*v){return ((F*)v)->owner;}
 static int peer(void*v,int fd,const struct si_request*r){
  return ((F*)v)->peer&&fd==9&&!strcmp(r->phone_key,"bt:01:02:03:04:05:06");
@@ -17,8 +17,10 @@ static int activate(void*v,uint32_t id,uint32_t app){
  F*f=v;f->starts++;f->state.app=(int32_t)app;f->state.device=id;f->state.state=16;return SI_OK;
 }
 static int cancel(void*v,uint32_t id){(void)v;(void)id;return SI_OK;}
-static int alive(void*v,uint32_t pid){(void)v;(void)pid;return 0;}
-static int child(void*v,uint32_t a,uint32_t s,uint32_t c){(void)v;(void)a;(void)s;(void)c;return SI_OK;}
+static int alive(void*v,uint32_t pid){return ((F*)v)->child_ok&&pid==123;}
+static int child(void*v,uint32_t a,uint32_t s,uint32_t c){F*f=v;assert(a==SI_ASI_STATE&&s==2&&!c);f->events++;return SI_OK;}
+static int spawnproof(void*v,uint32_t s,uint32_t l,uint32_t p){return ((F*)v)->child_ok&&s==1&&l==3&&p==123;}
+static int childproof(void*v,int fd,const struct si_child_state*s){return ((F*)v)->child_ok&&fd==10&&s->child==123&&s->session==1&&s->link==3;}
 static void put(unsigned char*p,uint32_t n){for(unsigned i=0;i<4;i++)p[i]=(unsigned char)(n>>(8*i));}
 static void request(unsigned char*f,unsigned op,unsigned id,unsigned epoch){
  memset(f,0,SI_WIRE_SIZE);memcpy(f,"SIW2",4);f[4]=2;f[5]=(unsigned char)op;
@@ -43,5 +45,24 @@ int main(void){
  assert(mu_siw2_dispatch(9,in,out)==0&&f.starts==1);
  assert(mu_siw2_dispatch(8,in,out)==-1&&f.starts==1);
  assert(mu_siw2_tick()==0);
+ MuSiw2ChildBinding cb={spawnproof,childproof};
+ assert(mu_siw2_bind_child(&cb)==0);
+ assert(mu_siw2_note_child_started(1,3,123)==-1);
+ f.child_ok=1;
+ assert(mu_siw2_note_child_started(2,3,123)==-1);
+ assert(mu_siw2_note_child_started(1,3,123)==0);
+ struct si_child_state e={.epoch=5,.child=123,.session=1,.link=3,.sequence=1,.state=2,.kind=SI_ASI_STATE};
+ si_child_state_encode(&e,in);
+ assert(mu_siw2_child_dispatch(9,in,out)==-1&&!f.events);
+ assert(mu_siw2_child_dispatch(10,in,out)==0&&out[32]==SI_OK&&f.events==1);
+ memcpy(first,out,sizeof first);
+ assert(mu_siw2_child_dispatch(10,in,out)==0&&!memcmp(out,first,sizeof first)&&f.events==1);
+ e.state=3;si_child_state_encode(&e,in);
+ assert(mu_siw2_child_dispatch(10,in,out)==0&&out[32]==SI_BAD_REQUEST&&f.events==1);
+ e.state=2;e.sequence=2;e.child=124;si_child_state_encode(&e,in);
+ assert(mu_siw2_child_dispatch(10,in,out)==-1&&f.events==1);
+ e.child=123;si_child_state_encode(&e,in);
+ f.child_ok=0;assert(mu_siw2_child_dispatch(10,in,out)==-1&&f.events==1);
+ puts("R105331_UPSTREAM_SIA3_CHILD_STATE_LEDGER_PASS_FIXTURE_ONLY");
  puts("R105329_UPSTREAM_SIW2_LEDGER_AND_OWNER_DISPATCH_PASS_FIXTURE_ONLY");
 }

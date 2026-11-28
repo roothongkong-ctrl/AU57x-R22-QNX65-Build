@@ -6,9 +6,9 @@
 状态：**SOURCE REVIEW ONLY / NO INSTALL / NOT VEHICLE VERIFIED**
 
 ## 最新接续快照（2026-11-29，覆盖旧版下一任务）
-- R105.329 `a380e8064e221c3e63e3a7c40ab5dcb661a390f5` 两项实际 SUCCESS：[run 46166696409](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46166696409)，job 141045703649 / 141045703814；R105.328 run 46166026620 SUCCESS。既有三核心模块和 LuKa 控制器不重编。
-- R105.330 新增 SIW2 snapshot/upsert 对接原有 MU1005 三参数登记及原厂记录布局（[说明](../lab/mu1005_siw2_native_records/STATUS_CN.md)），仅新组合 host/ARM 两路专项；结果待查询，不作为实车证据。当前 NO INSTALL。
-- 唯一下一攻关：真实 MU1005 SI owner 的 UnicodeString8 构造/析构、原厂 publish 与剩余 activate/remove/cancel/child_state 接线；优先复用原厂与成熟源码，随后接现有 socket/队列 caller。不得借用异固件固定地址，不重复旧静态扫描或已经通过的编译。首阶段只求真实无线首连、保留原厂有线和 MFi。
+- R105.330 `9285d82c9d736bab4c7e3c88708bb87d8cf01fe7` 两项实际 SUCCESS：[run 46167223956](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46167223956)，job 141047339271 / 141047339586；R105.329 run 46166696409 SUCCESS。已过 R105.328/330 模块不重编。
+- R105.331 [说明](../lab/mu1005_siw2_original/STATUS_CN.md)：LuKa SIA3 原版子进程事件及 spawn 接入 SIW2 owner，原厂精确 SI 调用锚点取证；2路变更桥专项、1路实际固件专项，结果待查。最多20路，不凑数，首连优先。NO INSTALL。
+- 下一任务：依照原厂锚点报告接 MU1005 原生对象构造/析构、publish 和 activate/remove/cancel；再接实际 owner 队列及 child_state 原厂调用，不重写成熟 SI 控制器。真实认证和有线保留不变。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
 

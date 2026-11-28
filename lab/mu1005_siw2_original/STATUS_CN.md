@@ -1,0 +1,3 @@
+# R105.331 原厂 SI 原生调用定位及实际 DIO 状态协议入口
+R105.330 run 46167223956 两路 SUCCESS（job 141047339271 / 141047339586）。R105.331 直接复用 LuKa 原版 SIA3 decoder、si_control_submit_child_state、si_control_child_started、同一事务 ledger；在现有 SIW2 owner wrapper 增加真实 spawn witness、子进程独立 FD witness 入口。原厂子进程回报不再误走 daemon 的 SIW2 decoder；同序列重试不重复执行；子进程回报不等于认证证据。旧桥发生实质变动，原专项 host/ARM 两路重新编译，新增同一 host 测试内的 SIA3 定向负例，不重新编译 R105.328/330。
+并行新专项只提取一次固定原厂归档，沿真实 0x17c75c→0x16ff4c 登记及既有 0x166b60 延迟激活、0x188018 reset 已证据入口寻找 constructor/destructor/publish/activation 调用候选，输出元数据，不发布原厂二进制，不猜地址，不把候选当真实已接线。真实原厂对象构造、发布、child_state native caller、实际 socket/队列与 MFi/有线优先仍需接通；NO INSTALL。实际并行任务计划3路（本轮无20个独立有效任务，不重复旧模块）。

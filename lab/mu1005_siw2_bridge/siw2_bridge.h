@@ -16,4 +16,13 @@ typedef struct {
 int mu_siw2_bind(const MuSiw2Binding*,uint64_t);
 int mu_siw2_dispatch(int,const unsigned char[SI_WIRE_SIZE],unsigned char[SI_WIRE_SIZE]);
 int mu_siw2_tick(void);
+/* Native spawn proof and child FD proof are distinct from daemon admission.
+ * Both callbacks execute on the same original SI owner. */
+typedef struct {
+ int (*spawn_verified)(void*,uint32_t,uint32_t,uint32_t);
+ int (*event_verified)(void*,int,const struct si_child_state*);
+} MuSiw2ChildBinding;
+int mu_siw2_bind_child(const MuSiw2ChildBinding*);
+int mu_siw2_note_child_started(uint32_t,uint32_t,uint32_t);
+int mu_siw2_child_dispatch(int,const unsigned char[SI_CHILD_STATE_SIZE],unsigned char[SI_WIRE_SIZE]);
 #endif
