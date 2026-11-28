@@ -6,9 +6,9 @@
 状态：**SOURCE REVIEW ONLY / NO INSTALL / NOT VEHICLE VERIFIED**
 
 ## 最新接续快照（2026-11-29，覆盖旧版下一任务）
-- R105.342 `b2465c108ac12649fa4229c3e13c6bfb6baed80e` [run46172613589](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46172613589) 两路 SUCCESS（141064174813/141064175229），备用 R45+原厂 DIO provider 已通过契约及 ARM 链接，复用 R303 产物。R105.341 原厂主路线已过。
-- R105.343 修复 selector 一次异步采样为空即断开以及 stop 完成后全局 clean 等待中重复退出的两个实际代码问题；默认2秒宽限（可调，未实车调优），USB/明确失败不等待，未有新证明不宣称连接。新增针对差异的 host/ARM 两路；旧 R336 打包 workflow 留手动触发以免重复旧组件编译。
-- 下一任务：不要再增加无实际 OEM 接线的孤立适配层。集中落实真实 BT 配对/SDP/descriptor 与 SI 原厂 owner/metadata/publisher、DIO endpoint/cleanup，复用已有原厂/上游证据；LuKa 实际 daemon 接线尚缺，R45 与 LuKa 同端口不可并行。先首连，保留有线和 MFi。NO INSTALL。
+- R105.343 `db3de8d7a877d671ed742f6030cbf2f0ddc7ef09` [run46172858733](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46172858733) 两路 SUCCESS（141064937763/141064937989），误断线/重复退出修复已过。
+- R105.344 [说明](../lab/mu1005_sdp_callback/STATUS_CN.md)：依据 R327 实际日志恢复此前未解出的 SDP PIC 指针，owner slot 0x2c239c、data 0x2b8334、callback 0x26b0d4；提交 exact seed 定向核实服务 UUID/回调参数及 parser/RF 路径。不代表 iAP2 回调已确认，不增加模拟层。
+- 下一任务：读取实际回调/UUID结果，若普通服务则停止该路线，首连优先复用已存在 LuKa server-first SDP/EIR 原厂适配与已配对 ACL；真正 BT/SI/DIO owner 仍须接线。保留有线/MFi，NO INSTALL。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
 
