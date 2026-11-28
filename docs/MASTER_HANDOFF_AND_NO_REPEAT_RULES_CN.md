@@ -6,10 +6,9 @@
 状态：**SOURCE REVIEW ONLY / NO INSTALL / NOT VEHICLE VERIFIED**
 
 ## 最新接续快照（2026-11-29，覆盖旧版下一任务）
-- R105.339 run46171515834 两项 SUCCESS（141060765536/141060765755），原厂断开 wrapper/状态表和 deferred drain 已过。
-- R105.340 `ed741f4d1dcf5599cbe176e06f4586e1dd2e337f` [run46172145964](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46172145964) 两项 FAILURE：host fixture rename 与 stdio 重名；QNX 公开入口头文件顺序导致 size_t 未定义。
-- R105.341 仅修复这两个编译问题，保留既有原厂 registration/notice/activation/cancel 串联及双路线策略；原两项重新验收。真实 OEM owner、metadata/list publisher、资源清理及备用 DIO provider 仍待接线，NO INSTALL。
-- 下一任务：验收修复 run，再直接接真实 provider，首连优先，不重复独立模块旧测试。
+- R105.341 `996e4d8f845d093ed85dd1907ced2a732247d7fd` [run46172331416](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46172331416) 两路 SUCCESS（141063299777/141063299949）；R105.340 两项编译错误全部闭环，原厂路线整合已过 host/ARM。
+- R105.342 [说明](../lab/mu1005_dio_route/STATUS_CN.md)：备用 MuAutoProvider 直接复用 R105.303 原厂 DIO/R45/iAP2 路径，首连不要求视频，退出调用既有原厂流程；新 host 契约及 ARM 与现成 R303 产物链接两路待验收。R45 与 LuKa daemon 同端口，禁止共存；当前仅 R45 备用适配，LuKa 实际接线未闭合。真实 OEM 运行 callback、原厂部分退出、selector 连接瞬态问题仍待处理。NO INSTALL。
+- 下一任务：核验两路后，补真实 owner/configure/endpoint，使用已有 BT provider 与 LuKa 真实运行机制，修正已连接时异步采样误判；不要重跑独立旧模块。保留有线、MFi、原厂优先。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
 

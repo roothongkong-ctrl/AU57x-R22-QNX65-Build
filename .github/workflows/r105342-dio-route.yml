@@ -1,0 +1,58 @@
+name: R105.342 reuse compiled stock DIO alternate route (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105342-dio-route.yml','lab/mu1005_dio_route/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  host-dio-provider:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -eux
+          s=project/source/src
+          a=project/source/legacy_mu1005/airplay
+          b=project/source/legacy_mu1005/bluetooth
+          d=lab/mu1005_si_dio_owner
+          l=lab/mu1005_dio_route
+          cc -std=gnu99 -Wall -Wextra -Werror -O2 -I"$s" -I"$a" -I"$b" -I"$d" -I"$l" -Ilab/mu1005_auto_routes -Ilab/mu1005_multiroute "$l"/{dio_route,test_dio_route}.c -o /tmp/dio-route
+          /tmp/dio-route
+  qnx-dio-provider:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - run: |
+          set -eux
+          mkdir prior output
+          gh run download 46132705687 --repo "$GITHUB_REPOSITORY" --name R105303-stock-unified-DIO-ARM-NO-INSTALL --dir prior
+          test -f prior/libmu1005_stock_unified_review.so
+          docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 bash -ec '
+            C=arm-unknown-nto-qnx6.5.0eabi-gcc
+            s=project/source/src
+            a=project/source/legacy_mu1005/airplay
+            b=project/source/legacy_mu1005/bluetooth
+            d=lab/mu1005_si_dio_owner
+            l=lab/mu1005_dio_route
+            "$C" -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -O2 -fPIC -shared -Wl,--no-undefined -Wl,--hash-style=sysv -I"$s" -I"$a" -I"$b" -I"$d" -I"$l" -Ilab/mu1005_auto_routes -Ilab/mu1005_multiroute "$l"/dio_route.c -Lprior -lmu1005_stock_unified_review -lsocket -lc -o output/libmu1005_dio_route_review.so
+            arm-unknown-nto-qnx6.5.0eabi-readelf -h -d -sW output/libmu1005_dio_route_review.so > output/elf.txt
+            grep -E "Machine:.*ARM" output/elf.txt
+            grep -F mu_dio_route_provider output/elf.txt
+            grep -F libmu1005_stock_unified_review.so output/elf.txt
+          '
+          cp prior/libmu1005_stock_unified_review.so output/
+          cp lab/mu1005_dio_route/{dio_route.c,dio_route.h,STATUS_CN.md} output/
+          (cd output && sha256sum *.so > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R105342-DIO-ALTERNATE-ROUTE-ARM-NO-INSTALL
+          path: output/
