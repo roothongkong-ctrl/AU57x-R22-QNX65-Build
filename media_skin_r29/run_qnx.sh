@@ -6,8 +6,8 @@ UP=/tmp/qnx65-toolchain
 OUT="$ROOT/media_r29_result"
 mkdir -p "$OUT/fixture"
 docker tag au57x-qnx65-cc:8.5 qnx65-armv7-toolchain:8.5
-# Reuse the R25 native streaming CRC implementation; emit decimal to match R28.
-sed 's/%08lx\\n/%lu\\n/' media_skin_r25/music_crc.c > "$OUT/music_crc.c"
+# Use POSIX cksum, not reflected CRC32; matches R24 J9 and R28 manifest.
+cp media_skin_r29/music_cksum.c "$OUT/music_crc.c"
 docker run --rm --platform linux/amd64 -v "$ROOT":/src -w /src au57x-qnx65-cc:8.5 sh -c '
 T=/opt/qnx650/target/qnx6/armle-v7
 echo "SDK J9/HMI inventory (absence means no OEM render test)"
@@ -23,20 +23,20 @@ export PATH
 ms27_size() { wc -c < "$1" | awk '{print $1}'; }
 ms27_hash() { /proc/boot/music_crc "$1"; }
 . /proc/boot/verify_payload.sh
-[ "$(ms27_hash /proc/boot/music_good/payload/MusicSkinR21.jar)" = 3421780262 ]
+[ "$(ms27_hash /proc/boot/music_good/payload/MusicSkinR21.jar)" = 930766865 ]
 ms29_verify_payload /proc/boot/music_good
 if ms29_verify_payload /proc/boot/music_bad; then exit 21; fi
 echo MUSICSKIN_QNX_R29_PREFLIGHT_OK
 SH
 python3 - "$OUT/fixture" <<'PY'
 from pathlib import Path
-import sys,zlib
+import sys,subprocess
 p=Path(sys.argv[1])
 files={'MusicSkinR21.jar':b'123456789','28999.png':b'\0fake first picture','28998.png':b'\xfffake second picture'}
 rows=['MUSICSKIN_ROTATION_V1 2 30']
 for name,b in files.items():
     (p/name).write_bytes(b)
-    rows.append(f'{name} {len(b)} {zlib.crc32(b)}')
+    rows.append(f'{name} {len(b)} {int(subprocess.check_output(['cksum'],input=b).split()[0])}')
 (p/'good.manifest').write_text('\n'.join(rows)+'\n')
 rows[-1]='28998.png '+str(len(files['28998.png']))+' 0'
 (p/'bad.manifest').write_text('\n'.join(rows)+'\n')
