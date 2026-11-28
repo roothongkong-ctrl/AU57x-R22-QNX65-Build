@@ -1,0 +1,92 @@
+name: MediaSkin R42C exact OEM startup and stock recovery contract (NO INSTALL)
+on:
+  push:
+    branches: [mediasskin-r39-qnx-runtime]
+    paths: ['.github/workflows/mediasskin-r42c-stock.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  original-runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Recover exact original MU1005 app70
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          mkdir firmware original-tools evidence
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          archive="$PWD/firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z"
+          echo "6946216d1f87f073aefc873a4252b9b952d261e3b9fd2fedf403d26ea2f2db94  $archive" | sha256sum -c -
+          git fetch --depth 1 origin 713fddea9bb11acfdb1df7eff02ca645011ad6d6
+          git archive FETCH_HEAD tools/mu1005_extract_app70.py | tar -x -C original-tools
+          git fetch --depth 1 origin 7c7ced59f733c0fea86685ee896154bc2e82eb14
+          git archive FETCH_HEAD tools/mu1005_extract_stage2.py | tar -x -C original-tools
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv /tmp/extract-venv
+          /tmp/extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+          python3 original-tools/tools/mu1005_extract_app70.py "$archive" "$RUNNER_TEMP/app70/app.img"
+          /tmp/extract-venv/bin/python extractor/tools/extract_firmware.py --source "$RUNNER_TEMP/app70/app.img" --output "$RUNNER_TEMP/original" --variant 70 --qnxmount-root "$PWD/qnxmount" > /tmp/app-summary.json
+          /tmp/extract-venv/bin/python original-tools/tools/mu1005_extract_stage2.py "$archive" "$RUNNER_TEMP/original/stage2" --toolkit extractor --qnxmount qnxmount --report evidence/stage2-summary.json
+      - name: Check exact OEM JXE and background fingerprints and startup edits
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/original/filesystems/MMX2/app/70/default/app.img"
+          jxe="$RUNNER_TEMP/original/stage2/filesystems/stage2/ifs/lsd.jxe"
+          img="$app/eso/hmi/lsd/images/HMISystemMIBHigh3D/9150.png"
+          lsd="$app/eso/hmi/lsd/lsd.sh"
+          test -f "$lsd"
+          cksum "$jxe" "$img" "$lsd" | tee evidence/oem-cksum.txt
+          sha256sum "$jxe" "$img" "$lsd" | tee evidence/oem-sha256.txt
+          test "$(cksum < "$jxe")" = "4024675461 43229093"
+          test "$(cksum < "$img")" = "4064726070 1759"
+          echo "a7389e414b2a4539397845b6f939d380a99b395c7c9311e98b0cda24491c5726  $img" | sha256sum -c -
+          cat > "$RUNNER_TEMP/edit_bootclasspath.sh" <<'SH'
+          #!/bin/sh
+          set -eu
+          mode=$1; src=$2; out=$3
+          anchor='BOOTCLASSPATH="$BOOTCLASSPATH:$LSD_DIR/lsd.jxe"'
+          old='BOOTCLASSPATH="$BOOTCLASSPATH:/eso/hmi/lsd/jars/MusicSkinR21.jar"'
+          new='if [ "$RUN_MODE" != "swdl" ]; then BOOTCLASSPATH="$BOOTCLASSPATH:/eso/hmi/lsd/jars/MusicSkinR21.jar"; fi'
+          [ ! -e "$out" ] || exit 2
+          awk -v a="$anchor" -v o="$old" -v n="$new" '
+          $0==a {ac++; ai=NR} $0==o || $0==n {ec++; ei=NR; next}
+          /^[[:space:]]*#/ {next}
+          index($0,"MusicSkinR21.jar") {bad=1}
+          index($0,"-Xbootclasspath:$BOOTCLASSPATH") && index($0,"-jxe:$LSD_DIR/lsd.jxe") {lc++; li=NR}
+          END {exit !(ac==1 && lc==1 && ai<li && ec<=1 && (!ec || ei<ai) && !bad)}' "$src" || exit 3
+          trap 'rm -f "$out"' 0 1 2 15
+          awk -v a="$anchor" -v o="$old" -v n="$new" -v m="$mode" '$0==o || $0==n {next} $0==a && m=="add" {print n} {print}' "$src" > "$out"
+          awk -v a="$anchor" -v o="$old" -v n="$new" -v m="$mode" 'FNR==1 {f++} $0==o || $0==n {if(f==2){num++; en=FNR; if($0!=n)bad=1};next} f==1 {old[++i]=$0;next} $0==a {an=FNR} {if(old[++j]!=$0)bad=1} END {exit !(i==j && !bad && (m=="add" ? num==1 && en+1==an : num==0))}' "$src" "$out" || exit 4
+          sh -n "$out" || exit 5
+          trap - 0 1 2 15
+          SH
+          e="$RUNNER_TEMP/edit_bootclasspath.sh"
+          # Actual OEM bytes, not a synthetic boot-script fixture.
+          sh "$e" add "$lsd" "$RUNNER_TEMP/installed.sh"
+          sh "$e" remove "$RUNNER_TEMP/installed.sh" "$RUNNER_TEMP/restored.sh"
+          cmp "$lsd" "$RUNNER_TEMP/restored.sh"
+          sh "$e" add "$RUNNER_TEMP/installed.sh" "$RUNNER_TEMP/repeated.sh"
+          cmp "$RUNNER_TEMP/installed.sh" "$RUNNER_TEMP/repeated.sh"
+          echo 'OEM_LSD_EDIT_ROUNDTRIP_PASS' | tee evidence/edit-result.txt
+          echo 'OEM_JXE_AND_STOCK_9150_FINGERPRINT_PASS' | tee -a evidence/edit-result.txt
+          echo 'HOST_EDIT_ONLY_NOT_J9_HMI_SWDL_RUNTIME' | tee -a evidence/edit-result.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MediaSkin-R42C-stock-contract-NO-INSTALL
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 14
