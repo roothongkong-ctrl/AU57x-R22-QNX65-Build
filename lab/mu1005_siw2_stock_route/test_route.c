@@ -19,7 +19,7 @@ static void release(void*v,MuSiw2Prepared*p){(void)v;(void)p;}
 static int32_t add(void*p,void*k,void*i){assert((uintptr_t)p==DP&&k==key.b&&i==info.b+24);registered++;put(DP+MU_RECORD_ARRAY_COUNT_OFF,1);put(A,R);put(R,42);return 42;}
 static void update(void*p,uint32_t id,void*i){assert((uintptr_t)p==DP&&id==42&&i==info.b);}
 static int owns(void*v,uint32_t id,const char*k){(void)v;return registered&&id==42&&!strcmp(k,"phone");}
-static int rename(void*v,uint32_t i,const char*k,const char*n){(void)v;(void)i;(void)k;(void)n;return 0;}
+static int rename_fixture(void*v,uint32_t i,const char*k,const char*n){(void)v;(void)i;(void)k;(void)n;return 0;}
 static int publish(void*v){(void)v;return registered==1;}
 static int publisher(void*v,uint32_t*p){(void)v;*p=P;return 1;}
 static int needed(void*v,uint32_t i,uint32_t p){(void)v;return i==42&&p==R+8;}
@@ -33,7 +33,7 @@ static void disconnect(void*p,uint32_t i){assert((uintptr_t)p==C&&i==42);stopped
 static int probe(void*v){(void)v;return 1;}
 static int config(void*v,uint64_t e,MuSiw2NativeRecords*r,MuSiNotice*n,MuSiw2Activation*a,MuSiCancel*c){
  (void)v;struct mu_si_reader rd={0,readmem};assert(e==7);
- *r=(MuSiw2NativeRecords){.controller=C,.session=8,.epoch=e,.reg={0,admission,add,update,rd},.prepare=prepare,.release=release,.owns=owns,.rename=rename,.publish=publish};
+ *r=(MuSiw2NativeRecords){.controller=C,.session=8,.epoch=e,.reg={0,admission,add,update,rd},.prepare=prepare,.release=release,.owns=owns,.rename=rename_fixture,.publish=publish};
  *n=(MuSiNotice){.reader=rd,.controller=C,.session=8,.epoch=e,.admit=notice_admit,.publisher=publisher,.notice_needed=needed,.notice_observed=observed,.notify=notify};
  *a=(MuSiw2Activation){.reader=rd,.controller=C,.epoch=e,.admit=admit,.receiver=confirmed,.activate=activate};
  *c=(MuSiCancel){.reader=rd,.key={C,0,8,e},.admit=admit,.wrapper_ready=ready,.retired=gone,.disconnect=disconnect};

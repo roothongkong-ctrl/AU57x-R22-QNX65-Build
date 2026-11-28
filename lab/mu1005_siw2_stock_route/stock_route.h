@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #ifndef MU1005_SIW2_STOCK_ROUTE_H
 #define MU1005_SIW2_STOCK_ROUTE_H
+#include <stddef.h>
 #include "auto_routes.h"
 #include "activation.h"
 #include "cancel.h"

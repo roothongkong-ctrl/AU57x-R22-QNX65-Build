@@ -6,9 +6,10 @@
 状态：**SOURCE REVIEW ONLY / NO INSTALL / NOT VEHICLE VERIFIED**
 
 ## 最新接续快照（2026-11-29，覆盖旧版下一任务）
-- R105.339 `f988812cca10af0178e0812ee28c2a08b4234a53` [run46171515834](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46171515834) 两项 SUCCESS（141060765536/141060765755）。原厂断开 wrapper/状态表和 deferred drain 已过，不重跑。
-- R105.340 [说明](../lab/mu1005_siw2_stock_route/STATUS_CN.md)：直接复用既有 registration/notice/activation/cancel，接成 MuAutoProvider 原厂路线 start/tick/stop，真实连接证明独立、失败恢复后才切备用。新增 host 实际 adapter 串联（native fixture）与 ARM 统一链接两路待验收。尚缺真正 OEM owner、metadata/list publisher/资源清理及备用 DIO provider；NO INSTALL。
-- 下一任务：实际 OEM provider 对接（利用已有 owner 证据和 DIO 运行模块），不要再增加孤立测试层，首连优先、保留有线和 MFi；原厂先、LuKa+原厂 DIO 备用。
+- R105.339 run46171515834 两项 SUCCESS（141060765536/141060765755），原厂断开 wrapper/状态表和 deferred drain 已过。
+- R105.340 `ed741f4d1dcf5599cbe176e06f4586e1dd2e337f` [run46172145964](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46172145964) 两项 FAILURE：host fixture rename 与 stdio 重名；QNX 公开入口头文件顺序导致 size_t 未定义。
+- R105.341 仅修复这两个编译问题，保留既有原厂 registration/notice/activation/cancel 串联及双路线策略；原两项重新验收。真实 OEM owner、metadata/list publisher、资源清理及备用 DIO provider 仍待接线，NO INSTALL。
+- 下一任务：验收修复 run，再直接接真实 provider，首连优先，不重复独立模块旧测试。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
 
