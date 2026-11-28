@@ -6,9 +6,9 @@
 状态：**SOURCE REVIEW ONLY / NO INSTALL / NOT VEHICLE VERIFIED**
 
 ## 最新接续快照（2026-11-29，覆盖旧版下一任务）
-- R105.338 `81915db1897fee0e0c553d13f777ae987e981fd8` 三路 SUCCESS：[退出 run46170757717](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46170757717) jobs141058432241/141058432535；[原厂 run46170757719](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46170757719) job141058432149。原厂 getter 0x164ee0 index+0x1120/table+0x1128，包装 0x1650e8→slot32 r2=0，0x165730 转换第三参；deferred 清除仅见 activation/初始化附近，无独立立即取消证据。
-- R105.339 [说明](../lab/mu1005_siw2_cancel/STATUS_CN.md)：绑定原厂断开 wrapper、原厂状态表只读定位、取消意图及 route stop 适配；deferred 等原厂处理，进入 active 后只断一次，资源完全恢复才切备用。若 deferred 不退仍阻塞，非即时取消。新 host/ARM 两项待验收；不重跑旧模块。NO INSTALL。
-- 下一任务：不反复扫描 deferred，优先直接整合真实原厂 owner/metadata/publisher 与 SIW2/DIO 双路线，复用现成函数，独立立即取消与删除留明确阻塞，保留有线、MFi、恢复。原厂优先、LuKa+原厂 DIO 备用，首连优先。
+- R105.339 `f988812cca10af0178e0812ee28c2a08b4234a53` [run46171515834](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46171515834) 两项 SUCCESS（141060765536/141060765755）。原厂断开 wrapper/状态表和 deferred drain 已过，不重跑。
+- R105.340 [说明](../lab/mu1005_siw2_stock_route/STATUS_CN.md)：直接复用既有 registration/notice/activation/cancel，接成 MuAutoProvider 原厂路线 start/tick/stop，真实连接证明独立、失败恢复后才切备用。新增 host 实际 adapter 串联（native fixture）与 ARM 统一链接两路待验收。尚缺真正 OEM owner、metadata/list publisher/资源清理及备用 DIO provider；NO INSTALL。
+- 下一任务：实际 OEM provider 对接（利用已有 owner 证据和 DIO 运行模块），不要再增加孤立测试层，首连优先、保留有线和 MFi；原厂先、LuKa+原厂 DIO 备用。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
 
