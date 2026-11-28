@@ -6,9 +6,9 @@
 状态：**SOURCE REVIEW ONLY / NO INSTALL / NOT VEHICLE VERIFIED**
 
 ## 最新接续快照（2026-11-29，覆盖旧版下一任务）
-- R105.334 `2fd549cefd470dbb3831cea1b526258b0553aa37` 三项 SUCCESS：[绑定 run46168546426](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46168546426) jobs141051492289/141051492618；[原厂 run46168546441](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46168546441) job141051492331。原厂实际 0x166b60 ID、0x166b70 app、0x166b74 尾跳 0x166a70；0x180de0 是三参、特定 publisher 子对象，不按无参调用。R105.333/332 已过。
-- R105.335 [说明](../lab/mu1005_siw2_activate/STATUS_CN.md)：原厂激活函数 QNX ARM 绑定，复用既有 activation/snapshot；LuKa 控制器补真实 deferred observer，native idle 等待启动不清会话/不重复启动，未退役不删记录。新增两路 host ledger、ARM 组合，待验收。NO INSTALL。最多20路，不重复已验收。
-- 下一任务：接真实 publisher/无线 metadata、cancel/remove、native owner 调度，整合激活 adapter 到 SIW2 socket/records/DIO 现有组件；当前没有真实 OEM provider 或实车无线首连。保留有线和 MFi。
+- R105.335 `b553ec7d3e2156680f1d9396014061737dc0b52c` [run46169523223](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46169523223) 两路 SUCCESS（job141054532101/141054532298）。原厂激活 0x166a70、deferred pending 修复已过 host/ARM；原厂 publish/cancel/remove 真实绑定未闭环。
+- 用户确定原厂优先，成熟 GitHub 方案备用，自动切换，两路线同包。R105.336 [说明](../lab/mu1005_auto_routes/STATUS_CN.md)：复用 R105.305 selector，新增自动执行 dispatcher、恢复后新 epoch 切备用、插线优先；两路 host/ARM 并行，成功后集中打包已验收 R105.328 与新统一 SI 模块。两条路线真实 provider 仍需绑定，公共原厂接口不能通过备用跳过。NO INSTALL。
+- 下一任务：完成原厂 publisher/cancel/remove 真实调用路径与 LuKa 对应适配，连接 dispatcher 的真实 provider；优先首连、无重复模拟测试，保留 MFi、有线及恢复。正式超时未决定。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
 

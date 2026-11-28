@@ -1,0 +1,83 @@
+name: R105.336 original first automatic alternate route (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105336-auto-routes.yml','lab/mu1005_auto_routes/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  host-auto-fallback:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -eux
+          l=lab/mu1005_auto_routes
+          m=lab/mu1005_multiroute
+          cc -std=gnu99 -Wall -Wextra -Werror -O2 -I"$l" -I"$m" "$l"/{auto_routes,test_auto}.c "$m"/route_select.c -o /tmp/auto-routes
+          /tmp/auto-routes
+  qnx-unified-dual-route:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - run: |
+          set -eux
+          git init donor
+          git -C donor remote add origin https://github.com/luka-dev/mib2q-carplay-rgi.git
+          git -C donor fetch --depth 1 origin 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          git -C donor checkout --detach FETCH_HEAD
+          test "$(git -C donor rev-parse HEAD)" = 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          python3 lab/mu1005_siw2_activate/adapt_controller.py donor/wireless/si
+          mkdir output
+          docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 bash -ec '
+            d=donor/wireless/si
+            m=integration/mu1005_si_native
+            r=lab/mu1005_siw2_native_records
+            o=lab/mu1005_siw2_objects
+            b=lab/mu1005_siw2_stock_bind
+            a=lab/mu1005_siw2_activate
+            s=lab/mu1005_siw2_socket
+            w=lab/mu1005_siw2_bridge
+            l=lab/mu1005_auto_routes
+            q=lab/mu1005_multiroute
+            arm-unknown-nto-qnx6.5.0eabi-gcc -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -O2 -fPIC -shared -Wl,--no-undefined -Wl,--hash-style=sysv -I"$d" -I"$m" -I"$r" -I"$o" -I"$b" -I"$a" -I"$s" -I"$w" -I"$l" -I"$q" "$d"/{si_wire,si_controller}.c "$m"/si_mu1005_{activation,snapshot,layout,registration}.c "$r"/native_records.c "$o"/objects.c "$b"/stock_bind.c "$a"/activation.c "$s"/siw2_socket.c "$w"/siw2_bridge.c "$l"/auto_routes.c "$q"/route_select.c -lsocket -lc -o output/libmu1005_siw2_dual_route_review.so
+            arm-unknown-nto-qnx6.5.0eabi-readelf -h -sW output/libmu1005_siw2_dual_route_review.so > output/elf.txt
+            grep -E "Machine:.*ARM" output/elf.txt
+            for sym in mu_auto_tick mu_siw2_socket_tick mu_siw2_activation_begin mu_siw2_native_upsert; do grep -F "$sym" output/elf.txt; done
+          '
+          cp lab/mu1005_auto_routes/STATUS_CN.md output/
+          cp donor/LICENSE output/
+          tar -czf output/combined-source.tar.gz donor/wireless/si integration/mu1005_si_native/si_mu1005_*.{c,h} lab/mu1005_siw2_{native_records,objects,stock_bind,activate,socket,bridge} lab/mu1005_auto_routes lab/mu1005_multiroute
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R105336-unified-SI-dual-route-NO-INSTALL
+          path: output/
+  package-both:
+    needs: [host-auto-fallback,qnx-unified-dual-route]
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: R105336-unified-SI-dual-route-NO-INSTALL
+          path: bundle/si
+      - run: |
+          set -eux
+          mkdir -p bundle/previous
+          gh run download 46166026620 --repo "$GITHUB_REPOSITORY" --name MU1005-R105328-REUSE-REVIEW-NO-INSTALL --dir bundle/previous
+          cp lab/mu1005_auto_routes/STATUS_CN.md bundle/README_NO_INSTALL.md
+          (cd bundle && find . -type f -print0 | sort -z | xargs -0 sha256sum > /tmp/R105336.sha256)
+          cp /tmp/R105336.sha256 bundle/SHA256SUMS
+          (cd bundle && sha256sum -c SHA256SUMS && zip -r ../MU1005-R105336-DUAL-ROUTE-REVIEW-NO-INSTALL.zip .)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MU1005-R105336-DUAL-ROUTE-REVIEW-NO-INSTALL
+          path: MU1005-R105336-DUAL-ROUTE-REVIEW-NO-INSTALL.zip
