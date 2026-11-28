@@ -1,0 +1,2 @@
+# R105.338 原厂已建立会话退出接口
+R105.337 三路 SUCCESS：run46170234945 jobs141056753792/141056754077，run46170235019 job141056753908。原厂退出路径证据：0x164ee0 获取状态对象，0x1650f8→0x164ee0 后 0x165108 读 vtable+32、0x16510c blx，0x16574c/760 同样调用；与 LuKa 的 state getter + slot32 模式相符。原厂 reset 0x188018–30 清 app/state/id，但不是可直接调用的入口。新增 exact QNX state getter 绑定与当前已注册 wireless active context 的 slot32 退出适配；r2=1 移除语义必须由独立原厂状态对象/函数证明确认。等待原厂 idle 及独立资源释放证明后才准切备用；不直接写状态字段、不得重复退出或清有线会话。尚未接真实 owner、vtable 语义证明、deferred cancel 或设备删除；不冒充实际原厂执行。新 host 专项、ARM 链接与原厂断开包装函数参数/延迟字段定向分析3路。继续原厂优先 LuKa备用，NO INSTALL。

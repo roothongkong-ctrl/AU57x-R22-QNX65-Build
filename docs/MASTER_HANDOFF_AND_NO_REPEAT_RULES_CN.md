@@ -6,9 +6,9 @@
 状态：**SOURCE REVIEW ONLY / NO INSTALL / NOT VEHICLE VERIFIED**
 
 ## 最新接续快照（2026-11-29，覆盖旧版下一任务）
-- R105.336 `14d6fc763b84a01d695ec7e54f806d8b99e3c448` [run46170022224](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46170022224) 三路 SUCCESS（141056097687/141056097929/141056262919），双路线研发集中包 artifact15273192929。用户确定原厂优先、LuKa+原厂DIO备用、自动切换，只有恢复完才切，不并发车机运行。R105.335 已过。
-- R105.337 [说明](../lab/mu1005_siw2_publish/STATUS_CN.md)：原厂实际三参数设备发现通知 0x180de0 接入源码（publisher 子对象、id、record+8），非完整连接状态发布；实际 owner/通知条件仍需证明。新 host/ARM 两路与真实原厂退出定向分析一路，待验收。NO INSTALL，不重跑旧测试。
-- 下一任务：读取实际退出调用证据，接原厂状态对象/退出/删除及真实 publisher 子对象，接两路线 provider。不得照搬 MU1316 地址、不能跳过 MFi；正式超时未定，首连优先。
+- R105.337 `7d888f891dbb92f1c5b050d61835cdd08e213de5` 三路 SUCCESS：[通知 run46170234945](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46170234945) jobs141056753792/141056754077；[退出证据 run46170235019](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46170235019) job141056753908。原厂 state getter 0x164ee0，实际 slot32 call 0x16510c、0x165760；reset stores 0x188018–30 非函数入口。R105.336 双路线集中包已过。
+- R105.338 [说明](../lab/mu1005_siw2_exit/STATUS_CN.md)：绑定本车 state getter/active-context slot32 退出适配，须独立状态对象/函数证明；原厂恢复确认后才能切备用。新 host/ARM/原厂定向参数3路，待验收。deferred cancel 和原厂删除/真实 owner 未闭合。NO INSTALL。
+- 下一任务：依据新原厂断开函数证据完成 deferred cancel、真实 state/vtable provider，接原厂通知与退出到两路线，保留有线和 MFi，优先真实首连，不重复已通过模块。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
 
