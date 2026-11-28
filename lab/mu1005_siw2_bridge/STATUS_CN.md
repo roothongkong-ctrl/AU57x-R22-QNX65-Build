@@ -1,0 +1,2 @@
+# R105.329 直接复用 LuKa 原版 SIW2 控制器
+R105.328 已打包但缺 daemon 所需 SIW2 服务；LuKa 固定 20c94f51 的 wireless/si/si_wire.c、si_controller.c 是实际完整请求解析、会话、幂等 ledger 源码。此次不重写它们，不复用异固件 si_native 固定地址；新增 MU1005 原厂 SI owner 单一 dispatch 包装，将192字节实际 SIW2 请求交给原版控制器，真实 owner/daemon/phone admission 由原厂提供者确认，未授权不执行，重试不重复原厂动作。仅编译新增模块，沿用 QNX 缓存；原有三模块不重编。测试仅 fixture owner/ops，未提供真正 SI native 回调、socket 接收/原厂队列、子进程接线，不能安装。原厂 MFi、有线优先不更改。
