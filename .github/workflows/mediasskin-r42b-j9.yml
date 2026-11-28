@@ -1,0 +1,123 @@
+name: MediaSkin R42B original J9 isolated startup (NO INSTALL)
+on:
+  push:
+    branches: [mediasskin-r39-qnx-runtime]
+    paths: ['.github/workflows/mediasskin-r42b-j9.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  original-runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Recover exact original MU1005 app70
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          mkdir firmware original-tools evidence
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          archive="$PWD/firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z"
+          echo "6946216d1f87f073aefc873a4252b9b952d261e3b9fd2fedf403d26ea2f2db94  $archive" | sha256sum -c -
+          git fetch --depth 1 origin 713fddea9bb11acfdb1df7eff02ca645011ad6d6
+          git archive FETCH_HEAD tools/mu1005_extract_app70.py | tar -x -C original-tools
+          git fetch --depth 1 origin 7c7ced59f733c0fea86685ee896154bc2e82eb14
+          git archive FETCH_HEAD tools/mu1005_extract_stage2.py | tar -x -C original-tools
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv /tmp/extract-venv
+          /tmp/extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+          python3 original-tools/tools/mu1005_extract_app70.py "$archive" "$RUNNER_TEMP/app70/app.img"
+          /tmp/extract-venv/bin/python extractor/tools/extract_firmware.py --source "$RUNNER_TEMP/app70/app.img" --output "$RUNNER_TEMP/original" --variant 70 --qnxmount-root "$PWD/qnxmount" > /tmp/app-summary.json
+          /tmp/extract-venv/bin/python original-tools/tools/mu1005_extract_stage2.py "$archive" "$RUNNER_TEMP/original/stage2" --toolkit extractor --qnxmount qnxmount --report evidence/stage2-summary.json
+      - name: Prepare OEM J9 layout and static ELF dependency evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          export OEM="$RUNNER_TEMP/original/stage2/filesystems/stage2/ifs/jre"
+          test -f "$OEM/bin/j9"
+          file "$OEM/bin/j9" | tee evidence/j9-elf.txt
+          readelf -h -l -d "$OEM/bin/j9" >> evidence/j9-elf.txt
+          python3 - "$OEM" <<'PY'
+          from pathlib import Path
+          import sys,json,subprocess
+          root=Path(sys.argv[1])
+          rows=[]
+          for p in sorted(root.rglob("*")):
+              if p.is_file() and not p.is_symlink():
+                  with p.open("rb") as f: magic=f.read(4)
+                  if magic==b"\x7fELF":
+                      r=subprocess.run(["readelf","-d",str(p)],capture_output=True,text=True)
+                      rows.append({"file":str(p.relative_to(root)),"dynamic":r.stdout,"rc":r.returncode})
+          Path("evidence/j9-dynamic.json").write_text(json.dumps(rows,indent=2))
+          print("J9_ELF_FILES",len(rows))
+          PY
+      - name: Reuse QNX 6.5 toolchain
+        run: |
+          git clone --depth=1 https://github.com/luka-dev/qnx65-armv7-toolchain.git /tmp/qnx65-toolchain
+          git -C /tmp/qnx65-toolchain rev-parse HEAD > evidence/toolchain-sha.txt
+          docker build --platform linux/amd64 --target base-env --build-arg BASE=base-8.5 -t qnx65-armv7-toolchain:8.5 /tmp/qnx65-toolchain
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-arm
+      - name: Execute original J9 version in disposable QNX virtual machine
+        shell: bash
+        run: |
+          set -euo pipefail
+          export OEM="$RUNNER_TEMP/original/stage2/filesystems/stage2/ifs/jre"
+          cat > "$RUNNER_TEMP/j9probe.c" <<'C'
+          #include <stdio.h>
+          #include <stdlib.h>
+          #include <unistd.h>
+          #include <process.h>
+          #include <errno.h>
+          #include <string.h>
+          #ifndef __QNXNTO__
+          #error not QNX
+          #endif
+          int main(void) {
+            const char *j="/ifs/jre/bin/j9";
+            const char *args[]={j,"-version",0};
+            const char *env[]={"PATH=/ifs/jre/bin:/proc/boot:/bin:/usr/bin","LD_LIBRARY_PATH=/ifs/jre/bin:/ifs/jre/lib:/proc/boot","JAVA_HOME=/ifs/jre","HOME=/dev/shmem",0};
+            int s;
+            if(access(j,X_OK)){printf("OEM_J9_ACCESS_ERROR=%d %s\n",errno,strerror(errno));return 2;}
+            puts("OEM_J9_SPAWN_BEGIN");fflush(stdout);
+            s=spawnve(P_WAIT,j,args,env);
+            printf("OEM_J9_SPAWN_RETURN=%d errno=%d\n",s,s<0?errno:0);
+            if(s!=0)return 3;
+            puts("OEM_J9_VERSION_EXIT_OK");
+            return 0;
+          }
+          C
+          docker run --rm --platform linux/amd64 -v "$RUNNER_TEMP":/work -w /work qnx65-armv7-toolchain:8.5 arm-unknown-nto-qnx6.5.0eabi-gcc -O2 -Wall -Wextra j9probe.c -o j9probe
+          python3 - /tmp/qnx65-toolchain/tests/qemu-run.sh /tmp/qnx65-toolchain/tests/qemu-run-j9.sh <<'PY'
+          import sys
+          from pathlib import Path
+          s=Path(sys.argv[1]).read_text()
+          anchor='cp "$BIN" "$WORK/$NAME"\n'
+          assert s.count(anchor)==1
+          s=s.replace(anchor,anchor+'cp -a "$OEM" "$WORK/oem-jre"\n',1)
+          anchor='\n$NAME\nEOF\n'
+          assert s.count(anchor)==1
+          s=s.replace(anchor,'\n$NAME\nEOF\npython3 - "$WORK" <<\'MANIFEST\'\nfrom pathlib import Path\nimport sys,os\nw=Path(sys.argv[1]); root=w/"oem-jre"\nwith (w/"test.build").open("a") as f:\n    f.write("\\n[type=dir] /ifs\\n[type=dir] /ifs/jre\\n")\n    for p in sorted(root.rglob("*")):\n        rel=p.relative_to(root).as_posix(); dest="/ifs/jre/"+rel\n        if any(c in rel for c in " \\t\\r\\n=\\\""):\n            raise ValueError(rel)\n        if p.is_symlink():\n            f.write("[type=link] "+dest+"="+os.readlink(p)+"\\n")\n        elif p.is_dir():\n            f.write("[type=dir] "+dest+"\\n")\n        elif p.is_file():\n            f.write("[type=file perms=0755] "+dest+"=/w/oem-jre/"+rel+"\\n")\nMANIFEST\n',1)
+          Path(sys.argv[2]).write_text(s)
+          PY
+          chmod +x /tmp/qnx65-toolchain/tests/qemu-run-j9.sh
+          QEMU_KEEP_LOG="$PWD/evidence/j9-serial.log" QEMU_RUN_SECS=45 QEMU_TIMEOUT=120 /tmp/qnx65-toolchain/tests/qemu-run-j9.sh "$RUNNER_TEMP/j9probe" 8.5 | tee evidence/j9-console.txt
+          grep -Fq OEM_J9_VERSION_EXIT_OK evidence/j9-console.txt
+          grep -Ei 'java version|j9vm|j9 vm|IBM J9' evidence/j9-console.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MediaSkin-R42B-J9-runtime-evidence-NO-INSTALL
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 14
