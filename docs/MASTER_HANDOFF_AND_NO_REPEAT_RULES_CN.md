@@ -6,9 +6,9 @@
 状态：**SOURCE REVIEW ONLY / NO INSTALL / NOT VEHICLE VERIFIED**
 
 ## 最新接续快照（2026-11-29，覆盖旧版下一任务）
-- R105.331 `bb50eb358233b07a01ecc612ef069a5ffa036656` bridge 两项实际 SUCCESS：[run 46167490255](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46167490255)，job 141048153163 / 141048153347；原厂 SI 锚点 [run 46167490366](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46167490366) 已 SUCCESS（job 141048153525）。原始日志确认登记调用点 0x17c75c → 0x16ff4c；同原厂调用路径的三个 UnicodeString8 默认构造调用 0x17c608/614/620 → PLT 0x115180，三个析构 0x17c918/920/928 → PLT 0x1147cc；setString PLT 0x114694 为导入候选，尚需确认目标编码及对象参数；publish/activation/reset 仍为未命名候选，不能猜作已闭合。R105.330、328 已验收。
-- R105.332 [说明](../lab/mu1005_siw2_socket/STATUS_CN.md)：补实际 Unix 接收器至原厂 owner tick，复用已通过 LuKa 控制器、SIA3、现有 CPRX 非阻塞模式；实际上游诊断客户端 host 联调 + 新 ARM 组合构建两路，结果待查。NO INSTALL；最多20路并行，不重复已验收模块。
-- 下一任务：读取 R105.331 原厂锚点取证结果，优先接本车构造/析构、publish、activate/remove/cancel及真实 owner tick，不能套用异固件地址或伪造 MFi。首阶段只求真实无线首连，保留原厂有线及回滚。
+- R105.332 [run 46167672057](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46167672057) 两路 SUCCESS（job 141048719098 / 141048719350），实际 LuKa 原版客户端 AF_UNIX 主机联调及 QNX ARM 构建；非原厂实车运行。R105.331 3项 SUCCESS：原厂 SI job 141048153525 确认 0x17c75c→0x16ff4c，默认 ctor 0x115180、dtor 0x1147cc，setString PLT 0x114694；原厂 metadata/编码/publish 尚未确认。
+- R105.333 [说明](../lab/mu1005_siw2_objects/STATUS_CN.md)：本车原生对象构造/逆序析构连接 R105.330 prepare/release ABI，三项新专项（host、ARM、原厂实际参数），待验收。真实 SI provider 尚缺，不重复已验收模块，最多20路不凑数。NO INSTALL。
+- 下一任务：读取原厂参数分析，确定原厂 metadata/编码及实际 activate/publish 函数，再接真实 owner 及启动/退出，保留原厂有线和 MFi，首阶段只求真实无线首连。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
 
