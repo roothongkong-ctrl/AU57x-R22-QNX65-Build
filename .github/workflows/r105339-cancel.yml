@@ -1,0 +1,54 @@
+name: R105.339 original disconnect wrapper and deferred drain (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105339-cancel.yml','lab/mu1005_siw2_cancel/cancel.*','lab/mu1005_siw2_cancel/test_cancel.c']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host-cancel:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -eux
+          git init donor
+          git -C donor remote add origin https://github.com/luka-dev/mib2q-carplay-rgi.git
+          git -C donor fetch --depth 1 origin 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          git -C donor checkout --detach FETCH_HEAD
+          d=donor/wireless/si
+          m=integration/mu1005_si_native
+          l=lab/mu1005_siw2_cancel
+          cc -std=gnu99 -Wall -Wextra -Werror -O2 -I"$d" -I"$m" -Ilab/mu1005_siw2_native_records -Ilab/mu1005_siw2_objects -Ilab/mu1005_siw2_stock_bind -I"$l" "$l"/{cancel,test_cancel}.c "$m"/si_mu1005_{layout,snapshot}.c lab/mu1005_siw2_stock_bind/stock_bind.c -o /tmp/notice
+          /tmp/notice
+  qnx-cancel-link:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - run: |
+          set -eux
+          git init donor
+          git -C donor remote add origin https://github.com/luka-dev/mib2q-carplay-rgi.git
+          git -C donor fetch --depth 1 origin 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          git -C donor checkout --detach FETCH_HEAD
+          mkdir output
+          docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 bash -ec '
+            d=donor/wireless/si
+            m=integration/mu1005_si_native
+            l=lab/mu1005_siw2_cancel
+            arm-unknown-nto-qnx6.5.0eabi-gcc -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -O2 -fPIC -shared -Wl,--no-undefined -Wl,--hash-style=sysv -I"$d" -I"$m" -Ilab/mu1005_siw2_native_records -Ilab/mu1005_siw2_objects -Ilab/mu1005_siw2_stock_bind -I"$l" "$l"/cancel.c "$m"/si_mu1005_{layout,snapshot}.c lab/mu1005_siw2_stock_bind/stock_bind.c -lc -o output/libmu1005_cancel_review.so
+            arm-unknown-nto-qnx6.5.0eabi-readelf -h -sW output/libmu1005_cancel_review.so > output/elf.txt
+            grep -E "Machine:.*ARM" output/elf.txt
+            grep -F mu_si_cancel_route_stop output/elf.txt
+          '
+          cp lab/mu1005_siw2_cancel/{cancel.c,cancel.h,STATUS_CN.md} output/
+          cp donor/LICENSE output/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R105339-SI-CANCEL-ARM-NO-INSTALL
+          path: output/

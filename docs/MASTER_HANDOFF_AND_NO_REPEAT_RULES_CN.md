@@ -6,9 +6,9 @@
 状态：**SOURCE REVIEW ONLY / NO INSTALL / NOT VEHICLE VERIFIED**
 
 ## 最新接续快照（2026-11-29，覆盖旧版下一任务）
-- R105.337 `7d888f891dbb92f1c5b050d61835cdd08e213de5` 三路 SUCCESS：[通知 run46170234945](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46170234945) jobs141056753792/141056754077；[退出证据 run46170235019](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46170235019) job141056753908。原厂 state getter 0x164ee0，实际 slot32 call 0x16510c、0x165760；reset stores 0x188018–30 非函数入口。R105.336 双路线集中包已过。
-- R105.338 [说明](../lab/mu1005_siw2_exit/STATUS_CN.md)：绑定本车 state getter/active-context slot32 退出适配，须独立状态对象/函数证明；原厂恢复确认后才能切备用。新 host/ARM/原厂定向参数3路，待验收。deferred cancel 和原厂删除/真实 owner 未闭合。NO INSTALL。
-- 下一任务：依据新原厂断开函数证据完成 deferred cancel、真实 state/vtable provider，接原厂通知与退出到两路线，保留有线和 MFi，优先真实首连，不重复已通过模块。
+- R105.338 `81915db1897fee0e0c553d13f777ae987e981fd8` 三路 SUCCESS：[退出 run46170757717](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46170757717) jobs141058432241/141058432535；[原厂 run46170757719](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46170757719) job141058432149。原厂 getter 0x164ee0 index+0x1120/table+0x1128，包装 0x1650e8→slot32 r2=0，0x165730 转换第三参；deferred 清除仅见 activation/初始化附近，无独立立即取消证据。
+- R105.339 [说明](../lab/mu1005_siw2_cancel/STATUS_CN.md)：绑定原厂断开 wrapper、原厂状态表只读定位、取消意图及 route stop 适配；deferred 等原厂处理，进入 active 后只断一次，资源完全恢复才切备用。若 deferred 不退仍阻塞，非即时取消。新 host/ARM 两项待验收；不重跑旧模块。NO INSTALL。
+- 下一任务：不反复扫描 deferred，优先直接整合真实原厂 owner/metadata/publisher 与 SIW2/DIO 双路线，复用现成函数，独立立即取消与删除留明确阻塞，保留有线、MFi、恢复。原厂优先、LuKa+原厂 DIO 备用，首连优先。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
 
