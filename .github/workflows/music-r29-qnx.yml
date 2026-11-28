@@ -1,0 +1,34 @@
+name: MusicSkin R29 QNX65 multi-image preflight
+on:
+  push:
+    branches: [mediasskin-r17]
+    paths:
+      - 'media_skin_r29/**'
+      - '.github/workflows/music-r29-qnx.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qnx65-rotation-preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: mkdir -p media_r29_result
+      - name: Reuse QNX65 ARMv7 toolchain
+        run: git clone --depth=1 https://github.com/luka-dev/qnx65-armv7-toolchain.git /tmp/qnx65-toolchain
+      - name: Build QNX environment
+        run: |
+          set -o pipefail
+          docker build --platform linux/amd64 --target base-env --build-arg BASE=base-8.5 -t au57x-qnx65-cc:8.5 /tmp/qnx65-toolchain 2>&1 | tee media_r29_result/toolchain.log
+      - name: Install QEMU
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-arm
+      - name: Run real QNX shell with R28 preflight and corrupted fixture
+        run: bash media_skin_r29/run_qnx.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MusicSkin-R29-QNX-review-only
+          path: media_r29_result/
+          if-no-files-found: warn
+          retention-days: 14
