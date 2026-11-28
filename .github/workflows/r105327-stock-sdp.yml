@@ -1,0 +1,27 @@
+name: R105.327 exact original SDP query descriptor (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105327-stock-sdp.yml','lab/mu1005_stock_sdp/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  descriptor:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reuse exact existing btstack seed, no firmware fetch or SDK build
+        run: |
+          set -eux
+          mkdir evidence
+          python3 oem_inputs/mu1005/verify_seed.py "$RUNNER_TEMP/oem"
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install capstone==5.0.6
+          "$RUNNER_TEMP/venv/bin/python" lab/mu1005_stock_sdp/descriptor.py "$RUNNER_TEMP/oem/oem/eso/bin/apps/btstack" evidence/sdp-descriptor.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R105327-sdp-descriptor-NO-INSTALL
+          path: evidence/*.json

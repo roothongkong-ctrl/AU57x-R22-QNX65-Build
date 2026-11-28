@@ -1,0 +1,2 @@
+# R105.327 原厂 SDP 查询接入
+R105.326 run 46164854864 host+ARM 均成功，同提交另外11项成功。复用 R105.239 run 46106786486 的已有真实日志，不重复全固件扫描。Congo 公开技术文档确认原厂已连接 ACL 后 SDP_Query、SDP_ParseAttributes、RF_OpenClientChannel 顺序；MU1005 原厂 query 0x1d0c08 唯一直接调用 0x26b03c，原始调用方 descriptor=owner+0x174，+0x180 写6、+0x188 写30、+0x17c/+0x184/+0x18c 三个真实字段。此轮只用已有精确 btstack seed（不下载大固件、不重建 QNX），恢复 caller prologue、两个 PIC 指针及原厂 query/parser 的参数和返回处理，以区分真实 callback 与查询数据；输出证据而非假设结构，不调用未知 SDK。当前缺实际 iAP2 SDP callback/owner，不能安装。
