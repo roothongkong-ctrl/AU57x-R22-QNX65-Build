@@ -36,6 +36,9 @@ typedef struct {
  * only in a host fixture built with AU57X_R98_HOST_TEST. */
 /* Worker-side bounded connect. No native SDK operation. */
 int au98_prepare_daemon_socket(unsigned);
+/* Nonblocking health of the exact staged FD on the direct control port.
+ * Does not authorize SDK registration or imply peer identity. */
+int au98_prepared_socket_alive(int);
 int au98_publish(Au98Handoff*,const Au98Hooks*,const MuBtOwner*,unsigned port);
 /* Worker transfers exclusive prepared nonblocking fd; -1 caller owns,
  * 0/-2 handoff owns. Exact daemon attestation must be nonblocking. */

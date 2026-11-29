@@ -6,9 +6,9 @@
 状态：**SOURCE REVIEW ONLY / NO INSTALL / NOT VEHICLE VERIFIED**
 
 ## 最新接续快照（2026-11-29，覆盖旧版下一任务）
-- R105.352 `d09ff0ffba826f5f3a870c22f52d3ebb0bebbcbd` run46229002651 成功，但用户要求先复用上次采集。原始 001(8).zip SHA cdb2617784d871aa561938ca11e83e346abfa54c0fa18c7a8cf48b9a1f817b63，和 R106 已有包一致。OSAPI、DIO libairplay/libiap2client、2.4GHz association 已有证据；RESULT 明确 IAP2_OEM_OWNER_VERIFIED=no / MFI_PROVEN=no / WIRELESS_CARPLAY_PROVEN=no。暂不重复上车采集。
-- R105.353 [说明](../lab/mu1005_route4_5/R105353_CN.md)：修复 R45 强制5GHz优先；首连默认仅2.4GHz，保留显式双频，真实 AP 与 MFi 校验不变。主机双模式和 QNX 原厂 DIO 统一重链接待验收。
-- 7步主线第1步未闭环：复用实际原厂 BT OSAPI 与 LuKa 广告注册思路，完成真实运行入口和手机发现；不重复固件/旧报告/5GHz探测。仍不能安装。随后 MFi→2.4GHz→DIO→画面→双频/重连→SD安装。
+- R105.353 `bd9512bfd5db20ef17ba7b908b01504251658fc1` 首连默认2.4GHz-only；run46279770137 查询 queued，待实际验收，旧6个 workflows 被公共源改动触发，不把排队记作成功。复用 001(8).zip/R106，不重复采集。
+- R105.354 [说明](../lab/mu1005_route4_5/R105354_CN.md)：修复 DIRECT 单次 listener 与 BT worker accept/attestation 竞争，保留健康的未转移 socket 至真实接纳，保留有线优先/原厂 MFi/独立 owner。实际 TCP 延迟接纳测试及 ARM BT runtime 重链接待验收。
+- 第1/7步仍未闭环：原厂生命周期真实调用入口、receiver 身份、手机发现是阻塞；不再增加模拟层。下一步验收 R353/R354；若仍缺 OEM 实际接入证据，明确限制而非宣称首连。不重新上传旧资料。NO INSTALL。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
 

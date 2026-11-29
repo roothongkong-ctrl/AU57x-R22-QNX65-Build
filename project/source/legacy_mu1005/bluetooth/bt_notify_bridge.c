@@ -1,5 +1,26 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "bt_notify_bridge.h"
+#include <unistd.h>
+/* A completed TCP connect precedes receiver accept/independent admission.
+ * Keep the same exclusive worker FD while admission is pending. The
+ * enclosing route deadline owns cancellation. A denied/unverified peer
+ * is never passed to an OEM attach. Only unpublished FDs may be closed. */
+int mu_notify_worker_stage(MuBtNotifyBinding*b){
+ if(!b||!b->worker||!b->handoff||!b->prepared_fd||
+    !b->policy.safe_dispatch||!b->policy.wired_idle||
+    !b->daemon_verified||!b->owner.transport_ready||
+    b->policy.safe_dispatch(b->policy.opaque)!=1||
+    b->handoff->state!=AU98_EMPTY)return -1;
+ if(*b->prepared_fd<0)return 0;
+ if(b->policy.wired_idle(b->policy.opaque)!=1||
+    !au98_prepared_socket_alive(*b->prepared_fd)){
+  close(*b->prepared_fd);*b->prepared_fd=-1;return 0;
+ }
+ if(b->daemon_verified(b->daemon_context,*b->prepared_fd)!=1||
+    (b->ack_daemon_verified&&b->ack_daemon_verified(b->daemon_context,*b->prepared_fd)!=1)||
+    b->owner.transport_ready(b->owner.opaque)!=1)return 0;
+ return 1;
+}
 int mu_notify_handoff_ready(Au98State state){
  /* Empty means reclaimed or never published. Retired/draining/poisoned
   * are NOT a certified released publication. */
@@ -56,15 +77,17 @@ static void after(void*p){
  if(n.b.worker&&n.b.handoff->state==AU98_EMPTY&&*n.b.prepared_fd<0&&
     n.b.policy.wired_idle(n.b.policy.opaque)==1)
   (void)mu_bt_worker_poll(n.b.worker,n.b.prepared_fd);
+ if(n.b.worker&&n.b.handoff->state==AU98_EMPTY&&
+    mu_notify_worker_stage(&n.b)!=1)return;
  int rc=n.b.ack_daemon_verified?
   au98_drive_stock_native_ack(n.b.handoff,n.b.prepared_fd,&n.b.policy,&n.b.proof,&n.b.owner,combined_ack_witness,&n.b):
   au98_drive_stock_native(n.b.handoff,n.b.prepared_fd,&n.b.policy,&n.b.proof,&n.b.owner,n.b.daemon_verified,n.b.daemon_context);
- /* Failed preflight never transfers ownership. Worker sockets have
-  * default non-lingering close; do not keep retrying a stale descriptor.
-  * An ambiguous native attach already transferred ownership, never close. */
- if(rc==-1&&n.b.worker&&n.b.handoff->state==AU98_EMPTY&&*n.b.prepared_fd>=0){
-  (void)close(*n.b.prepared_fd);*n.b.prepared_fd=-1;
- }
+ /* A -1 preflight may race the independent receiver admission. No
+  * mutation or FD transfer occurred; keep a healthy unpublished socket.
+  * Only the route deadline may end a still-pending attempt. A -2 attach
+  * transferred ownership; never close it here. */
+ if(rc==-1&&n.b.worker&&n.b.handoff->state==AU98_EMPTY)
+  (void)mu_notify_worker_stage(&n.b);
  if(n.reconnect&&safe(&n.b)&&mu_bt_osapi_identity_matches(&n.thread,tid(),n.b.owner.read_live,n.b.owner.opaque))
   n.reconnect(n.reconnect_context,mu_notify_handoff_ready(n.b.handoff->state));
 }

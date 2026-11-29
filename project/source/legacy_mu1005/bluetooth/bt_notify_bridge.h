@@ -30,6 +30,10 @@ typedef struct {
   * NULL retains legacy protocol. Must not be inferred from port or PID. */
  int (*ack_daemon_verified)(void*,int);
 } MuBtNotifyBinding;
+/* Real owner only, for an EMPTY worker-driven handoff. 1 = ready to try
+ * attach, 0 = pending or stale unpublished socket discarded, -1 = invalid.
+ * Does not publish; final OEM adoption rechecks all evidence. */
+int mu_notify_worker_stage(MuBtNotifyBinding*);
 int mu_bt_notify_bind(const MuBtNotifyBinding*);
 /* Queue-only mode leaves original notification slot unchanged. */
 int mu_bt_notify_bind_queue_only(const MuBtNotifyBinding*);
