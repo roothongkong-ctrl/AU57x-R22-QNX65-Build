@@ -1,0 +1,94 @@
+name: NAS 3.723 R03 screen factory route evidence
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/nas723-screen-routes-r03.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        image: [stage2]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 86baa108ec490e0863f49bf15eb7a8b95cbb311d
+          sparse-checkout: tools
+          persist-credentials: false
+      - name: Reuse retained firmware artifact
+        run: |
+          mkdir -p firmware report
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          test -s firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          7z t firmware/*.7z > /dev/null
+      - name: Prepare previously used read-only extraction tools
+        run: |
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv /tmp/extract-venv
+          /tmp/extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+          git clone --depth 1 https://github.com/tfourj/MIB2-Patcher.git jxe-tools
+      - name: Extract the selected stock image in runner temporary storage
+        run: |
+          set -euo pipefail
+          src=firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          if [ "$IMAGE" = app70 ]; then
+            python3 tools/mu1005_extract_app70.py "$src" "$RUNNER_TEMP/app70/app.img"
+            /tmp/extract-venv/bin/python extractor/tools/extract_firmware.py --source "$RUNNER_TEMP/app70/app.img" --output "$RUNNER_TEMP/hmi-tree" --variant 70 --qnxmount-root "$PWD/qnxmount" >/dev/null
+          else
+            /tmp/extract-venv/bin/python tools/mu1005_extract_stage2.py "$src" "$RUNNER_TEMP/hmi-tree" --toolkit extractor --qnxmount qnxmount --report "$RUNNER_TEMP/stage2-summary.json"
+          fi
+      - name: Identify stock screen dispatch routes and named resource references
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, json, re, sys, subprocess, hashlib
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])/'hmi-tree'/'filesystems'
+          sys.path.insert(0,'jxe-tools/tools/jxe')
+          from j9rom import RomImage
+          paths=[p for p in root.rglob('lsd.jxe') if p.is_file() and not p.is_symlink()]
+          assert len(paths)==1
+          p=paths[0]
+          crc,size=subprocess.check_output(['cksum',str(p)],text=True).split()[:2]
+          assert (crc,size)==('4024675461','43229093')
+          rom=RomImage(str(p))
+          for domain,prefix in [('system','System'),('tuner','Tuner'),('car','Car'),('media','Media')]:
+              base='de/audi/tghu/'+domain+'/hmi/mibhigh3d/'
+              names=[n for n in rom.names() if n.startswith(base) and re.fullmatch(prefix+r'Screen(?:Bag\d+|Factory)',n[len(base):])]
+              rows=[]
+              for n in names:
+                  c=rom.get(n)
+                  for m in c.methods():
+                      if not m.sig.endswith('Lde/audi/atip/hmi/view/Screen;'):continue
+                      row={'class':n,'method':m.name,'descriptor':m.sig,'code_bytes':len(m.code)}
+                      if n.endswith('Factory'):
+                          try:
+                              ins=c.disassemble(m.code)
+                              row['route_evidence']=[{'pc':pc,'op':op,'arg':arg} for pc,op,arg in ins if 'switch' in op or (op.startswith('invoke') and 'ScreenBag' in arg)]
+                          except Exception as e:row['decode_error']=type(e).__name__
+                      rows.append(row)
+              pathlib.Path('report',domain+'.json').write_text(json.dumps({'domain':domain,'methods':rows,'install_authorized':False},indent=2))
+              print('DOMAIN',domain,'CLASSES',len(names),'SCREEN_METHODS',len(rows),'FACTORY_ROUTES',sum(len(x.get('route_evidence',[])) for x in rows))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nas723-stock-screen-routes
+          path: report/
+          if-no-files-found: warn
+          retention-days: 14
