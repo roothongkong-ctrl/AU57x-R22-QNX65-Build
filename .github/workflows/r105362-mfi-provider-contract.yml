@@ -1,0 +1,93 @@
+name: R105.362 exact donor and stock MFi library contract (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105362-mfi-provider-contract.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  exact-provider-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Recover exact original MU1005 app70
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          mkdir firmware original-tools evidence
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          archive="$PWD/firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z"
+          echo "6946216d1f87f073aefc873a4252b9b952d261e3b9fd2fedf403d26ea2f2db94  $archive" | sha256sum -c -
+          git fetch --depth 1 origin 713fddea9bb11acfdb1df7eff02ca645011ad6d6
+          git archive FETCH_HEAD tools/mu1005_extract_app70.py | tar -x -C original-tools
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv /tmp/extract-venv
+          /tmp/extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+          python3 original-tools/tools/mu1005_extract_app70.py "$archive" "$RUNNER_TEMP/app70/app.img"
+          /tmp/extract-venv/bin/python extractor/tools/extract_firmware.py --source "$RUNNER_TEMP/app70/app.img" --output "$RUNNER_TEMP/original" --variant 70 --qnxmount-root "$PWD/qnxmount" > /tmp/app-summary.json
+      - name: Recover pinned original donor
+        run: |
+          set -eux
+          git init donor
+          git -C donor remote add origin https://github.com/congobg/MHI2Q_WiFi_CarPlay
+          git -C donor fetch --depth 1 origin 223b42f90bf7c15fbbbef23259da36caa9bd4994
+          git -C donor checkout --detach FETCH_HEAD
+      - name: Compare complete named provider exports and lookup candidates
+        run: |
+          set -euo pipefail
+          /tmp/extract-venv/bin/pip install pyelftools==0.31
+          /tmp/extract-venv/bin/python - <<'PY' | tee evidence/exact-provider-contract.json
+          import hashlib,io,json,os,pathlib,re,tarfile
+          from elftools.elf.elffile import ELFFile
+          pin="193a4fd9101ec2aa05e7159cfa307b96500810d379ca74a194f172adc13a46b5"
+          names=re.compile(r"^(?:APS)?MFiPlatform_[A-Za-z0-9_]+$")
+          def inspect(data):
+              e=ELFFile(io.BytesIO(data))
+              assert e.elfclass==32 and e["e_machine"]=="EM_ARM"
+              ds=e.get_section_by_name(".dynsym")
+              return {s.name:{"type":s["st_info"]["type"],"binding":s["st_info"]["bind"],"size":s["st_size"],"defined":s["st_shndx"]!="SHN_UNDEF"} for s in ds.iter_symbols() if names.fullmatch(s.name)} if ds else {}
+          def literals(data):
+              return sorted({s.decode("ascii") for s in re.findall(rb"[ -~]{4,}",data) if names.fullmatch(s.decode("ascii"))})
+          stock=[]
+          for p in pathlib.Path(os.environ["RUNNER_TEMP"],"original").rglob("libairplay.so"):
+              if p.is_file() and not p.is_symlink():
+                  b=p.read_bytes()
+                  if hashlib.sha256(b).hexdigest()==pin: stock.append(inspect(b))
+          assert stock and all(x==stock[0] for x in stock),"Pinned stock provider not recovered"
+          donor={}
+          lookups={}
+          with tarfile.open("donor/MHI2QC_3638/wcp.tar.gz","r:gz") as t:
+              for m in t:
+                  if not m.isfile() or not 0<m.size<12000000: continue
+                  if not (m.name.endswith(".so") or ".so." in m.name or pathlib.PurePosixPath(m.name).name in ("wcpd","wcppaird")): continue
+                  b=t.extractfile(m).read()
+                  if b[:6]!=b"\x7fELF\x01\x01" or b[18:20]!=b"\x28\x00":continue
+                  d=inspect(b)
+                  if d:donor[m.name]=d
+                  if pathlib.PurePosixPath(m.name).name in ("wcpd","wcppaird"):
+                      lookups[pathlib.PurePosixPath(m.name).name]=literals(b)
+          assert set(lookups)=={"wcpd","wcppaird"}
+          stock_exports={k for k,v in stock[0].items() if v["defined"]}
+          donor_exports={k for d in donor.values() for k,v in d.items() if v["defined"]}
+          report={"scope":"Exact names and ELF symbol metadata only; not callable ABI, authentication, or startup cause",
+                  "stock_pinned_sha256":pin,"stock_symbols":stock[0],"donor_symbols":donor,
+                  "daemon_lookup_literals":lookups,"coverage":{n:{"exact_stock_names":sorted(set(v)&stock_exports),"exact_donor_names":sorted(set(v)&donor_exports),"missing_stock_names":sorted(set(v)-stock_exports)} for n,v in lookups.items()},
+                  "runtime_verified":False,"installable":False}
+          print(json.dumps(report,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R105362-exact-provider-contract-NO-INSTALL
+          path: evidence/
