@@ -5,10 +5,11 @@
 最近已验收的功能研发基线：**R105.156 / 88b0ceace9e8da91b03f33188eb61f9271a2cc95**；R105.157 静态测试通过（run 46004940954）；R105.158 四路静态检查及四路集成回归已通过；实际配置读取未闭环
 状态：**SOURCE REVIEW ONLY / NO INSTALL / NOT VEHICLE VERIFIED**
 
-## 最新接续快照（2026-11-29，覆盖旧版下一任务）
-- R105.353 `bd9512bfd5db20ef17ba7b908b01504251658fc1` 首连默认2.4GHz-only；run46279770137 两项 SUCCESS；旧R303因未传--dual、旧R125/R150因调用R345禁用的NULL client callback失败。修正旧测试入口，保留全部功能断言，待复验。复用 001(8).zip/R106，不重复采集。
-- R105.354 [说明](../lab/mu1005_route4_5/R105354_CN.md)：修复 DIRECT 单次 listener 与 BT worker accept/attestation 竞争，保留健康的未转移 socket 至真实接纳，保留有线优先/原厂 MFi/独立 owner。实际 TCP 延迟接纳测试及 ARM BT runtime 重链接待验收；stage 放在已有 handoff 编译单元，修正 host 链接兼容。
-- 第1/7步仍未闭环：原厂生命周期真实调用入口、receiver 身份、手机发现是阻塞；不再增加模拟层。下一步验收 R353/R354；若仍缺 OEM 实际接入证据，明确限制而非宣称首连。不重新上传旧资料。NO INSTALL。
+## 最新接续快照（2026-11-30，覆盖旧版下一任务）
+- R105.354 `ea9bc3405de7ef10d3218f2eb366ac99eb053826` 7项最新 workflows 全部 SUCCESS（46280346673/535/582/614/628/604/651），保留历史 DIRECT 代码，不再增加模拟。
+- 用户同意以 congobg 完整编译包为主体、LuKa 源码补缺。固定 Congo 223b42f90bf7c15fbbbef23259da36caa9bd4994，原始 3638/MU0917，作者文档 P5092。原 R232 已有 libbthook 移植表，不重查。
+- R105.355 [说明](../lab/mu1005_congo_final/R105355_CN.md)：针对尚未移植的 libwcpstart receiver build table 与 wcpd/wcppaird 原样复用依赖，实际 donor ELF 对精确原厂 app70，输出具体符号和依赖缺口；不得把静态匹配当作 runtime 或安装。MU1005 mm-ipod 与 QC Cinemo transport 已知差异，优先解决，不做重复模拟。
+- 下一任务：读取 R355 实际结果；仅针对明确缺口做最小适配；原厂蓝牙真实入口、MFi、无线首连仍未实现。继续2.4GHz，保留有线，不重新采集旧资料。NO INSTALL。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
 
