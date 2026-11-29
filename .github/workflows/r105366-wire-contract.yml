@@ -1,0 +1,14 @@
+name: R105.366 separate original Congo and R45 wire contracts (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105366-wire-contract.yml','lab/mu1005_congo_final/wire_contract.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  protocol-selection:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 lab/mu1005_congo_final/wire_contract.py -v
