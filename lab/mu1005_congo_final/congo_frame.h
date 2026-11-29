@@ -5,8 +5,9 @@
  */
 #ifndef MU1005_CONGO_FRAME_H
 #define MU1005_CONGO_FRAME_H
-#include <stdint.h>
+#include <sys/types.h>
 #include <stddef.h>
+#include <stdint.h>
 #define CONGO_HEADER 8u
 #define CONGO_MAX_PAYLOAD 5035u
 typedef struct {
