@@ -1,0 +1,66 @@
+name: NAS 3.722 QNX6.5 runtime prerequisite check
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/nas722-qnx-runtime-check.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Prepare existing QNX ARMv7 environment
+        run: |
+          git clone --depth 1 https://github.com/luka-dev/qnx65-armv7-toolchain.git /tmp/qnx65-toolchain
+          docker build --platform linux/amd64 --target base-env --build-arg BASE=base-8.5 -t qnx65-armv7-toolchain:8.5 /tmp/qnx65-toolchain
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-arm
+      - name: Build independent QNX runtime test fixture
+        run: |
+          mkdir -p result
+          cat > smoke.c <<'C'
+          #include <sys/utsname.h>
+          #include <sys/stat.h>
+          #include <fcntl.h>
+          #include <unistd.h>
+          #include <stdio.h>
+          #include <string.h>
+          #include <errno.h>
+          int main(void) {
+            struct utsname u;
+            if(uname(&u)) return 1;
+            printf("GUEST %s %s %s\n",u.sysname,u.release,u.machine);
+            if(strcmp(u.sysname,"QNX") || strncmp(u.release,"6.5",3)) return 2;
+            const char *p="/dev/shmem/nas722_smoke_tmp";
+            const char *q="/dev/shmem/nas722_smoke_copy";
+            char b[16]={0};
+            const char sample[]="fixture";
+            int fd=open(p,O_CREAT|O_EXCL|O_RDWR,0600);
+            if(fd<0){perror("fixture open");return 3;}
+            if(write(fd,sample,sizeof(sample))!=sizeof(sample))return 4;
+            if(lseek(fd,0,SEEK_SET)<0||read(fd,b,sizeof(sample))!=sizeof(sample)||memcmp(b,sample,sizeof(sample)))return 5;
+            puts("READ_WRITE_OK");
+            if(fsync(fd)==0) puts("FSYNC_OK"); else printf("FSYNC_LIMIT %s\n",strerror(errno));
+            close(fd);
+            if(rename(p,q)==0){puts("RENAME_OK");unlink(q);}else{printf("RENAME_LIMIT %s\n",strerror(errno));unlink(p);}
+            puts("QNX_NAS722_PREREQUISITE_OK");
+            return 0;
+          }
+          C
+          docker run --rm --platform linux/amd64 -v "$GITHUB_WORKSPACE":/src -w /src qnx65-armv7-toolchain:8.5 \
+            arm-unknown-nto-qnx6.5.0eabi-gcc -std=c99 -O2 -Wall -Wextra -march=armv7-a -mfpu=vfpv3-d16 -mfloat-abi=softfp -o result/nas722_smoke smoke.c
+          file result/nas722_smoke | tee result/elf.txt
+      - name: Boot real QNX 6.5 in QEMU and run fixture
+        run: |
+          set -o pipefail
+          QEMU_RUN_SECS=20 QEMU_TIMEOUT=80 QEMU_KEEP_LOG="$GITHUB_WORKSPACE/result/boot.log" /tmp/qnx65-toolchain/tests/qemu-run.sh "$GITHUB_WORKSPACE/result/nas722_smoke" 8.5 | tee result/runtime.log
+          grep -F 'QNX_NAS722_PREREQUISITE_OK' result/runtime.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nas722-qnx-prerequisite-logs
+          path: result/*.log
+          if-no-files-found: warn
+          retention-days: 7
