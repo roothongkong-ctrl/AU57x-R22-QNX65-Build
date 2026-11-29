@@ -9,7 +9,7 @@
 - R355–357 成功：原版 wcpd 77/77、wcppaird 41/41 SDK 符号匹配；DIO timer GOT 0x1a7594、ServerCreate 0x15ddbc、Control 0x15df88/0x15dfbc。真实蓝牙及接收 ABI 未闭环。
 - R359 已启动 QNX 与两个原版 daemon，均 exit=1，无 listener。R360 确认原版脚本等待 /dev/i2c8；真实认证芯片在云端缺失，停止重复启动。R361–363 静态分析成功，双方四个认证函数名称/实现有差异，未证明完整 ABI。保留原版认证模块、不硬写别名、不绕过 MFi。
 - R364 run46292478021/job141438965688 SUCCESS：DIO 启动规划三组 host 检查通过，仅复核路径、cwd、Bonjour、环境与有线冲突，不是实际 DIO 启动。现有 R303 owner 仍待接入。
-- R365 3197110df1820f083ed024780ff3a07b99dfbde8 实际修改共享蓝牙 worker 与原厂 notify 的未发布连接撤销逻辑：原有 R354 只关闭已送达 owner 的 prepared FD，USB 接管若发生在 worker connect 或 mailbox 阶段，未发布旧连接可能残留。新增 owner 非阻塞取消锁存，worker 放弃被撤销的 FD，poll 不转移旧连接；USB 路径只撤销未发布工作，不干预已交接 SDK socket。新增真实 loopback 测试旧连接 EOF 和新连接数据；现有 R354 回归可能一并触发，待实际结果。此改动不是原厂蓝牙注册/真实无线首连闭环。
+- R365 3197110df1820f083ed024780ff3a07b99dfbde8 实际修改共享蓝牙 worker 与原厂 notify 的未发布连接撤销逻辑：原有 R354 只关闭已送达 owner 的 prepared FD，USB 接管若发生在 worker connect 或 mailbox 阶段，未发布旧连接可能残留。新增 owner 非阻塞取消锁存，worker 放弃被撤销的 FD，poll 不转移旧连接；USB 路径只撤销未发布工作，不干预已交接 SDK socket。新增真实 loopback 测试旧连接 EOF 和新连接数据；R365 run46292723912/job141439749419 SUCCESS，原始日志 R105365_CANCEL_UNPUBLISHED_TCP_AND_FRESH_CONNECT_PASS。R354 run46292723904、R246 run46292723924、通用 run46292723846 最近查询 queued，ARM/综合回归尚未验收。此改动不是原厂蓝牙注册/真实无线首连闭环。
 - 下一任务：读取 R365/R354 实际 CI；若通过，回到 Congo 原版通信路径与 MU1005 原厂 BT/DIO owner 的接线，保留真实认证及有线。不要继续扩展旧 DIRECT 功能；本轮仅修复复用的共享 worker 生命周期。NO INSTALL。
 - 固件归档 run45923122041 artifact15166526723 有效至2026-12-27；历史 QNX run46164925808 成功。完整 qemu-mhi2 仅辅助，MU1005 未明确支持。
 
