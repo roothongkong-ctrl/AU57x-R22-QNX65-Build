@@ -13,7 +13,9 @@
 - R370 codec完成；R371编译参数修改不足，R373 commit cde7f9145a650d7cc639af425d85d86037adbccf 加sys/types.h，复验run46297411181 主机141454413812与ARM141454413635均SUCCESS。R372 双向DATA映射既有RF ingress run46297380516/job141454316950 SUCCESS（SDK发送fixture，非实际OEM）。
 - R374 commit7f935ff76a5381f6adc214086ef33f80af22b6f8 新工作流针对原版type4实际发送端109800/10b3e0、接收端7e28以及79e8，固定donor，不重新提取原厂固件。{"id":46324616017,"name":"R105.374 Congo outbound connect field evidence (NO INSTALL)","status":"completed","conclusion":"success"}。
 - R375 commit771ab703f47485506b55f94f841d427986ac3370 新增congo_stream_bridge.h与测试，把分片DATA codec连到现有有界AuIpcStream/RF ingress，绑定独立已建立会话ID+generation；不处理type4，不启用R45 ACK，SDK发送仍fixture，未接入生产。{"id":46324660651,"name":"R105.375 Congo stream to existing RF IPC (NO INSTALL)","status":"completed","conclusion":"success"}。
-- 下一任务：检查R374/R375实际结果，优先确认type4主动连接的精确字段和MAC顺序；复用已有lab/mu1005_stock_reconnect/stock_iap2_request.h、lab/mu1005_paired_start/rf_client.h，真实owner和SDP仍待接入。不要把host fixture当成手机首连；不重复已完成的头字段分析。
+- R374 run46324616017/job141540414894 已读实际日志：wcpd 0x10b3e0–0x10b440 清零14字节，type=4、len=6、connection=0，payload按 donor 内部数组逆序复制；libbthook 0x79e8–0x7a18 核对type4/len6，0x7e58–0x7ea4 使用6字节目标peer。MU1005 SDK MAC顺序未证实，不直接猜测。
+- R376 bd87be939cb9f3edeae5abc18f46c8801b4ca8ef：新增congo_connect.h/test_congo_connect.c，type4精确解码，通过独立peer mapping回调交给真实现有 stock_iap2_request.c 的新 mu_stock_iap2_open_peer（同一已验证snapshot比较peer后调用原有RF client，不再二次选择设备），每个generation只尝试一次；有线、未配对、错误peer拒绝。测试硬件边界仍fixture，原厂owner和SDP仍缺。CI {"id":46325024127,"name":"R105.376 Congo outbound request to stock iAP2 (NO INSTALL)","status":"completed","conclusion":"success"}。
+- 下一任务：检查R376 CI真实结果，有错修复；然后把已确认控制帧及DATA适配组合进真正有线优先的原厂owner调度，避免直接在socket线程调SDK，保持真实MFi。无需重复字段分析。
 - NO INSTALL，保留原厂有线及真实MFi；固件归档run45923122041 artifact15166526723有效至2026-12-27；完整qemu-mhi2仅辅助，MU1005未明确支持。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
