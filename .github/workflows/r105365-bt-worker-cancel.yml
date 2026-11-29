@@ -1,0 +1,18 @@
+name: R105.365 cancel unpublished Bluetooth TCP on USB takeover (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105365-bt-worker-cancel.yml','project/source/legacy_mu1005/bluetooth/bt_socket_worker.*','tests/test_bt_socket_worker.c']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  real-loopback-cancellation:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -euxo pipefail
+          b=project/source/legacy_mu1005/bluetooth
+          cc -std=gnu99 -DAU57X_R98_HOST_TEST=1 -Wall -Wextra -Werror -O2 -ffunction-sections -fdata-sections -Wl,--gc-sections -I"$b" tests/test_bt_socket_worker.c "$b"/{bt_socket_worker,bt_iap2_owner_handoff}.c -pthread -o /tmp/bt-worker
+          /tmp/bt-worker

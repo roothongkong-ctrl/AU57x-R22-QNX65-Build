@@ -19,7 +19,7 @@ static void* worker(void*arg){
   pthread_mutex_lock(&w->lock);
   w->busy=0;
   if(fd>=0){
-   if(w->stopping||w->fd>=0)(void)close(fd);
+   if(w->stopping||w->fd>=0||__sync_val_compare_and_swap(&w->cancelled,0u,0u))(void)close(fd);
    else w->fd=fd;
   }
  }
@@ -41,9 +41,25 @@ int mu_bt_worker_poll(MuBtSocketWorker*w,int*fd){
  int rc=pthread_mutex_trylock(&w->lock);if(rc==EBUSY)return 0;if(rc)return -1;
  int out=0;
  if(w->stopping)out=-1;
+ else if(__sync_val_compare_and_swap(&w->cancelled,0u,0u)){
+  if(w->fd>=0){(void)close(w->fd);w->fd=-1;}
+  w->requested=0;
+  /* Do not clear the latch while an old connect is still outstanding. */
+  if(!w->busy)__sync_lock_release(&w->cancelled);
+ }
  else if(w->fd>=0){*fd=w->fd;w->fd=-1;out=1;}
  else if(!w->busy&&!w->requested){w->requested=1;pthread_cond_signal(&w->changed);}
  pthread_mutex_unlock(&w->lock);return out;
+}
+int mu_bt_worker_cancel(MuBtSocketWorker*w){
+ if(!w||!w->running)return -1;
+ /* Same serialized owner as poll. Even when the mailbox lock is busy,
+  * latch cancellation before returning; the worker must discard old work. */
+ __sync_lock_test_and_set(&w->cancelled,1u);
+ int rc=pthread_mutex_trylock(&w->lock);if(rc==EBUSY)return 0;if(rc)return -1;
+ w->requested=0;
+ if(w->fd>=0){(void)close(w->fd);w->fd=-1;}
+ pthread_mutex_unlock(&w->lock);return 0;
 }
 int mu_bt_worker_stop(MuBtSocketWorker*w){
  if(!w||!w->running)return -1;

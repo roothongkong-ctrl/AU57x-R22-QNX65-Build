@@ -54,6 +54,15 @@ static int combined_ack_witness(void*p,int fd){
 static void after(void*p){
  (void)p;
  if(!safe(&n.b)||!mu_bt_osapi_identity_matches(&n.thread,tid(),n.b.owner.read_live,n.b.owner.opaque))return;
+ /* USB may preempt before the worker has published its descriptor.
+  * Cancel the unpublished mailbox as well as a prepared owner-side FD.
+  * Never cancel a descriptor already transferred into the native handoff. */
+ if(n.b.worker&&n.b.handoff->state==AU98_EMPTY&&
+    n.b.policy.wired_idle(n.b.policy.opaque)!=1){
+  (void)mu_bt_worker_cancel(n.b.worker);
+  (void)mu_notify_worker_stage(&n.b);
+  return;
+ }
  if(n.b.worker&&n.b.handoff->state==AU98_EMPTY&&*n.b.prepared_fd<0&&
     n.b.policy.wired_idle(n.b.policy.opaque)==1)
   (void)mu_bt_worker_poll(n.b.worker,n.b.prepared_fd);

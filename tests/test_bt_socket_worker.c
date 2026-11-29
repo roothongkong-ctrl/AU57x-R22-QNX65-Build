@@ -4,6 +4,7 @@
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
@@ -24,6 +25,24 @@ int main(void){
   int got=0;for(int j=0;j<1000&&!got;j++){if(recv(fd,&x,1,0)==1)got=1;else nanosleep(&p,NULL);}
   assert(got&&x=='x');close(fd);close(peer);
  }
+ /* Request a real connection but leave its FD in the worker mailbox.
+  * The server accept witnesses the old connection, whether the worker
+  * is still in its 200 ms delay or has already published it. */
+ int old=-1;assert(mu_bt_worker_poll(&w,&old)==0&&old==-1);
+ struct pollfd lp={l,POLLIN,0};assert(poll(&lp,1,3000)==1);
+ int oldpeer=accept(l,NULL,NULL);assert(oldpeer>=0);
+ assert(mu_bt_worker_cancel(&w)==0);
+ struct pollfd op={oldpeer,POLLIN,0};
+ assert(poll(&op,1,3000)==1);
+ char discarded;assert(recv(oldpeer,&discarded,1,0)==0);close(oldpeer);
+ int fresh=take(&w);assert(fresh>=0);
+ assert(poll(&lp,1,3000)==1);
+ int newpeer=accept(l,NULL,NULL);assert(newpeer>=0);
+ assert(send(newpeer,"N",1,0)==1);
+ struct pollfd fp={fresh,POLLIN,0};assert(poll(&fp,1,3000)==1);
+ assert(recv(fresh,&discarded,1,0)==1&&discarded=='N');
+ close(fresh);close(newpeer);
+ puts("R105365_CANCEL_UNPUBLISHED_TCP_AND_FRESH_CONNECT_PASS");
  assert(mu_bt_worker_stop(&w)==0&&!w.running);close(l);
  puts("PASS worker real TCP preparation, nonblocking owner mailbox, two independent sockets");
 }
