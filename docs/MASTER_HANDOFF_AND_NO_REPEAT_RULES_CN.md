@@ -6,9 +6,9 @@
 状态：**SOURCE REVIEW ONLY / NO INSTALL / NOT VEHICLE VERIFIED**
 
 ## 最新接续快照（2026-11-29，覆盖旧版下一任务）
-- R105.347 `1bcfd6aaeac29608ef7054aa2304255425337cc5` [主 run46222413084](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46222413084) 两路 SUCCESS；R273 run46222413023 SUCCESS；R281 run46222413021 的 native 成功，严格 C99 startup-order 失败（141219876770，POSIX declarations）。
-- R105.348 修复严格 C99 POSIX 声明，并把私有 SI/CPRX 路径与 inode 证明保留到实际 queue publication；首次 poll 前失效撤回，已开始发布则保留原厂恢复责任。复用原有启动流程，新增两种失效回归。MuWcpStart 新布局须统一重链接。待验收。
-- 下一任务：以已有 R106 实车记录和原厂调度证据为基准接真实 BT/SI owner；若证据不能支持安全调用，明确集中一次只读采集，不重复静态检查。无真实无线首连，NO INSTALL。
+- R105.348 `63bf5b4a0e268a43adce197236dac484cce0a581` 三个 workflow SUCCESS：[46222611634](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46222611634)、46222611644、46222611645，严格 C99 与 endpoint lease 回归已闭环。
+- R105.349 [说明](../lab/mu1005_siw2_original/R105349_CN.md)：针对 LuKa FakeConnect 原厂 job 分配/mediator/listener dispatch，提取本车 exact SI job 符号、PIC 字符串和 activation 调用/指针证据。新定向任务待验收，不重跑旧 BT/DIO 分析，不套 donor 地址。
+- 下一任务：据实际结果绑定 SI owner 队列；若不足，使用已有 R106 记录和一次只读采集确认运行对象/生命周期，不无限重复静态扫描。真实 BT/SI/DIO 接线及首连仍缺，NO INSTALL。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
 
