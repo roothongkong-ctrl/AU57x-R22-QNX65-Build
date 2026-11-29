@@ -7,12 +7,12 @@
 
 ## 最新接续快照（2026-11-30，覆盖旧版下一任务）
 - R355/R356/R357 成功：原版 wcpd 77/77、wcppaird 41/41 SDK 符号匹配；DIO timer GOT 0x1a7594、ServerCreate 0x15ddbc、Control 0x15df88/0x15dfbc。真实蓝牙与接收 ABI 未闭环。
-- R358 未进入 QNX；R359 ef80c0c9ce74f96167c1f6774ba0bd6d9bd80c28 run46286563168 两 job failure，但原版两个 daemon 已执行，均 exit=1（wait=256），无 listener。停止修复 U-Boot。
-- R360 run46287455755/job141423223004 SUCCESS，artifact15320492632。原版启动脚本65–68行等待实体 /dev/i2c8；两个原版 ELF 均含该路径。R359 禁止设备出现，实体 MFi 不可用是明确环境差异；确切退出分支未证实。禁止假 MFi，不重跑缺硬件的启动。
-- R361 2016951376767c869e29f94a246a979b06241bc9 run46290756925 两路 SUCCESS（wcppaird job141433597727 / wcpd job141433597922）。均导入 dlopen/dlsym；wcpd 另有 open，存在 coprocessor init failed、cannot load、dlsym failed 等错误候选；wcppaird 含 MFiPlatform_Initialize 字符串。两个均未直接导入或以字符串引用现有 APSMFiPlatform_CopyCertificate/CreateSignature；donor libairplay 未找到这两个精确名称。没有实际调用关系或退出原因的证明，不能直接替换库。
-- R106 实车既有记录 mm-ipod 原厂认证参数同为 /dev/i2c8。R41/R295 已有原厂 libairplay 借用接口，真实无线 owner 未绑定。禁止重写签名、竞争芯片或绕过认证。
-- R362 0a52a77411adffb770c10e7491fdb35c2a4c0f64 新增精确 provider contract CI：复用已归档 MU1005 固件并验证原厂 libairplay SHA，枚举双方 MFiPlatform_/APSMFiPlatform_ 实际导出、原版程序动态名称候选及同名覆盖差异；不重建 QNX、不运行 daemon、不打开硬件、不提交原厂二进制。只做此前未覆盖的完整名称比较。
-- 下一任务：读取 R362 实际结果，确定最小真实原厂认证接口适配；保持已有 owner/有线优先，不把名称匹配当作 ABI 成立。并复用 R303 DIO owner 接口，按 Congo 按需启动条件适配。NO INSTALL。
+- R358 未进入 QNX；R359 run46286563168 两 job failure，但原版两个 daemon 已执行，均 exit=1，无 listener。停止修复 U-Boot。
+- R360 run46287455755 SUCCESS：原版启动脚本65–68行等待实体 /dev/i2c8；两个原版 ELF 含该路径。R359 禁止设备出现，实体 MFi 不可用是明确环境差异；确切退出分支未证实。禁止假 MFi，不重跑缺硬件的启动。
+- R361 run46290756925 两路 SUCCESS，均导入 dlopen/dlsym；未发现现有 APSMFiPlatform 两个精确名称。R362 0a52a77411adffb770c10e7491fdb35c2a4c0f64 run46290935446/job141434148698 SUCCESS，artifact15321867778：固定 MU1005 libairplay 实际导出四个 APSMFiPlatform_{Initialize,Finalize,CopyCertificate,CreateSignature}；donor wcppaird 自身及 nv/libairplay 均导出对应无 APS 前缀的四个名称，wcppaird 四个字符串候选全部匹配 donor，原厂精确同名0/4。wcpd 此轮窄正则无命中，不能推断无认证。不同名称和函数大小不证明 ABI 兼容或真实调用。
+- R106 实车既有记录 mm-ipod 原厂认证参数同为 /dev/i2c8。R41/R295 原厂 libairplay 借用接口已实现，真实无线 owner 未绑定。禁止重写签名、竞争芯片或绕过认证。
+- R363 d5cd30b2107f470fe06b06279667e68cdf1e2ab8 新增针对四个实际函数的入口 ARM/Thumb ABI 窗口与调用计数、拓宽 daemon 动态查找名称候选；复用固件、原版 donor SHA 与已有提取器，不重建 QNX、不运行 daemon、不打开硬件、不提交原厂二进制。只作静态证据，不能由入口窗口单独推定完整原型。
+- 下一任务：读取 R363 结果，按实际参数证据决定是否可以直接复用原版硬件认证路径；无充分 ABI 证据则保留原版库，不硬写符号别名，转向 R303 原厂 DIO owner 和原厂 BT 接入，真实硬件授权留实车验证。NO INSTALL，保留有线及真实 MFi。
 - 固件归档 run45923122041 artifact15166526723 有效至2026-12-27；历史 QNX run46164925808 成功。完整 qemu-mhi2 仅辅助，MU1005 未明确支持。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
