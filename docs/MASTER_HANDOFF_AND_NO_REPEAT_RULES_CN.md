@@ -6,9 +6,12 @@
 状态：**SOURCE REVIEW ONLY / NO INSTALL / NOT VEHICLE VERIFIED**
 
 ## 最新接续快照（2026-11-30，覆盖旧版下一任务）
-- R355/R356/R357 均成功：wcpd 77/77、wcppaird 41/41 SDK 符号匹配，保留原版；DIO timer GOT 0x1a7594，ServerCreate 0x15ddbc，Control 0x15df88/0x15dfbc。真实蓝牙与私有接收 ABI 仍未闭环。
-- R358 `0dbb0f475c1799413ad138ba91ba1366c2d29a78` run46285672810 两 job failure：U-Boot 倒计时走完，未到 QNX；原版 daemon 未执行。不是原版程序不兼容证据。
-- R359 [说明](../lab/mu1005_congo_final/R105359_CN.md)：仅修复一次真实串口引导，等待原始提示符、实际 fatload、QNX 退出，不修改原版。待验收；若仍是环境阻塞，不再反复修台架。保留2.4GHz、有线保护、真实 MFi。NO INSTALL。
+- R355/R356/R357 成功：wcpd 77/77、wcppaird 41/41 SDK 符号匹配；DIO timer GOT 0x1a7594、ServerCreate 0x15ddbc、Control 0x15df88/0x15dfbc。真实蓝牙与接收 ABI 未闭环。
+- R358 run46285672810 两 job failure：U-Boot 未进 QNX，未执行原版。
+- R359 ef80c0c9ce74f96167c1f6774ba0bd6d9bd80c28 [run46286563168](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46286563168) 两 job failure，但原始日志已确认 QNX 启动并实际运行原版进程：wcpd job141420422120、wcppaird job141420421854 均 exit status=1（wait status=256）；无 loopback listener 证据。artifacts 15319808875 / 15320455886。停止修复 U-Boot；未证实退出根因。
+- R360 1d1934ef591a569dfd9bebf72ba51ad7ab0c081a 新增独立启动契约审计 workflow：从固定 Congo archive 读取 wcp-boot.sh/dio-up.sh、核对未改动 daemon SHA、实际启动环境与 R359 launcher 的差异、文件路径候选。仅静态审计，不重编 SDK、不重跑原版、不发布二进制、不模拟 MFi。上游技术参考明确 wcp-boot.sh 用 WCP_START=1、WCP_DIO_UP，而 R359 隔离 launcher 用 WCP_START=0 且没有 WCP_DIO_UP；该差异尚不能解释 exit=1，禁止将真实启动副作用直接引入隔离 guest。
+- 唯一下一任务：读取 R360 实际 Actions 结果，先确定退出条件及最小安全初始化差异，然后推进原厂蓝牙/DIO 接入；完整固件 qemu-mhi2 仅辅助，官方列出 AU37x/VWG11/POG11 而非 MU1005，另需 bootstrap，不能因完整固件已归档就声称整机可运行。NO INSTALL，保留有线、2.4GHz、真实 MFi。
+- 固件归档 run45923122041 artifact15166526723 958324552 bytes 已由 GitHub API 复核有效至 2026-12-27；历史 QNX run46164925808 成功。当前会话已重新接通仓库，勿要求重复上传。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
 
