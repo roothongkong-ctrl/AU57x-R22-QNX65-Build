@@ -1,0 +1,59 @@
+name: R105.367 exact Congo wire callsites (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105367-congo-wire-callsites.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  wire-callsites:
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [wcpd, libbthook.so]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      COMPONENT: ${{ matrix.component }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Recover exact donor and inspect socket call arguments
+        run: |
+          set -euxo pipefail
+          command -v arm-linux-gnueabi-objdump || { sudo apt-get update -qq; sudo apt-get install -y -qq binutils-arm-linux-gnueabi; }
+          git init donor
+          git -C donor remote add origin https://github.com/congobg/MHI2Q_WiFi_CarPlay
+          git -C donor fetch --depth 1 origin 223b42f90bf7c15fbbbef23259da36caa9bd4994
+          git -C donor checkout --detach FETCH_HEAD
+          mkdir evidence
+          python3 - <<'PY' | tee evidence/wire-callsites.json
+          import hashlib,json,os,pathlib,re,subprocess,tarfile
+          name=os.environ["COMPONENT"]
+          pins={"wcpd":"c02192fa89ec193bae4d5b6c5075d6918abf3d7c5a15afc7f43bd5ce5011ac98","libbthook.so":"c862fe0d8bfbabdd804e39858616436481b19ce6620a2e915428620853280ad8"}
+          with tarfile.open("donor/MHI2QC_3638/wcp.tar.gz","r:gz") as t:
+              hits=[m for m in t if m.isfile() and pathlib.PurePosixPath(m.name).name==name]
+              assert len(hits)==1 and 0<hits[0].size<12000000
+              b=t.extractfile(hits[0]).read()
+          assert hashlib.sha256(b).hexdigest()==pins[name]
+          assert b[:6]==b"\x7fELF\x01\x01" and b[18:20]==b"\x28\x00"
+          p=pathlib.Path("donor-component");p.write_bytes(b)
+          asm=subprocess.check_output(["arm-linux-gnueabi-objdump","-d",str(p)],text=True)
+          lines=asm.splitlines()
+          rx=re.compile(r"\bblx?\b.*<((?:send|recv|read|write|sendmsg|recvmsg|sendto|recvfrom)(?:@plt|@[^>]+)?)>")
+          sites=[]
+          for i,line in enumerate(lines):
+              m=rx.search(line)
+              if not m:continue
+              # Limited local evidence for buffer/length arguments only.
+              # Never claim header fields from an isolated call instruction.
+              sites.append({"symbol":m.group(1),"call":line.strip(),"argument_window":[v.strip() for v in lines[max(0,i-9):i] if re.match(r"\s*[0-9a-f]+:",v)]})
+          print(json.dumps({"component":name,"scope":"socket callsite candidates only; no wire execution",
+               "sha256":pins[name],"callsite_count":len(sites),"sites":sites[:80],
+               "truncated":len(sites)>80,"header_verified":False,"installable":False},indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R105367-${{ matrix.component }}-wire-callsites-NO-INSTALL
+          path: evidence/
