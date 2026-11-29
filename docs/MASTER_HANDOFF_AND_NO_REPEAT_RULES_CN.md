@@ -6,9 +6,9 @@
 状态：**SOURCE REVIEW ONLY / NO INSTALL / NOT VEHICLE VERIFIED**
 
 ## 最新接续快照（2026-11-29，覆盖旧版下一任务）
-- R105.348 `63bf5b4a0e268a43adce197236dac484cce0a581` 三个 workflow SUCCESS：[46222611634](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46222611634)、46222611644、46222611645，严格 C99 与 endpoint lease 回归已闭环。
-- R105.349 [说明](../lab/mu1005_siw2_original/R105349_CN.md)：针对 LuKa FakeConnect 原厂 job 分配/mediator/listener dispatch，提取本车 exact SI job 符号、PIC 字符串和 activation 调用/指针证据。新定向任务待验收，不重跑旧 BT/DIO 分析，不套 donor 地址。
-- 下一任务：据实际结果绑定 SI owner 队列；若不足，使用已有 R106 记录和一次只读采集确认运行对象/生命周期，不无限重复静态扫描。真实 BT/SI/DIO 接线及首连仍缺，NO INSTALL。
+- 用户明确要求自行换方案，停止卡在 SI 完整接线。R105.349 run46224154272 SUCCESS，仅原厂静态候选，封存，不继续此路线作为首连前置。
+- R105.350 立即切换研发主线为已有 R45 手机主动连接 → 原厂 MFi → 原厂 Wi-Fi → 原厂 DIO。新增 DIRECT-only selector 初始化，不需要 SI provider；现有 DIO route 启动时先开既有 R14 listener，再非阻塞接收实际 BT 连接，不再要求预先连接。复用 R345 已通过的最新 ARM 库（46207729924）。保留旧 SI 优先路线、原厂有线/MFi、独占恢复，不并行占端口。两套 workflow 待验收。
+- 下一任务只允许直接推进 DIRECT 真实原厂 BT transport/认证/AP/DIO owner 证据，停止继续为 SI queue 或其外围增加适配。若直接方案仍缺真实运行条件，合并一次只读采集或切换其他明确兼容路线，不称模拟为首连。NO INSTALL。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
 

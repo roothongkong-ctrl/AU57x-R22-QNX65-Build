@@ -1,2 +1,5 @@
 # R105.342 原厂 DIO 备用路线执行入口
 R105.341 run46172331416 两项 SUCCESS（141063299777/141063299949），R105.340 编译错误闭环。复用 R105.303 已验收的 R45 iAP2/双频/原厂 DIO 整体 ARM 库，不重编其源码，新增 MuAutoProvider 备用 route，直接调用 mu_si_dio_cloud_tick，独立 cp_cloud_remote_session_at 首连证明，不要求视频。停止使用原厂 stop/CPRX/实际 DIO 子进程回收，未确认恢复不切换。R45 与 LuKa daemon 是同一 RFCOMM 端口的替代消费者，不能同时运行；本轮接的是已存在 R45 原厂 DIO 备用路线，不是 LuKa daemon 实际运行接线。真实 configure/owner/endpoint/stop_original/restored 仍需 OEM 实现；未完成 START 的远程退出仍阻塞，已连接后瞬态采样在 selector 中仍可能过早触发退出，须修正。新增 host provider 契约和 ARM 链接现有 R303 二进制两路，NO INSTALL。
+
+## R105.350
+切换到 DIRECT 首连优先；补现有 provider 实际启动 listener、非阻塞接收原厂 R14 连接，再进入 R45 inbound-only iAP2/MFi→Wi-Fi→DIO。此前要求 socket 已连接才能启动，导致首连顺序倒置。已连接旧入口保留，停止关闭 listener，仍需要真实独占 owner/peer/原厂 AP/MFi/DIO provider。使用 R105345 最新已通过的 inbound ARM 库，不再用 R303 旧版。新结构须重新链接，NO INSTALL。

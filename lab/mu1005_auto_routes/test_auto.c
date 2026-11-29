@@ -53,5 +53,13 @@ int main(void){
  assert(!mu_auto_tick(&u,3009,11)&&h.b.starts==1);
  h.b.tick_rc=1;assert(mu_auto_tick(&u,3010,12)==1);
  h.b.tick_rc=-1;assert(!mu_auto_tick(&u,3011,12)&&u.select.state==MU_ROUTE_RESTORE);
- puts("R105343_TRANSIENT_SAMPLE_AND_ONE_SHOT_RESTORE_PASS_FIXTURE_ONLY");return 0;
+ puts("R105343_TRANSIENT_SAMPLE_AND_ONE_SHOT_RESTORE_PASS_FIXTURE_ONLY");
+ F j={.own=1,.idle=1,.clean=1,.proof=1,.b={.probe=1,.tick_rc=1,.stop_rc=1}};
+ MuAutoRoutes v={0};MuAutoOps o={.ctx=&j,.owner=owner,.wired_idle=idle,.clean=clean,.connected=connected,.backup={&j.b,probe,start,tick,stop}};
+ assert(!mu_auto_init_direct(&v,&o,1000));
+ assert(!mu_auto_tick(&v,1,1)&&j.b.starts==1&&!j.a.starts);
+ assert(mu_auto_tick(&v,2,2)==1);
+ j.idle=0;assert(!mu_auto_tick(&v,3,2)&&j.b.stops==1&&v.select.state==MU_ROUTE_WIRED);
+ j.idle=1;assert(!mu_auto_tick(&v,4,2)&&!mu_auto_tick(&v,5,2)&&j.b.starts==2&&!j.a.starts);
+ puts("R105350_DIRECT_FIRST_NO_SI_DEPENDENCY_PASS");return 0;
 }

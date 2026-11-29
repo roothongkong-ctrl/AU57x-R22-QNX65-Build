@@ -6,13 +6,15 @@ static int provider_ok(const MuAutoProvider*p){return p->probe&&p->start&&p->tic
 static int owner(const MuAutoRoutes*s){return s->ops.owner(s->ops.ctx)==1;}
 static MuAutoProvider *provider(MuAutoRoutes*s,unsigned r){return r==MU_ROUTE_SI?&s->ops.stock:&s->ops.backup;}
 static int complete(MuAutoRoutes*s){return s->ops.clean(s->ops.ctx)==1&&owner(s);}
-int mu_auto_init(MuAutoRoutes*s,const MuAutoOps*o,unsigned timeout_ms){
+static int init_routes(MuAutoRoutes*s,const MuAutoOps*o,unsigned timeout_ms,unsigned enabled){
  if(!s||!o||s->initialized||timeout_ms<1000||timeout_ms>120000||
     !o->owner||!o->wired_idle||!o->clean||!o->connected||
-    !provider_ok(&o->stock)||!provider_ok(&o->backup)||o->owner(o->ctx)!=1)return -1;
+    ((enabled&MU_ROUTE_SI)&&!provider_ok(&o->stock))||!provider_ok(&o->backup)||o->owner(o->ctx)!=1)return -1;
  memset(s,0,sizeof *s);s->ops=*o;s->timeout_ms=timeout_ms;s->loss_grace_ms=MU_AUTO_DEFAULT_LOSS_GRACE_MS;
- mu_route_init(&s->select,MU_ROUTE_SI|MU_ROUTE_DIRECT,0);s->initialized=1;return 0;
+ mu_route_init(&s->select,enabled,0);s->initialized=1;return 0;
 }
+int mu_auto_init(MuAutoRoutes*s,const MuAutoOps*o,unsigned timeout_ms){return init_routes(s,o,timeout_ms,MU_ROUTE_SI|MU_ROUTE_DIRECT);}
+int mu_auto_init_direct(MuAutoRoutes*s,const MuAutoOps*o,unsigned timeout_ms){return init_routes(s,o,timeout_ms,MU_ROUTE_DIRECT);}
 int mu_auto_set_loss_grace(MuAutoRoutes*s,unsigned ms){
  if(!s||!s->initialized||s->select.state!=MU_ROUTE_IDLE||s->select.active||ms<500||ms>10000)return -1;
  s->loss_grace_ms=ms;return 0;

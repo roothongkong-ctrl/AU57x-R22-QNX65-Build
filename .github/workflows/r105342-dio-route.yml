@@ -1,4 +1,4 @@
-name: R105.342 reuse compiled stock DIO alternate route (NO INSTALL)
+name: R105.350 direct-first original DIO listener (NO INSTALL)
 on:
   push:
     branches: [mu1005-si-cprx-real-review]
@@ -34,7 +34,7 @@ jobs:
       - run: |
           set -eux
           mkdir prior output
-          gh run download 46132705687 --repo "$GITHUB_REPOSITORY" --name R105303-stock-unified-DIO-ARM-NO-INSTALL --dir prior
+          gh run download 46207729924 --repo "$GITHUB_REPOSITORY" --name R105345-inbound-stock-DIO-ARM-NO-INSTALL --dir prior
           test -f prior/libmu1005_stock_unified_review.so
           docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 bash -ec '
             C=arm-unknown-nto-qnx6.5.0eabi-gcc
@@ -47,6 +47,7 @@ jobs:
             arm-unknown-nto-qnx6.5.0eabi-readelf -h -d -sW output/libmu1005_dio_route_review.so > output/elf.txt
             grep -E "Machine:.*ARM" output/elf.txt
             grep -F mu_dio_route_provider output/elf.txt
+            grep -F cp_s4_listener_open output/elf.txt
             grep -F libmu1005_stock_unified_review.so output/elf.txt
           '
           cp prior/libmu1005_stock_unified_review.so output/
@@ -54,5 +55,5 @@ jobs:
           (cd output && sha256sum *.so > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: R105342-DIO-ALTERNATE-ROUTE-ARM-NO-INSTALL
+          name: R105350-DIRECT-FIRST-DIO-ARM-NO-INSTALL
           path: output/

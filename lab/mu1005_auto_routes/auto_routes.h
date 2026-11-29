@@ -30,6 +30,10 @@ typedef struct {
  int initialized;
 } MuAutoRoutes;
 int mu_auto_init(MuAutoRoutes*,const MuAutoOps*,unsigned);
+/* First-connect development policy: explicitly select original DIO direct
+ * only. The blocked SI provider is not probed or required at all.
+ * Existing dual-route original-first policy remains available separately. */
+int mu_auto_init_direct(MuAutoRoutes*,const MuAutoOps*,unsigned);
 /* 2 seconds by default; only change while idle. No live status is
  * asserted without current evidence. Explicit failures/USB bypass grace. */
 int mu_auto_set_loss_grace(MuAutoRoutes*,unsigned);
