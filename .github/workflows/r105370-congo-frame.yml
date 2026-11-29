@@ -1,0 +1,37 @@
+name: R105.370 Congo byte framing (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105370-congo-frame.yml','lab/mu1005_congo_final/congo_frame.h','lab/mu1005_congo_final/test_congo_frame.c']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  frame-host:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -eux
+          cc -std=c99 -Wall -Wextra -Werror -O2 lab/mu1005_congo_final/test_congo_frame.c -o /tmp/congo-frame
+          /tmp/congo-frame
+  frame-arm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - run: |
+          set -eux
+          mkdir output
+          docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 bash -ec '
+            arm-unknown-nto-qnx6.5.0eabi-gcc -std=c99 -Wall -Wextra -Werror -O2 lab/mu1005_congo_final/test_congo_frame.c -o output/congo-frame-test
+            arm-unknown-nto-qnx6.5.0eabi-readelf -h output/congo-frame-test | tee output/elf.txt
+            grep -E "Machine:.*ARM" output/elf.txt
+          '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R105370-frame-ARM-NO-INSTALL
+          path: output/
