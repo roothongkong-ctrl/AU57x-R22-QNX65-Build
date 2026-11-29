@@ -3,6 +3,9 @@ on:
   push:
     branches: [hnr-skin-resource-r02]
     paths: ['.github/workflows/hnr-skin-resource-r02.yml']
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/hnr-skin-resource-r02.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -124,4 +127,83 @@ jobs:
         with:
           name: hnr-skin-comparison-r02
           path: comparison/
+          retention-days: 7
+
+  hnr_us_full_efs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Download US HNR firmware archive for offline research
+        run: |
+          python -m pip install --quiet gdown Pillow
+          timeout 600 gdown 1AGWycFv7C3ADZSnKf-OVm629ahwhNpRQ -O firmware.archive
+          7z l -slt firmware.archive > archive-list.txt
+          mkdir -p report
+          python - <<'PY'
+          import pathlib,re,subprocess
+          s=pathlib.Path('archive-list.txt').read_text(errors='replace')
+          paths=[p for p in re.findall(r'^Path = (.+)$',s,re.M) if re.search(r'(^|[/\\])efs-system\.efs$',p,re.I)]
+          print('EFS members:',paths)
+          pathlib.Path('report/efs-members.txt').write_text('\n'.join(paths))
+          if not paths: raise SystemExit('No EFS image found')
+          candidates=[p for p in paths if re.search(r'[/\\](41|51)[/\\]',p)]
+          if not candidates: raise SystemExit('No uncompressed variant candidate')
+          for i,p in enumerate(candidates[:4]):
+              with open('efs-'+str(i)+'.efs','wb') as out:
+                  subprocess.run(['7z','x','-so','firmware.archive',p],stdout=out,check=True)
+          PY
+      - name: Inventory actual EFS images
+        run: |
+          git clone --depth 1 https://github.com/dspl1236/MMI3G-Toolkit.git toolkit
+          git -C toolkit rev-parse HEAD > report/toolkit-revision.txt
+          for img in efs-*.efs; do
+            python toolkit/tools/walk_f3s_efs.py "$img" --format detailed > "report/$img.list.txt" || true
+            python toolkit/tools/extract_f3s_efs.py "$img" "flat-$img" --only .png > "report/$img.extract.txt" 2>&1 || true
+          done
+          python - <<'PY'
+          import pathlib,json,hashlib,struct,zlib,io
+          from PIL import Image
+          rows=[]
+          for f in pathlib.Path('.').glob('flat-*/*'):
+              if not f.is_file(): continue
+              try:
+                  with Image.open(f) as im:
+                      im.load()
+                      rows.append({'file':str(f),'size':list(im.size),'mode':im.mode,'sha256':hashlib.sha256(f.read_bytes()).hexdigest(),'pixel_sha256':hashlib.sha256(im.convert('RGBA').tobytes()).hexdigest(),'path_verified':False})
+              except Exception: pass
+          pathlib.Path('report/flat-image-inventory.json').write_text(json.dumps(rows,indent=2))
+          # Independently validate PNG streams by chunk CRCs; no path claim.
+          png=[]
+          sig=b'\x89PNG\r\n\x1a\n'
+          for f in pathlib.Path('.').glob('efs-*.efs'):
+              b=f.read_bytes()
+              start=0
+              while True:
+                  i=b.find(sig,start)
+                  if i<0: break
+                  start=i+8; pos=start
+                  try:
+                      while pos+12<=len(b) and pos-i<32*1024*1024:
+                          n=struct.unpack_from('>I',b,pos)[0]
+                          end=pos+12+n
+                          if end>len(b) or n>32*1024*1024: break
+                          typ=b[pos+4:pos+8]
+                          if zlib.crc32(b[pos+4:end-4]) & 0xffffffff != struct.unpack_from('>I',b,end-4)[0]: break
+                          pos=end
+                          if typ==b'IEND':
+                              data=b[i:end]
+                              with Image.open(io.BytesIO(data)) as im:
+                                  im.load()
+                                  png.append({'image':f.name,'offset':i,'size':list(im.size),'sha256':hashlib.sha256(data).hexdigest(),'pixel_sha256':hashlib.sha256(im.convert('RGBA').tobytes()).hexdigest(),'path_verified':False})
+                              break
+                  except Exception: pass
+          pathlib.Path('report/raw-png-inventory.json').write_text(json.dumps(png,indent=2))
+          print('Flat named PNGs:',len(rows),'CRC-verified PNG streams:',len(png))
+          if not rows and not png: raise SystemExit('No validated images recovered')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hnr-us-full-efs-inventory
+          path: report/
           retention-days: 7
