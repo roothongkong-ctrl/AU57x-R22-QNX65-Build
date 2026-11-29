@@ -1,0 +1,37 @@
+name: R105.377 serialized Congo owner session (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105377-congo-owner.yml','lab/mu1005_congo_final/congo_owner_session.h','lab/mu1005_congo_final/test_congo_owner_session.c']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  owner-host:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -eux
+          b=project/source/legacy_mu1005/bluetooth
+          l=lab/mu1005_congo_final
+          s=lab/mu1005_stock_reconnect
+          cc -std=gnu99 -Wall -Wextra -Werror -O2 -I"$b" -I"$s" -Ilab/mu1005_paired_start -Iproject/source/src "$l/test_congo_owner_session.c" "$s/stock_iap2_request.c" "$b"/{mu1005_rf_ingress,mu1005_ipc_stream}.c -o /tmp/congo-owner
+          /tmp/congo-owner
+  owner-arm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - run: |
+          set -eux
+          docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 bash -ec '
+            b=project/source/legacy_mu1005/bluetooth
+            l=lab/mu1005_congo_final
+            s=lab/mu1005_stock_reconnect
+            arm-unknown-nto-qnx6.5.0eabi-gcc -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -O2 -I"$b" -I"$s" -Ilab/mu1005_paired_start -Iproject/source/src "$l/test_congo_owner_session.c" "$s/stock_iap2_request.c" "$b"/{mu1005_rf_ingress,mu1005_ipc_stream}.c -o /tmp/congo-owner
+            arm-unknown-nto-qnx6.5.0eabi-readelf -h /tmp/congo-owner | grep -E "Machine:.*ARM"
+          '
