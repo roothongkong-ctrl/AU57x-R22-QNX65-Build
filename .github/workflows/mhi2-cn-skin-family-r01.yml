@@ -1,0 +1,78 @@
+name: CN MHI2 skin family R01 public source discovery
+on:
+  push:
+    branches: [mhi2-cn-skin-family-research]
+    paths: ['.github/workflows/mhi2-cn-skin-family-r01.yml']
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/mhi2-cn-skin-family-r01.yml']
+permissions:
+  contents: read
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        include:
+          - {family: AU276, train: P1215}
+          - {family: AU37x, train: P0916}
+          - {family: AU43x, train: P0812}
+          - {family: AUG22, train: K0730}
+          - {family: AUG11, train: S0012}
+          - {family: AUG24, train: P0016}
+    env:
+      FAMILY: ${{ matrix.family }}
+      TRAIN: ${{ matrix.train }}
+    steps:
+      - name: Inspect public metadata and candidate archive links
+        run: |
+          mkdir report
+          python - <<'PY'
+          import os, urllib.request, urllib.parse, re, json
+          from html.parser import HTMLParser
+          from pathlib import Path
+          family=os.environ['FAMILY']
+          train='MHI2_CN_'+family+'_'+os.environ['TRAIN']
+          class Parser(HTMLParser):
+              def __init__(self):
+                  super().__init__();self.links=[]
+              def handle_starttag(self,tag,attrs):
+                  for k,v in attrs:
+                      if k in ('href','data-href','data-download-url') and v:self.links.append(v)
+          sources=[
+            'https://mib-helper.com/index.php?train='+train,
+            'https://mib-helper.com/show.php?all=firmwares',
+            'https://mibultimate.com/firmware',
+            'https://mibsolution.one/wl/?id=AYWdpd5fxpX7kISuerx3xnIWgZeGBjbg&mode=list&path=CN',
+            'https://mibvault.com/files/MHI2',
+            'https://api.github.com/search/issues?q='+urllib.parse.quote('"'+train+'"'),
+          ]
+          rows=[]
+          for url in sources:
+              r={'url':url,'train':train,'actual_jxe_obtained':False}
+              try:
+                  req=urllib.request.Request(url,headers={'User-Agent':'MHI2-public-source-research','Accept':'*/*'})
+                  with urllib.request.urlopen(req,timeout=20) as res:
+                      r.update(status=res.status,final_url=res.url)
+                      body=res.read(4000000).decode('utf-8','replace')
+                      r['matching_trains']=sorted(set(re.findall(r'MHI2_CN_'+re.escape(family)+r'_[A-Z]\d+(?:_\d+)?',body,re.I)))
+                      if 'api.github.com' in url:
+                          data=json.loads(body)
+                          r['issues']=[{'title':v['title'],'url':v['html_url']} for v in data.get('items',[])[:15]]
+                      else:
+                          p=Parser();p.feed(body)
+                          r['candidate_links']=list(dict.fromkeys(urllib.parse.urljoin(res.url,v) for v in p.links if any(s in v.lower() for s in (family.lower(),'.7z','.zip','mibsolution.one','download','drive.google.com'))))[:100]
+              except Exception as e:r['error']=str(e)
+              rows.append(r)
+              print(json.dumps(r,ensure_ascii=False))
+          Path('report/source.json').write_text(json.dumps(rows,indent=2))
+          print('DISCOVERY_ONLY',train,'No compatibility decision until target Java evidence is obtained.')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cn-family-${{ matrix.family }}
+          path: report/
+          retention-days: 14
