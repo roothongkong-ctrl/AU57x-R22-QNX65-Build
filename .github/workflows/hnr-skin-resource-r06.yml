@@ -1,0 +1,79 @@
+name: HNR skin R06 index and background verification
+on:
+  push:
+    branches: [hnr-skin-resource-r02]
+    paths: ['.github/workflows/hnr-skin-resource-r06.yml']
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/hnr-skin-resource-r06.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Obtain reference images and three JXE indexes
+        run: |
+          python -m pip install --quiet gdown Pillow
+          mkdir -p report
+          gdown 1c-ZOIr1q-Xg72EeBeQN8FWSgQTMHNFxW -O efs.zip &
+          gdown 1qE6mglKLEZ3OasztaWXtlb2nMKlFXYj9 -O eu.zip &
+          gdown 1uj4-9qqkqfo8Ota8vxLqw7VRBJuJiZ05 -O us.zip &
+          gdown 1iSefM_CN6Q4yo3yBplV3rkNQ9xwXa_i5 -O eu2.zip &
+          wait
+      - name: Compare exact resource index records and render candidate previews
+        run: |
+          python - <<'PY'
+          import pathlib,zipfile,io,hashlib,re,json,base64,zlib
+          from PIL import Image,ImageDraw
+          out=pathlib.Path('report')
+          def sha(b):return hashlib.sha256(b).hexdigest()
+          versions={}
+          for label,f in [('EU_K0942','eu.zip'),('US_K0942_3','us.zip'),('EU_P1001','eu2.zip')]:
+              with zipfile.ZipFile(f) as z:
+                  n=next(n for n in z.namelist() if n.endswith('/lsd.jxe'))
+                  with zipfile.ZipFile(io.BytesIO(z.read(n))) as j:
+                      p='resources/HMIMediaD4/images.chk'
+                      raw=j.read(p)
+                      lines=raw.decode('ascii','replace').splitlines()
+                      matches=[s for s in lines if re.search(r'\b28197\b',s)]
+                      versions[label]={'index_sha256':sha(raw),'index_length':len(raw),'records':matches,'index_header':lines[:5]}
+                      print('INDEX',label,json.dumps(versions[label]))
+                      for p in j.namelist():
+                          if re.search(r'HMIMediaD4|HMISystemD4',p,re.I): print('JXE_MEMBER',label,p)
+                      if not matches: raise SystemExit('Missing exact resource ID')
+          rows=[]; thumbs=[]
+          with zipfile.ZipFile('efs.zip') as z:
+              for n in z.namelist():
+                  if not re.search(r'/HMI(?:Media|System|Common|General)D4/[^/]+\.png$',n,re.I):continue
+                  b=z.read(n)
+                  with Image.open(io.BytesIO(b)) as im:
+                      w,h=im.size
+                      if w<550 or h<200:continue
+                      im=im.convert('RGBA')
+                      row={'path':n,'size':[w,h],'sha256':sha(b),'crc32':format(zlib.crc32(b)&0xffffffff,'08x'),'bytes':len(b),'pixel_sha256':sha(im.tobytes())}
+                      print('ASSET',json.dumps(row))
+                      rows.append(row)
+                      im.thumbnail((240,144))
+                      thumbs.append((n,im.copy()))
+          sheet=Image.new('RGB',(500,170*((len(thumbs)+1)//2)),(40,40,40))
+          d=ImageDraw.Draw(sheet)
+          for i,(n,im) in enumerate(thumbs):
+              x=i%2*250+5;y=i//2*170
+              d.text((x,y+2),n.rsplit('/',2)[-2]+'/'+n.rsplit('/',1)[-1],fill='white')
+              sheet.paste(im,(x,y+18),im)
+          sheet.save(out/'preview.png')
+          buf=io.BytesIO()
+          sheet.save(buf,format='JPEG',quality=55,optimize=True)
+          enc=base64.b64encode(buf.getvalue()).decode()
+          for i in range(0,len(enc),1500):print('PREVIEW_B64',i//1500,enc[i:i+1500])
+          print('INDEX_RECORDS_IDENTICAL',len({tuple(v['records']) for v in versions.values()})==1)
+          profile={'platform':'HN+R_CN_AU','match_type':'candidate only','resource_relative_path':'lsd/images/HMIMediaD4/28197.png','candidate_dimensions':[799,278],'foreign_index_records':versions,'foreign_assets':rows,'install_enabled':False,'pending':['visual confirmation','page binding','CN resource validation','runtime filesystem write method']}
+          (out/'profile-draft.json').write_text(json.dumps(profile,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hnr-skin-r06-profile-evidence
+          path: report/
+          retention-days: 14
