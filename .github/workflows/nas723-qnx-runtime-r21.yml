@@ -1,0 +1,90 @@
+name: NAS 3.723 R21 QNX6.5 filesystem and process lock runtime probe
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/nas723-qnx-runtime-r21.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Prepare existing QNX ARMv7 environment
+        run: |
+          git clone --depth 1 https://github.com/luka-dev/qnx65-armv7-toolchain.git /tmp/qnx65-toolchain
+          docker build --platform linux/amd64 --target base-env --build-arg BASE=base-8.5 -t qnx65-armv7-toolchain:8.5 /tmp/qnx65-toolchain
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-arm
+      - name: Build independent QNX runtime test fixture
+        run: |
+          mkdir -p result
+          cat > smoke.c <<'C'
+          #include <sys/utsname.h>
+          #include <sys/stat.h>
+          #include <sys/wait.h>
+          #include <fcntl.h>
+          #include <unistd.h>
+          #include <stdio.h>
+          #include <string.h>
+          #include <errno.h>
+          #include <stdlib.h>
+          static void msg(const char *s){write(1,s,strlen(s));}
+          static void err(const char *s){char b[128];int e=errno;snprintf(b,sizeof b,"FAIL %s errno=%d\n",s,e);msg(b);}
+          static int lock_fd(int fd,short type){
+            struct flock l;memset(&l,0,sizeof l);l.l_type=type;l.l_whence=SEEK_SET;
+            return fcntl(fd,F_SETLK,&l);
+          }
+          int main(void){
+            msg("NAS723_PROBE_ENTRY\n");
+            struct utsname u;char line[256];
+            if(uname(&u)==0){snprintf(line,sizeof line,"GUEST %s %s %s\n",u.sysname,u.release,u.machine);msg(line);}
+            else err("uname (diagnostic only)");
+            const char *p="/dev/shmem/nas723-probe.scratch",*q="/dev/shmem/nas723-probe.moved";
+            int fd=open(p,O_CREAT|O_EXCL|O_RDWR,0600);
+            if(fd<0){err("open");return 3;}
+            int rc=4;
+            if(write(fd,"fixture",7)!=7){err("write");goto done;}
+            char buf[8]={0};
+            if(lseek(fd,0,SEEK_SET)<0||read(fd,buf,7)!=7||memcmp(buf,"fixture",7)){err("read");goto done;}
+            msg("READ_WRITE_OK\n");
+            if(fsync(fd)==0)msg("FSYNC_OK\n");else err("fsync");
+            if(lock_fd(fd,F_WRLCK)!=0){err("F_SETLK");goto done;}
+            pid_t child=fork();
+            if(child<0){err("fork");goto done;}
+            if(child==0){int x=open(p,O_RDWR);if(x<0)_exit(9);int n=lock_fd(x,F_WRLCK),e=errno;close(x);_exit(n<0&&(e==EAGAIN||e==EACCES)?0:10);}
+            int st=0;
+            if(waitpid(child,&st,0)!=child||!WIFEXITED(st)||WEXITSTATUS(st)!=0){msg("LOCK_CONFLICT_FAIL\n");goto done;}
+            msg("LOCK_CONFLICT_OK\n");
+            if(lock_fd(fd,F_UNLCK)!=0){err("unlock");goto done;}
+            child=fork();if(child<0){err("fork after unlock");goto done;}
+            if(child==0){int x=open(p,O_RDWR);if(x<0)_exit(9);int n=lock_fd(x,F_WRLCK);close(x);_exit(n==0?0:10);}
+            if(waitpid(child,&st,0)!=child||!WIFEXITED(st)||WEXITSTATUS(st)!=0){msg("LOCK_REACQUIRE_FAIL\n");goto done;}
+            msg("LOCK_REACQUIRE_OK\n");
+            if(close(fd)!=0){fd=-1;err("close");goto done;}fd=-1;
+            if(rename(p,q)!=0){err("rename");goto done;}
+            msg("RENAME_OK\n");
+            if(unlink(q)!=0){err("unlink");goto done;}
+            msg("NAS723_QNX_FILE_LOCK_OK\n");rc=0;
+          done:
+            if(fd>=0)close(fd);
+            unlink(p);
+            return rc;
+          }
+          C
+          docker run --rm --platform linux/amd64 -v "$GITHUB_WORKSPACE":/src -w /src qnx65-armv7-toolchain:8.5 \
+            arm-unknown-nto-qnx6.5.0eabi-gcc -std=c99 -O2 -Wall -Wextra -march=armv7-a -mfpu=vfpv3-d16 -mfloat-abi=softfp -o result/nas723_probe smoke.c
+          file result/nas723_probe | tee result/elf.txt
+      - name: Boot real QNX 6.5 in QEMU and run fixture
+        run: |
+          set -o pipefail
+          QEMU_RUN_SECS=30 QEMU_TIMEOUT=100 QEMU_KEEP_LOG="$GITHUB_WORKSPACE/result/boot.log" /tmp/qnx65-toolchain/tests/qemu-run.sh "$GITHUB_WORKSPACE/result/nas723_probe" 8.5 | tee result/runtime.log
+          grep -F 'NAS723_QNX_FILE_LOCK_OK' result/runtime.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nas723-r21-qnx-runtime-logs
+          path: result/*.log
+          if-no-files-found: warn
+          retention-days: 7
