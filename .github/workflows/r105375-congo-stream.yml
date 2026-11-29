@@ -1,0 +1,19 @@
+name: R105.375 Congo stream to existing RF IPC (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105375-congo-stream.yml','lab/mu1005_congo_final/congo_stream_bridge.h','lab/mu1005_congo_final/test_congo_stream_bridge.c']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  stream-host:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -eux
+          b=project/source/legacy_mu1005/bluetooth
+          l=lab/mu1005_congo_final
+          cc -std=gnu99 -Wall -Wextra -Werror -O2 -I"$b" "$l/test_congo_stream_bridge.c" "$b"/{mu1005_rf_ingress,mu1005_ipc_stream}.c -o /tmp/congo-stream
+          /tmp/congo-stream
