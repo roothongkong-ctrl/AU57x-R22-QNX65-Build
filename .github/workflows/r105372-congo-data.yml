@@ -1,0 +1,19 @@
+name: R105.372 Congo DATA adapter regression (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105372-congo-data.yml','lab/mu1005_congo_final/congo_data.h','lab/mu1005_congo_final/test_congo_data.c']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  data-adapter:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -eux
+          b=project/source/legacy_mu1005/bluetooth
+          l=lab/mu1005_congo_final
+          cc -std=gnu99 -Wall -Wextra -Werror -O2 -I"$b" "$l/test_congo_data.c" "$b/mu1005_rf_ingress.c" -o /tmp/congo-data
+          /tmp/congo-data
