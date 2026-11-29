@@ -6,10 +6,9 @@
 状态：**SOURCE REVIEW ONLY / NO INSTALL / NOT VEHICLE VERIFIED**
 
 ## 最新接续快照（2026-11-30，覆盖旧版下一任务）
-- R105.354 `ea9bc3405de7ef10d3218f2eb366ac99eb053826` 7项最新 workflows 全部 SUCCESS（46280346673/535/582/614/628/604/651），保留历史 DIRECT 代码，不再增加模拟。
-- 用户同意以 congobg 完整编译包为主体、LuKa 源码补缺。固定 Congo 223b42f90bf7c15fbbbef23259da36caa9bd4994，原始 3638/MU0917，作者文档 P5092。原 R232 已有 libbthook 移植表，不重查。
-- R105.355 [说明](../lab/mu1005_congo_final/R105355_CN.md)：针对尚未移植的 libwcpstart receiver build table 与 wcpd/wcppaird 原样复用依赖，实际 donor ELF 对精确原厂 app70，输出具体符号和依赖缺口；不得把静态匹配当作 runtime 或安装。MU1005 mm-ipod 与 QC Cinemo transport 已知差异，优先解决，不做重复模拟。
-- 下一任务：读取 R355 实际结果；仅针对明确缺口做最小适配；原厂蓝牙真实入口、MFi、无线首连仍未实现。继续2.4GHz，保留有线，不重新采集旧资料。NO INSTALL。
+- R354 7项最新 workflows 全部 SUCCESS；旧 DIRECT 扩展冻结。用户同意以 congobg 完整编译包为主，LuKa 补缺。
+- R355 `5834e68c6c9b35bf384734187ba83153083bdd9d` run46282430080/job141407415587 SUCCESS，artifact15317834581；两个原版 daemon 仅 NEEDED libc.so.3/libsocket.so.3（app70 未提到，不代表实车缺失）；12组 receiver 接口找到7组符号候选，5组仍缺，参见 R356 说明。
+- R356 [说明](../lab/mu1005_congo_final/R105356_CN.md)：仅复用上次导入清单、现有 QNX SDK，补基础库符号版本对照，不下载固件、不模拟、不发布 donor 原版二进制。待结果。后续专注5组缺失 DIO/receiver 接口及原厂生命周期，不能用静态地址冒充可调用 ABI。保留2.4GHz和有线。NO INSTALL。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
 

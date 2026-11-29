@@ -1,0 +1,42 @@
+name: R105.356 original Congo daemon SDK symbol closure (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105356-congo-daemons.yml','lab/mu1005_congo_final/daemon_sdk_closure.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  unchanged-daemons:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - name: Resolve exact prior imports against cached ARM SDK
+        run: |
+          set -euxo pipefail
+          mkdir prior output sdk
+          gh run download 46282430080 --repo "$GITHUB_REPOSITORY" --name congo-receiver-port-R105355-NO-INSTALL --dir prior
+          # Copy just two SDK providers into ephemeral runner workspace.
+          # Neither SDK nor original binaries are uploaded.
+          docker run --rm -v "$PWD:/src" qnx65-armv7-toolchain:8.5 sh -ec '
+            T=/opt/qnx650/target/qnx6/armle-v7
+            mkdir -p /src/sdk/lib
+            for n in libc.so.3 libsocket.so.3; do
+              p="$T/lib/$n"; [ -f "$p" ] || p="$T/usr/lib/$n"
+              test -f "$p"
+              cp -L "$p" /src/sdk/lib/"$n"
+            done
+          '
+          python3 lab/mu1005_congo_final/daemon_sdk_closure.py prior/receiver-port.json sdk output/daemon-sdk.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R105356-original-daemon-sdk-symbols-NO-INSTALL
+          path: output/daemon-sdk.json
+          if-no-files-found: error
