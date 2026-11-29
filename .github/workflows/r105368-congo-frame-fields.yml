@@ -1,0 +1,59 @@
+name: R105.368 Congo frame field evidence (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105368-congo-frame-fields.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  exact-fields:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Recover pinned pair and isolate frame producer and parser
+        run: |
+          set -euxo pipefail
+          command -v arm-linux-gnueabi-objdump || { sudo apt-get update -qq; sudo apt-get install -y -qq binutils-arm-linux-gnueabi; }
+          git init donor
+          git -C donor remote add origin https://github.com/congobg/MHI2Q_WiFi_CarPlay
+          git -C donor fetch --depth 1 origin 223b42f90bf7c15fbbbef23259da36caa9bd4994
+          git -C donor checkout --detach FETCH_HEAD
+          mkdir evidence
+          python3 - <<'PY' | tee evidence/fields.json
+          import hashlib,json,pathlib,re,subprocess,tarfile
+          pins={"wcpd":"c02192fa89ec193bae4d5b6c5075d6918abf3d7c5a15afc7f43bd5ce5011ac98","libbthook.so":"c862fe0d8bfbabdd804e39858616436481b19ce6620a2e915428620853280ad8"}
+          windows={"libbthook.so":[(0x69b0,0x6a80),(0x6bc0,0x6cf0)],
+                   "wcpd":[(0x108f80,0x109120),(0x10ae3c,0x10afac)]}
+          output={}
+          with tarfile.open("donor/MHI2QC_3638/wcp.tar.gz","r:gz") as t:
+              for name,pin in pins.items():
+                  hits=[m for m in t if m.isfile() and pathlib.PurePosixPath(m.name).name==name]
+                  assert len(hits)==1 and 0<hits[0].size<12000000
+                  b=t.extractfile(hits[0]).read()
+                  assert hashlib.sha256(b).hexdigest()==pin
+                  p=pathlib.Path("component");p.write_bytes(b)
+                  asm=subprocess.check_output(["arm-linux-gnueabi-objdump","-d",str(p)],text=True)
+                  rows=[]
+                  for line in asm.splitlines():
+                      m=re.match(r"\s*([0-9a-f]+):\s+[0-9a-f]+\s+(.*)",line)
+                      if m:rows.append((int(m.group(1),16),m.group(2)))
+                  evidence=[]
+                  for lo,hi in windows[name]:
+                      evidence.append({"range":[hex(lo),hex(hi)],"instructions":[[hex(a),v] for a,v in rows if lo<=a<hi]})
+                  if name=="wcpd":
+                      # Find actual callers of the original write loop, which
+                      # build headers before the call. Include only local windows.
+                      for i,(a,v) in enumerate(rows):
+                          if re.search(r"\bblx?\b.*<writen>",v):
+                              evidence.append({"writen_call":hex(a),"instructions":[[hex(x),y] for x,y in rows[max(0,i-13):i+2]]})
+                  output[name]={"sha256":pin,"windows":evidence}
+          assert all(x["windows"] for x in output.values())
+          print(json.dumps({"scope":"bounded producer/parser evidence; no executable or runtime claims","components":output,"header_verified":False,"installable":False},indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R105368-frame-field-evidence-NO-INSTALL
+          path: evidence/
