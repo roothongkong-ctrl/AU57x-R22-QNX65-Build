@@ -1,0 +1,52 @@
+name: R105.351 direct original BT startup without donor SI daemon (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105351-direct-bt.yml','lab/mu1005_route4_5/direct_bt_start.*','lab/mu1005_route4_5/test_direct_bt_start.c']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  host-real-bt-worker:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -eux
+          b=project/source/legacy_mu1005/bluetooth
+          l=lab/mu1005_route4_5
+          cc -std=gnu99 -Wall -Wextra -Werror -O2 -ffunction-sections -fdata-sections -Wl,--gc-sections -I"$b" -I"$l" "$l"/{direct_bt_start,test_direct_bt_start}.c "$b"/{bt_socket_worker,bt_iap2_owner_handoff}.c -pthread -o /tmp/direct-bt
+          /tmp/direct-bt
+  qnx-direct-bt:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - run: |
+          set -eux
+          mkdir prior output
+          gh run download 46222611634 --repo "$GITHUB_REPOSITORY" --name R105347-donor-private-launch-ARM-NO-INSTALL --dir prior
+          test -f prior/libmu1005_bt_runtime_review.so
+          docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 bash -ec '
+            b=project/source/legacy_mu1005/bluetooth
+            l=lab/mu1005_route4_5
+            arm-unknown-nto-qnx6.5.0eabi-gcc -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -O2 -fPIC -shared -Wl,--no-undefined -Wl,--hash-style=sysv -I"$b" -I"$l" "$l"/direct_bt_start.c -Lprior -lmu1005_bt_runtime_review -lsocket -lc -o output/libmu1005_direct_bt_review.so
+            arm-unknown-nto-qnx6.5.0eabi-readelf -h -d -sW output/libmu1005_direct_bt_review.so > output/elf.txt
+            grep -E "Machine:.*ARM" output/elf.txt
+            grep -F mu_direct_bt_poll output/elf.txt
+            grep -F libmu1005_bt_runtime_review.so output/elf.txt
+          '
+          cp prior/libmu1005_bt_runtime_review.so output/
+          gh run download 46225358189 --repo "$GITHUB_REPOSITORY" --name R105350-DIRECT-FIRST-DIO-ARM-NO-INSTALL --dir output/dio
+          cp lab/mu1005_route4_5/{direct_bt_start.c,direct_bt_start.h,R105351_CN.md} output/
+          (cd output && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R105351-DIRECT-BT-DIO-REVIEW-NO-INSTALL
+          path: output/

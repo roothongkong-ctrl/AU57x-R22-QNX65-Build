@@ -6,9 +6,9 @@
 状态：**SOURCE REVIEW ONLY / NO INSTALL / NOT VEHICLE VERIFIED**
 
 ## 最新接续快照（2026-11-29，覆盖旧版下一任务）
-- 用户明确要求自行换方案，停止卡在 SI 完整接线。R105.349 run46224154272 SUCCESS，仅原厂静态候选，封存，不继续此路线作为首连前置。
-- R105.350 立即切换研发主线为已有 R45 手机主动连接 → 原厂 MFi → 原厂 Wi-Fi → 原厂 DIO。新增 DIRECT-only selector 初始化，不需要 SI provider；现有 DIO route 启动时先开既有 R14 listener，再非阻塞接收实际 BT 连接，不再要求预先连接。复用 R345 已通过的最新 ARM 库（46207729924）。保留旧 SI 优先路线、原厂有线/MFi、独占恢复，不并行占端口。两套 workflow 待验收。
-- 下一任务只允许直接推进 DIRECT 真实原厂 BT transport/认证/AP/DIO owner 证据，停止继续为 SI queue 或其外围增加适配。若直接方案仍缺真实运行条件，合并一次只读采集或切换其他明确兼容路线，不称模拟为首连。NO INSTALL。
+- R105.350 `982b9adf60f1bcb606ea208885cd37bcdc547032` 两个 workflow/4 jobs SUCCESS：[46225358179](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46225358179)、[46225358189](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46225358189)。DIRECT-only 开启 R14 listener 已过，暂停 SI 完整接线。
+- R105.351 [说明](../lab/mu1005_route4_5/R105351_CN.md)：DIRECT 原厂 BT startup 使用既有真实 mu_bt_worker_start、原厂 startup/queue/notify，移除 LuKa daemon/私有 SIW2 启动依赖，先建立 R14 控制连接再注册 RFCOMM。host 真实 TCP worker + queue fixture、QNX 复用 R348 BT 库与 R350 DIO 组合待验收。
+- 下一任务：现有原厂运行证据不足以提供真实 lifecycle lease/paired ACL/peer/AP/MFi/DIO callbacks。集中落实一次只读采集（优先复用已交付的 R106/observe），不能再反复增加 adapter 或宣称云端连接即实车首连；保留有线/MFi。NO INSTALL。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
 
