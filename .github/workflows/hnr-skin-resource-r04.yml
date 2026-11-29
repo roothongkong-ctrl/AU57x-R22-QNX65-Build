@@ -1,0 +1,82 @@
+name: HNR skin R04 background binding research
+on:
+  push:
+    branches: [hnr-skin-resource-r02]
+    paths: ['.github/workflows/hnr-skin-resource-r04.yml']
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/hnr-skin-resource-r04.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Fetch public reference data
+        run: |
+          python -m pip install --quiet gdown Pillow
+          timeout 360 gdown 1c-ZOIr1q-Xg72EeBeQN8FWSgQTMHNFxW -O eu-efs.zip
+          timeout 360 gdown 1uj4-9qqkqfo8Ota8vxLqw7VRBJuJiZ05 -O us-ifs.zip
+          mkdir -p report
+      - name: Candidate appearance and UI linkage evidence
+        run: |
+          python - <<'PY'
+          import zipfile, io, pathlib, re, hashlib, json
+          from PIL import Image,ImageDraw,ImageStat
+          out=pathlib.Path('report')
+          rows=[]; thumbs=[]; refs=[]
+          with zipfile.ZipFile('eu-efs.zip') as z:
+              for f in z.infolist():
+                  path=f.filename
+                  if not re.search(r'/HMI(?:Media|System|Common|General)D4/[^/]+\.png$',path,re.I): continue
+                  if f.file_size>16*1024*1024: continue
+                  b=z.read(f)
+                  with Image.open(io.BytesIO(b)) as im:
+                      w,h=im.size
+                      if not (w>=550 and h>=200): continue
+                      im=im.convert('RGBA')
+                      alpha=im.getchannel('A')
+                      row={'path':path,'size':[w,h],'sha256':hashlib.sha256(b).hexdigest(),'pixel_sha256':hashlib.sha256(im.tobytes()).hexdigest(),'alpha_extrema':alpha.getextrema(),'alpha_mean':round(ImageStat.Stat(alpha).mean[0],2),'nonzero_alpha_bbox':alpha.getbbox(),'ui_binding_verified':False}
+                      rows.append(row)
+                      print('IMAGE',json.dumps(row))
+                      im.thumbnail((320,180))
+                      thumbs.append((path,im.copy()))
+          if not rows: raise SystemExit('No large D4 candidates')
+          sheet=Image.new('RGB',(700,225*((len(thumbs)+1)//2)),(46,46,46))
+          d=ImageDraw.Draw(sheet)
+          for i,(path,im) in enumerate(thumbs):
+              x=(i%2)*350+10;y=(i//2)*225
+              d.text((x,y+6),path.rsplit('/',2)[-2]+'/'+path.rsplit('/',1)[-1],fill='white')
+              sheet.paste(im,(x,y+30),im)
+          sheet.save(out/'candidate-contact-sheet.png')
+          ids={pathlib.PurePosixPath(r['path']).stem.encode() for r in rows}
+          needles=[b'HMIMediaD4',b'HMISystemD4']+[i+b'.png' for i in ids]
+          def inspect(z,prefix='',depth=0):
+              for f in z.infolist():
+                  n=prefix+f.filename
+                  if f.is_dir() or f.file_size>100*1024*1024: continue
+                  if not re.search(r'\.(jxe|jar|class|xml|cfg|conf|txt|res|dat|bin)$',n,re.I): continue
+                  b=z.read(f)
+                  hits=[v.decode() for v in needles if v in b]
+                  if hits:
+                      row={'file':n,'hits':hits,'semantic_binding_verified':False}
+                      refs.append(row)
+                      print('REFERENCE',json.dumps(row))
+                  if depth<1 and n.lower().endswith(('.jar','.jxe')) and zipfile.is_zipfile(io.BytesIO(b)):
+                      with zipfile.ZipFile(io.BytesIO(b)) as nested: inspect(nested,n+'!/',depth+1)
+          with zipfile.ZipFile('us-ifs.zip') as z: inspect(z)
+          profiles={'MHI2_CN_AU57x_K1006_2':{'mu':'MU1005','resource_dir':'eso/hmi/lsd/images/HMIMediaMIBHigh3D','candidate_ids':[28097,28404],'candidate_size':[800,480],'install_enabled':False},'HN+R_CN_AU_*':{'reference_dir':'lsd/images/HMIMediaD4','candidate_ids':[28197],'candidate_size':[799,278],'install_enabled':False}}
+          (out/'candidate-metadata.json').write_text(json.dumps(rows,indent=2))
+          (out/'references.json').write_text(json.dumps(refs,indent=2))
+          (out/'platform-profiles-draft.json').write_text(json.dumps(profiles,indent=2))
+          print('REFERENCE_COUNT',len(refs))
+          print('No file replacement, no confirmed page binding, no CN approval.')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hnr-skin-r04-evidence
+          path: report/
+          retention-days: 14
