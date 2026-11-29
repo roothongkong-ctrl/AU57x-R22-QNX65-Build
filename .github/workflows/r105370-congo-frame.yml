@@ -27,7 +27,7 @@ jobs:
           set -eux
           mkdir output
           docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 bash -ec '
-            arm-unknown-nto-qnx6.5.0eabi-gcc -std=c99 -Wall -Wextra -Werror -O2 lab/mu1005_congo_final/test_congo_frame.c -o output/congo-frame-test
+            arm-unknown-nto-qnx6.5.0eabi-gcc -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -O2 lab/mu1005_congo_final/test_congo_frame.c -o output/congo-frame-test
             arm-unknown-nto-qnx6.5.0eabi-readelf -h output/congo-frame-test | tee output/elf.txt
             grep -E "Machine:.*ARM" output/elf.txt
           '
