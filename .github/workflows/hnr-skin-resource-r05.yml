@@ -1,0 +1,92 @@
+name: HNR skin R05 JXE resource mapping
+on:
+  push:
+    branches: [hnr-skin-resource-r02]
+    paths: ['.github/workflows/hnr-skin-resource-r05.yml']
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/hnr-skin-resource-r05.yml']
+permissions:
+  contents: read
+jobs:
+  jxe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sample: EU_K0942
+            drive_id: 1qE6mglKLEZ3OasztaWXtlb2nMKlFXYj9
+          - sample: US_K0942_3
+            drive_id: 1uj4-9qqkqfo8Ota8vxLqw7VRBJuJiZ05
+          - sample: EU_P1001
+            drive_id: 1iSefM_CN6Q4yo3yBplV3rkNQ9xwXa_i5
+    env:
+      SAMPLE: ${{ matrix.sample }}
+      DRIVE_ID: ${{ matrix.drive_id }}
+    steps:
+      - name: Obtain reference archive
+        run: |
+          python -m pip install --quiet gdown
+          timeout 360 gdown "$DRIVE_ID" -O ifs.zip
+          mkdir report
+      - name: Parse JXE containers and resource reference contexts
+        run: |
+          python - <<'PY'
+          import zipfile,io,hashlib,json,os,re,struct,pathlib
+          output=pathlib.Path('report')
+          ids=[28197,8746,8825,8732]
+          jxes=[]; entries=[]; hits=[]; variants=[]; errors=[]
+          def inspect(b, name, depth=0):
+              entries.append({'path':name,'size':len(b),'sha256':hashlib.sha256(b).hexdigest()})
+              for v in ids:
+                  pats={'decimal':str(v).encode(),'png':(str(v)+'.png').encode(),'be16':struct.pack('>H',v),'le16':struct.pack('<H',v),'be32':struct.pack('>I',v),'le32':struct.pack('<I',v),'utf16be':str(v).encode('utf-16be'),'utf16le':str(v).encode('utf-16le')}
+                  for kind,p in pats.items():
+                      count=b.count(p)
+                      if not count: continue
+                      offsets=[]; start=0
+                      for _ in range(min(count,12)):
+                          i=b.find(p,start)
+                          if i<0: break
+                          start=i+len(p); ctx=b[max(0,i-96):i+len(p)+96]
+                          strings=[s.decode('ascii','replace') for s in re.findall(rb'[\x20-\x7e]{5,}',ctx)]
+                          offsets.append({'offset':i,'context_hex':ctx.hex(),'nearby_ascii':strings})
+                      hits.append({'path':name,'id':v,'encoding':kind,'count':count,'matches':offsets,'semantic_binding_verified':False})
+              for word in [b'HMIMediaD4',b'HMISystemD4',b'NowPlaying',b'nowPlaying',b'Background',b'background']:
+                  n=b.count(word)
+                  if n: hits.append({'path':name,'keyword':word.decode(),'count':n,'semantic_binding_verified':False})
+              if re.search(r'variant|sysconst|range',name,re.I) and name.lower().endswith('.properties'):
+                  variants.append({'path':name,'selected_lines':[l[:300] for l in b.decode('utf-8','replace').splitlines() if re.search(r'china|chn|_cn|D4|media|region|variant',l,re.I)][:80]})
+              if depth>=2:return
+              if zipfile.is_zipfile(io.BytesIO(b)):
+                  with zipfile.ZipFile(io.BytesIO(b)) as z:
+                      for f in z.infolist():
+                          if f.is_dir() or f.file_size>100*1024*1024:continue
+                          try: inspect(z.read(f),name+'!/'+f.filename,depth+1)
+                          except Exception as e: errors.append({'entry':f.filename,'error':str(e)[:200]})
+          with zipfile.ZipFile('ifs.zip') as z:
+              for f in z.infolist():
+                  if f.filename.lower().endswith('/lsd.jxe') or f.filename.lower()=='lsd.jxe':
+                      b=z.read(f)
+                      jxes.append({'name':f.filename,'sha256':hashlib.sha256(b).hexdigest(),'zip_readable':zipfile.is_zipfile(io.BytesIO(b))})
+                      inspect(b,f.filename)
+          for j in jxes: print('JXE',json.dumps(j))
+          print('ENTRY_COUNT',len(entries),'HIT_RECORDS',len(hits),'VARIANT_FILES',len(variants),'ERRORS',len(errors))
+          for r in hits:
+              if r.get('encoding') in ('decimal','png','utf16be','utf16le') or r.get('keyword') in ('HMIMediaD4','NowPlaying','nowPlaying'):
+                  print('TEXT_EVIDENCE',json.dumps({k:v for k,v in r.items() if k!='matches'}))
+          for r in sorted(hits,key=lambda x: (not bool(re.search('media|image|resource|skin',x['path'],re.I)),x['count']))[:30]:
+              print('CANDIDATE',json.dumps({k:v for k,v in r.items() if k!='matches'}))
+          for v in variants: print('VARIANT',json.dumps(v)[:1200])
+          for n,obj in [('jxe',jxes),('entries',entries),('references',hits),('variants',variants),('errors',errors)]:
+              (output/(n+'.json')).write_text(json.dumps(obj,indent=2))
+          if not jxes: raise SystemExit('No JXE found')
+          print('Research only; no resource ID binding or CN compatibility inferred from raw integers.')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hnr-jxe-r05-${{ matrix.sample }}
+          path: report/
+          retention-days: 14

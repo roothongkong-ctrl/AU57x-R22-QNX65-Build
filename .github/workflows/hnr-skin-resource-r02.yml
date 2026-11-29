@@ -1,0 +1,209 @@
+name: HNR skin resource comparison R02
+on:
+  push:
+    branches: [hnr-skin-resource-r02]
+    paths: ['.github/workflows/hnr-skin-resource-r02.yml']
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/hnr-skin-resource-r02.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        include:
+          - sample: HNR_EU_K0942_IFS
+            id: 1qE6mglKLEZ3OasztaWXtlb2nMKlFXYj9
+          - sample: HNR_US_K0942_3_IFS
+            id: 1uj4-9qqkqfo8Ota8vxLqw7VRBJuJiZ05
+          - sample: HNR_EU_P1001_IFS
+            id: 1iSefM_CN6Q4yo3yBplV3rkNQ9xwXa_i5
+          - sample: HN_EU_K0942_3_EFS
+            id: 1c-ZOIr1q-Xg72EeBeQN8FWSgQTMHNFxW
+          - sample: HN_US_K0942_6_EFS
+            id: 1038tDy6xfesw4WSWpqvdKkOMB97IMfpA
+    env:
+      SAMPLE: ${{ matrix.sample }}
+      DRIVE_ID: ${{ matrix.id }}
+    steps:
+      - name: Download public research archive
+        run: |
+          python -m pip install --quiet gdown Pillow
+          timeout 360 gdown "$DRIVE_ID" -O source.zip
+          python -m zipfile -t source.zip
+      - name: Read-only inventory (no firmware execution)
+        run: |
+          mkdir -p report
+          python - <<'PY'
+          import os, io, json, hashlib, zipfile, re
+          from pathlib import PurePosixPath
+          from PIL import Image
+          Image.MAX_IMAGE_PIXELS = 30000000
+          sample=os.environ['SAMPLE']
+          entries=[]; errors=[]
+          image_ext={'.png','.jpg','.jpeg','.bmp','.gif','.webp','.dds','.tga','.svg'}
+          needle=re.compile(r'media|music|audio|player|background|backdrop|wallpaper|texture|skin|/lsd/images/',re.I)
+          def scan(z,prefix='',depth=0):
+              for f in z.infolist():
+                  if f.is_dir(): continue
+                  name=prefix+f.filename
+                  ext=PurePosixPath(name).suffix.lower()
+                  row={'path':name,'size':f.file_size,'crc32':format(f.CRC,'08x')}
+                  relevant=ext in image_ext or bool(needle.search(name)) or ext in {'.jxe','.jar'}
+                  if relevant and f.file_size <= 64*1024*1024:
+                      try:
+                          b=z.read(f)
+                          row['sha256']=hashlib.sha256(b).hexdigest()
+                          if ext in image_ext:
+                              try:
+                                  with Image.open(io.BytesIO(b)) as im:
+                                      row['dimensions']=list(im.size)
+                                      row['format']=im.format
+                                      row['mode']=im.mode
+                                      im.load()
+                                      row['pixel_sha256']=hashlib.sha256(im.convert('RGBA').tobytes()).hexdigest()
+                              except Exception as e: row['image_error']=str(e)[:180]
+                          if ext in {'.jxe','.jar'} and depth==0 and zipfile.is_zipfile(io.BytesIO(b)):
+                              with zipfile.ZipFile(io.BytesIO(b)) as nested: scan(nested,name+'!/',depth+1)
+                      except Exception as e: errors.append({'path':name,'error':str(e)[:180]})
+                  entries.append(row)
+          with zipfile.ZipFile('source.zip') as z: scan(z)
+          imgs=[r for r in entries if PurePosixPath(r['path']).suffix.lower() in image_ext]
+          candidates=[r for r in imgs if needle.search(r['path']) or (r.get('dimensions',[0,0])[0]>=600 and r.get('dimensions',[0,0])[1]>=250)]
+          out={'sample':sample,'entries':entries,'images':len(imgs),'candidates':candidates,'errors':errors}
+          with open('report/'+sample+'.json','w') as f: json.dump(out,f,ensure_ascii=False,indent=2)
+          print(sample,'entries',len(entries),'images',len(imgs),'candidates',len(candidates),'errors',len(errors))
+          for r in candidates[:100]: print(r['path'],r.get('dimensions'),r.get('sha256'))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inventory-${{ matrix.sample }}
+          path: report/
+          retention-days: 7
+  compare:
+    if: ${{ always() }}
+    needs: scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: inventory-*
+          path: inventories
+          merge-multiple: true
+      - name: Compare verified image data
+        run: |
+          mkdir -p comparison
+          python - <<'PY'
+          import json, pathlib, itertools, collections
+          files=sorted(pathlib.Path('inventories').glob('*.json'))
+          samples=[json.loads(p.read_text()) for p in files]
+          def indexed(s):
+              d=collections.defaultdict(list)
+              for r in s['entries']:
+                  if 'pixel_sha256' not in r: continue
+                  path=r['path'].replace('\\','/').lower()
+                  if 'lsd/images/' in path: path='lsd/images/'+path.split('lsd/images/',1)[1]
+                  d[path].append(r)
+              return {k:v[0] for k,v in d.items() if len(v)==1}
+          report={'samples':[{'sample':s['sample'],'images':s['images'],'candidates':len(s['candidates']),'errors':len(s['errors'])} for s in samples],'pairs':[],'same_pixels_different_paths':[]}
+          for a,b in itertools.combinations(samples,2):
+              x,y=indexed(a),indexed(b)
+              common=sorted(x.keys() & y.keys())
+              matches=[k for k in common if x[k]['pixel_sha256']==y[k]['pixel_sha256'] and x[k]['dimensions']==y[k]['dimensions']]
+              report['pairs'].append({'a':a['sample'],'b':b['sample'],'common_paths':len(common),'identical_pixels':len(matches),'identical_files':sum(x[k]['sha256']==y[k]['sha256'] for k in common),'matches':matches,'different':[k for k in common if k not in matches]})
+          p=pathlib.Path('comparison/result.json'); p.write_text(json.dumps(report,indent=2))
+          print(json.dumps(report['samples'],indent=2))
+          for pair in report['pairs']: print({k:v for k,v in pair.items() if k not in ('matches','different')})
+          if len(samples)<2: raise SystemExit('Insufficient archives for comparison')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hnr-skin-comparison-r02
+          path: comparison/
+          retention-days: 7
+
+  hnr_us_full_efs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Download US HNR firmware archive for offline research
+        run: |
+          python -m pip install --quiet gdown Pillow
+          timeout 600 gdown 1AGWycFv7C3ADZSnKf-OVm629ahwhNpRQ -O firmware.archive
+          7z l -slt firmware.archive > archive-list.txt
+          mkdir -p report
+          python - <<'PY'
+          import pathlib,re,subprocess
+          s=pathlib.Path('archive-list.txt').read_text(errors='replace')
+          paths=[p for p in re.findall(r'^Path = (.+)$',s,re.M) if re.search(r'(^|[/\\])efs-system\.efs$',p,re.I)]
+          print('EFS members:',paths)
+          pathlib.Path('report/efs-members.txt').write_text('\n'.join(paths))
+          if not paths: raise SystemExit('No EFS image found')
+          candidates=[p for p in paths if re.search(r'[/\\](41|51)[/\\]',p)]
+          if not candidates: raise SystemExit('No uncompressed variant candidate')
+          for i,p in enumerate(candidates[:4]):
+              with open('efs-'+str(i)+'.efs','wb') as out:
+                  subprocess.run(['7z','x','-so','firmware.archive',p],stdout=out,check=True)
+          PY
+      - name: Inventory actual EFS images
+        run: |
+          git clone --depth 1 https://github.com/dspl1236/MMI3G-Toolkit.git toolkit
+          git -C toolkit rev-parse HEAD > report/toolkit-revision.txt
+          for img in efs-*.efs; do
+            python toolkit/tools/walk_f3s_efs.py "$img" --format detailed > "report/$img.list.txt" || true
+            python toolkit/tools/extract_f3s_efs.py "$img" "flat-$img" --only .png > "report/$img.extract.txt" 2>&1 || true
+          done
+          python - <<'PY'
+          import pathlib,json,hashlib,struct,zlib,io
+          from PIL import Image
+          rows=[]
+          for f in pathlib.Path('.').glob('flat-*/*'):
+              if not f.is_file(): continue
+              try:
+                  with Image.open(f) as im:
+                      im.load()
+                      rows.append({'file':str(f),'size':list(im.size),'mode':im.mode,'sha256':hashlib.sha256(f.read_bytes()).hexdigest(),'pixel_sha256':hashlib.sha256(im.convert('RGBA').tobytes()).hexdigest(),'path_verified':False})
+              except Exception: pass
+          pathlib.Path('report/flat-image-inventory.json').write_text(json.dumps(rows,indent=2))
+          # Independently validate PNG streams by chunk CRCs; no path claim.
+          png=[]
+          sig=b'\x89PNG\r\n\x1a\n'
+          for f in pathlib.Path('.').glob('efs-*.efs'):
+              b=f.read_bytes()
+              start=0
+              while True:
+                  i=b.find(sig,start)
+                  if i<0: break
+                  start=i+8; pos=start
+                  try:
+                      while pos+12<=len(b) and pos-i<32*1024*1024:
+                          n=struct.unpack_from('>I',b,pos)[0]
+                          end=pos+12+n
+                          if end>len(b) or n>32*1024*1024: break
+                          typ=b[pos+4:pos+8]
+                          if zlib.crc32(b[pos+4:end-4]) & 0xffffffff != struct.unpack_from('>I',b,end-4)[0]: break
+                          pos=end
+                          if typ==b'IEND':
+                              data=b[i:end]
+                              with Image.open(io.BytesIO(data)) as im:
+                                  im.load()
+                                  png.append({'image':f.name,'offset':i,'size':list(im.size),'sha256':hashlib.sha256(data).hexdigest(),'pixel_sha256':hashlib.sha256(im.convert('RGBA').tobytes()).hexdigest(),'path_verified':False})
+                              break
+                  except Exception: pass
+          pathlib.Path('report/raw-png-inventory.json').write_text(json.dumps(png,indent=2))
+          print('Flat named PNGs:',len(rows),'CRC-verified PNG streams:',len(png))
+          if not rows and not png: raise SystemExit('No validated images recovered')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hnr-us-full-efs-inventory
+          path: report/
+          retention-days: 7
