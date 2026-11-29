@@ -1,0 +1,108 @@
+name: MediaSkin HN+R K0742 compatibility intake (READ ONLY)
+on:
+  push:
+    branches: [mediasskin-r39-qnx-runtime]
+    paths: ['.github/workflows/mediasskin-hnr-k0742.yml']
+  workflow_dispatch:
+    inputs:
+      firmware_url:
+        description: Authorized direct HTTPS URL for the exact original K0742 archive
+        required: false
+        type: string
+      firmware_sha256:
+        description: Independently verified SHA256 of the archive
+        required: false
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Acquire pinned HN+R tools and exact MHI2 comparison evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p evidence/mu1005
+          git init toolkit
+          git -C toolkit remote add origin https://github.com/dspl1236/MMI3G-Toolkit.git
+          git -C toolkit fetch --depth 1 origin be5ff255ef4ad48934db27d5f83314fae0c78b21
+          git -C toolkit checkout --detach FETCH_HEAD
+          git -C toolkit rev-parse HEAD > evidence/toolkit-commit.txt
+          gh run download 46217674267 --repo "$GITHUB_REPOSITORY" --name MediaSkin-R67-exact-MU1005-rotation-audit-NO-INSTALL --dir evidence/mu1005
+          cp toolkit/research/HMI_ARCHITECTURE.md evidence/hnr-reference-architecture.md
+          cp toolkit/research/FIRMWARE_COMPARISON.md evidence/hnr-reference-comparison.md
+          python3 toolkit/tools/inflate_ifs.py --help > evidence/inflate-ifs-help.txt
+          python3 toolkit/tools/extract_f3s_efs.py --help > evidence/extract-efs-help.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          import json
+          root=Path("evidence")
+          h=(root/"hnr-reference-architecture.md").read_text()
+          checks={s:s in h for s in ["lsd.jxe","lsd.sh","SH4","proc_scriptlauncher","/mnt/efs-system"]}
+          assert all(checks.values()), checks
+          names=[p.name for p in (root/"mu1005").rglob("*.txt")]
+          assert any("TimerSyncer" in x for x in names)
+          assert any("DecoratorWidget" in x for x in names)
+          report={"target":"HN+R_CN_AU_K0742","part":"8R0906961ER","reference_only":"HN+R_EU_AU_K0942_4","reference_architecture":checks,"mu1005_evidence_files":names,"exact_target_status":"NOT_ACQUIRED","install_allowed":False}
+          (root/"intake.json").write_text(json.dumps(report,indent=2))
+          print(json.dumps(report,indent=2))
+          PY
+      - name: Exact K0742 archive inventory and IFS extraction
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.firmware_url != '' }}
+        env:
+          FW_URL: ${{ inputs.firmware_url }}
+          FW_HASH: ${{ inputs.firmware_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$FW_URL" == https://* ]]
+          [[ "$FW_HASH" =~ ^[a-fA-F0-9]{64}$ ]]
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq liblzo2-dev p7zip-full
+          mkdir -p firmware extracted
+          curl --fail --location --proto '=https' --proto-redir '=https' --max-time 1200 --output firmware/archive.7z "$FW_URL"
+          echo "$FW_HASH  firmware/archive.7z" | sha256sum -c -
+          7z l firmware/archive.7z > evidence/archive-inventory.txt
+          7z x -y -ofirmware/unpacked firmware/archive.7z > /tmp/archive-extract.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          roots=list(Path("firmware/unpacked").rglob("metainfo2.txt"))
+          matching=[p for p in roots if "HN+R_CN_AU_K0742" in p.read_text(errors="replace")]
+          assert matching, "Exact K0742 train not identified in metainfo2.txt"
+          Path("evidence/train-metadata.txt").write_text("\n".join(p.read_text(errors="replace") for p in matching))
+          PY
+          find firmware/unpacked -type f \( -name 'ifs-root.ifs' -o -name 'efs-system.efs' \) | sort > evidence/image-paths.txt
+          test -s evidence/image-paths.txt
+          while IFS= read -r f; do
+            dest="extracted/$(printf '%s' "$f" | sha256sum | cut -c1-16)"
+            mkdir -p "$dest"
+            if [[ "$f" == */ifs-root.ifs ]]; then
+              python3 toolkit/tools/inflate_ifs.py "$f" --extract "$dest" >> evidence/extraction.log 2>&1
+            else
+              python3 toolkit/tools/extract_f3s_efs.py "$f" "$dest" >> evidence/extraction.log 2>&1
+            fi
+          done < evidence/image-paths.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib,json,zipfile
+          files=[]
+          for p in Path("extracted").rglob("*"):
+              if not p.is_file() or p.is_symlink(): continue
+              if p.name in {"lsd.jxe","lsd.sh","9150.png","ksh","proc_scriptlauncher"}:
+                  record={"path":str(p),"size":p.stat().st_size,"sha256":hashlib.sha256(p.read_bytes()).hexdigest()}
+                  if p.name=="lsd.jxe" and zipfile.is_zipfile(p):
+                      with zipfile.ZipFile(p) as z:
+                          record["entries"]=z.namelist()
+                  files.append(record)
+          assert any(Path(x["path"]).name=="lsd.jxe" for x in files)
+          Path("evidence/exact-k0742-inventory.json").write_text(json.dumps({"files":files,"install_allowed":False,"status":"EXTRACTED_NOT_COMPATIBILITY_VERIFIED"},indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MediaSkin-HNR-K0742-intake-READ-ONLY
+          path: evidence/
+          retention-days: 14
