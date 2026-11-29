@@ -1,0 +1,68 @@
+name: R105.360 original daemon startup contract (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105360-donor-startup-contract.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  startup-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Recover pinned donor without executing it
+        run: |
+          set -eux
+          git init donor
+          git -C donor remote add origin https://github.com/congobg/MHI2Q_WiFi_CarPlay
+          git -C donor fetch --depth 1 origin 223b42f90bf7c15fbbbef23259da36caa9bd4994
+          git -C donor checkout --detach FETCH_HEAD
+      - name: Compare actual boot script and R359 launcher startup contract
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python3 - <<'PY' | tee evidence/startup-contract.json
+          import tarfile, re, json, hashlib, pathlib
+          root = pathlib.Path("donor/MHI2QC_3638/wcp.tar.gz")
+          launcher = pathlib.Path("lab/mu1005_congo_final/original_daemon_launch.c").read_text()
+          pins = {"wcpd":"c02192fa89ec193bae4d5b6c5075d6918abf3d7c5a15afc7f43bd5ce5011ac98",
+                  "wcppaird":"9fba9efeac89dee3357c400a540cb77df7b3c05187691ab02590688cb48ed406"}
+          names = {"wcp-boot.sh", "dio-up.sh", "wcpd", "wcppaird"}
+          selected = {}
+          with tarfile.open(root, "r:gz") as t:
+              for m in t:
+                  n = pathlib.PurePosixPath(m.name).name
+                  if m.isfile() and n in names:
+                      assert 0 < m.size < 12000000
+                      assert n not in selected, n
+                      selected[n] = t.extractfile(m).read()
+          assert set(selected) == names, sorted(selected)
+          for n, pin in pins.items():
+              assert hashlib.sha256(selected[n]).hexdigest() == pin, n
+          keys = lambda s: sorted(set(re.findall(r"\b(?:WCP_[A-Z0-9_]+|LD_LIBRARY_PATH|LD_PRELOAD)\b",s)))
+          pattern = re.compile(r"wcppaird|\bwcpd\b|WCP_[A-Z0-9_]+|LD_LIBRARY_PATH|LD_PRELOAD|mkdir|chmod|umask|\bcd\b|mdnsd|dio_manager|/dev/|/tmp/",re.I)
+          scripts = {}
+          for n in ("wcp-boot.sh", "dio-up.sh"):
+              s = selected[n].decode("utf-8","replace")
+              scripts[n] = {"environment_names":keys(s),
+                            "startup_lines":[{"line":i,"text":l.strip()} for i,l in enumerate(s.splitlines(),1)
+                                             if pattern.search(l) and not re.search(r"password|passphrase|secret|token",l,re.I)]}
+          lab = keys(launcher)
+          binaries = {}
+          for n in pins:
+              strings = [x.decode("ascii") for x in re.findall(rb"[ -~]{5,}",selected[n])]
+              binaries[n] = {"environment_names":keys("\n".join(strings)),
+                             "startup_path_candidates":sorted({x for x in strings if re.fullmatch(r"/(?:tmp|mnt/ota/wcp|dev|eso/bin)(?:/[A-Za-z0-9_.%/-]+)+",x)})}
+          print(json.dumps({"scope":"Static startup contract only; no execution, no phone, no MFi substitution",
+                            "lab_environment":lab,"donor_boot_script":scripts,
+                            "donor_boot_environment_not_in_lab":sorted(set(scripts["wcp-boot.sh"]["environment_names"])-set(lab)),
+                            "original_binary_candidates":binaries,
+                            "r359_both_exit_status":1,"installable":False,"vehicle_verified":False},indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R105360-startup-contract-NO-INSTALL
+          path: evidence/
