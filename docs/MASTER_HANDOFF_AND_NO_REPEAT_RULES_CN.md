@@ -6,12 +6,13 @@
 状态：**SOURCE REVIEW ONLY / NO INSTALL / NOT VEHICLE VERIFIED**
 
 ## 最新接续快照（2026-11-30，覆盖旧版下一任务）
-- R355/R356/R357 成功：wcpd 77/77、wcppaird 41/41 SDK 符号匹配；DIO timer GOT 0x1a7594、ServerCreate 0x15ddbc、Control 0x15df88/0x15dfbc。真实蓝牙与接收 ABI 未闭环。
-- R358 run46285672810 两 job failure：U-Boot 未进 QNX，未执行原版。
-- R359 ef80c0c9ce74f96167c1f6774ba0bd6d9bd80c28 [run46286563168](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46286563168) 两 job failure，但原始日志已确认 QNX 启动并实际运行原版进程：wcpd job141420422120、wcppaird job141420421854 均 exit status=1（wait status=256）；无 loopback listener 证据。artifacts 15319808875 / 15320455886。停止修复 U-Boot；未证实退出根因。
-- R360 1d1934ef591a569dfd9bebf72ba51ad7ab0c081a 新增独立启动契约审计 workflow：从固定 Congo archive 读取 wcp-boot.sh/dio-up.sh、核对未改动 daemon SHA、实际启动环境与 R359 launcher 的差异、文件路径候选。仅静态审计，不重编 SDK、不重跑原版、不发布二进制、不模拟 MFi。上游技术参考明确 wcp-boot.sh 用 WCP_START=1、WCP_DIO_UP，而 R359 隔离 launcher 用 WCP_START=0 且没有 WCP_DIO_UP；该差异尚不能解释 exit=1，禁止将真实启动副作用直接引入隔离 guest。
-- 唯一下一任务：读取 R360 实际 Actions 结果，先确定退出条件及最小安全初始化差异，然后推进原厂蓝牙/DIO 接入；完整固件 qemu-mhi2 仅辅助，官方列出 AU37x/VWG11/POG11 而非 MU1005，另需 bootstrap，不能因完整固件已归档就声称整机可运行。NO INSTALL，保留有线、2.4GHz、真实 MFi。
-- 固件归档 run45923122041 artifact15166526723 958324552 bytes 已由 GitHub API 复核有效至 2026-12-27；历史 QNX run46164925808 成功。当前会话已重新接通仓库，勿要求重复上传。
+- R355/R356/R357 成功：原版 wcpd 77/77、wcppaird 41/41 SDK 符号匹配；DIO timer GOT 0x1a7594、ServerCreate 0x15ddbc、Control 0x15df88/0x15dfbc。真实蓝牙与接收 ABI 未闭环。
+- R358 未进入 QNX；R359 ef80c0c9ce74f96167c1f6774ba0bd6d9bd80c28 run46286563168 两 job failure，但原版两个 daemon 已执行，均 exit=1（wait=256），无 listener。停止修复 U-Boot。
+- R360 1d1934ef591a569dfd9bebf72ba51ad7ab0c081a run46287455755/job141423223004 SUCCESS，artifact15320492632。原版启动脚本65–68行明确等待实体 /dev/i2c8；63行 cd 到安装目录；73行初始 DISCONNECTED；75/78–79行分别启动配对与通信 daemon。两个原版 ELF 均含 /dev/i2c8 字符串。R359 明确禁止该设备出现，故实体 MFi 不可用是已证实环境差异，但 exit=1 的确切分支仍未证实。禁止假 MFi，不再重跑缺硬件的 daemon 启动。
+- R106 实车既有记录（docs/R105196_R106_LIVE_PATH_CN.md）mm-ipod 原厂认证参数同为 /dev/i2c8。R41/R295 已有原厂 libairplay CopyCertificate/CreateSignature 借用接口，尚无真实无线 owner 绑定。不得重新开发签名或竞争原厂芯片。
+- R361 2016951376767c869e29f94a246a979b06241bc9 新增两路并行 ELF 专项：区分原版 daemon 直接设备依赖与现有原厂认证 API，核对 import/relocation、动态查找候选、启动错误字符串及 donor libairplay exports；不重建 QNX、不重新获取用户固件、不打开设备、不执行原版。静态证据不能直接证明运行时调用关系。
+- 下一任务：读取 R361 原始结果，选择原厂认证 owner 复用或原版 daemon 经真实排他授权路线，不使用伪造设备/认证。并以 R303 现有 DIO owner 接口与 Congo 按需启动条件作最小适配，不重复旧静态地址扫描。NO INSTALL；保留有线、2.4GHz、真实 MFi。完整 qemu-mhi2 仅辅助，MU1005 未明确支持。
+- 固件归档 run45923122041 artifact15166526723 有效至2026-12-27；历史 QNX run46164925808 成功，勿重复索取固件。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
 
