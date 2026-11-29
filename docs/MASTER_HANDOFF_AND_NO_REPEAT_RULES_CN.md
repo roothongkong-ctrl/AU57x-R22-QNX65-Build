@@ -7,10 +7,10 @@
 
 ## 最新接续快照（2026-11-30，覆盖旧版下一任务）
 - R355–357 成功：原版 wcpd 77/77、wcppaird 41/41 SDK 符号匹配；DIO timer GOT 0x1a7594、ServerCreate 0x15ddbc、Control 0x15df88/0x15dfbc。真实蓝牙及接收 ABI 未闭环。
-- R359 run46286563168 已启动 QNX 及原版两个 daemon，但均 exit=1，无 listener。R360 run46287455755 SUCCESS：原作者脚本等待 /dev/i2c8，云端刻意不提供实体认证设备。退出确切分支未证实；停止重复启动与 U-Boot 修复。
-- R361/R362 SUCCESS：原厂 APSMFiPlatform 四个导出，与 donor MFiPlatform 四个命名不一致。R363 d5cd30b2107f470fe06b06279667e68cdf1e2ab8 run46291269551/job141435191885 SUCCESS：原厂和 wcppaird 为 ARM，donor nv/libairplay 为 Thumb；CopyCertificate 均保留 r0/r1，wcppaird CreateSignature 保留 r0–r3，Initialize/Finalize 实现不同，完整参数与 owner 未确认。保持原版认证模块不改，不硬写符号别名，不绕过真实 MFi；停止同类静态分析。
-- R364 e0ac36e7a4b33054e9880b1dc47e6a9874bd4003 与 13d8fa3399ee4909b656083ade655a9be18ba909：转向 DIO。R360 donor dio-up.sh 实际 cd /mnt/app/eso/bin/apps，默认 IPL_CONFIG_DIR_DIO_MANAGER=/etc/eso/production，先检查已有 mdnsd 与 DIO，按需使用 uap0；R106 实车 DIO argv 为无额外参数的原厂路径。新增 lab/mu1005_congo_final/dio_launch_plan.py，生成仅复核的启动契约，拒绝过期 owner、有线占用、已有 DIO、未确认热点、错误接口和冲突环境。区分已有 Bonjour 与待原厂 owner 启动；不公开环境值、不执行任何进程、不将 donor 专用 flags 注入 OEM。三组 host 测试已提交 CI，尚未确认结果。现有 R303 原厂模块仍等待关联；新 plan 不改变它或提前启动实际服务。
-- 下一任务：核实 R364 CI，再将真实 DIO owner 的既有准入/退出逻辑与启动计划差异对齐；并行核对原厂蓝牙 transport 接入的已存在实现，避免重复旧静态地址扫描。不新增假授权或启动生产程序。NO INSTALL，保留有线及真实 MFi。
+- R359 已启动 QNX 与两个原版 daemon，均 exit=1，无 listener。R360 确认原版脚本等待 /dev/i2c8；真实认证芯片在云端缺失，停止重复启动。R361–363 静态分析成功，双方四个认证函数名称/实现有差异，未证明完整 ABI。保留原版认证模块、不硬写别名、不绕过 MFi。
+- R364 run46292478021/job141438965688 SUCCESS：DIO 启动规划三组 host 检查通过，仅复核路径、cwd、Bonjour、环境与有线冲突，不是实际 DIO 启动。现有 R303 owner 仍待接入。
+- R365 3197110df1820f083ed024780ff3a07b99dfbde8 实际修改共享蓝牙 worker 与原厂 notify 的未发布连接撤销逻辑：原有 R354 只关闭已送达 owner 的 prepared FD，USB 接管若发生在 worker connect 或 mailbox 阶段，未发布旧连接可能残留。新增 owner 非阻塞取消锁存，worker 放弃被撤销的 FD，poll 不转移旧连接；USB 路径只撤销未发布工作，不干预已交接 SDK socket。新增真实 loopback 测试旧连接 EOF 和新连接数据；现有 R354 回归可能一并触发，待实际结果。此改动不是原厂蓝牙注册/真实无线首连闭环。
+- 下一任务：读取 R365/R354 实际 CI；若通过，回到 Congo 原版通信路径与 MU1005 原厂 BT/DIO owner 的接线，保留真实认证及有线。不要继续扩展旧 DIRECT 功能；本轮仅修复复用的共享 worker 生命周期。NO INSTALL。
 - 固件归档 run45923122041 artifact15166526723 有效至2026-12-27；历史 QNX run46164925808 成功。完整 qemu-mhi2 仅辅助，MU1005 未明确支持。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
