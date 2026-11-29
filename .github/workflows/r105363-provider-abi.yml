@@ -1,0 +1,111 @@
+name: R105.363 original provider ABI evidence (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105363-provider-abi.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  provider-abi:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Recover exact original MU1005 app70
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          mkdir firmware original-tools evidence
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          archive="$PWD/firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z"
+          echo "6946216d1f87f073aefc873a4252b9b952d261e3b9fd2fedf403d26ea2f2db94  $archive" | sha256sum -c -
+          git fetch --depth 1 origin 713fddea9bb11acfdb1df7eff02ca645011ad6d6
+          git archive FETCH_HEAD tools/mu1005_extract_app70.py | tar -x -C original-tools
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv /tmp/extract-venv
+          /tmp/extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+          python3 original-tools/tools/mu1005_extract_app70.py "$archive" "$RUNNER_TEMP/app70/app.img"
+          /tmp/extract-venv/bin/python extractor/tools/extract_firmware.py --source "$RUNNER_TEMP/app70/app.img" --output "$RUNNER_TEMP/original" --variant 70 --qnxmount-root "$PWD/qnxmount" > /tmp/app-summary.json
+      - name: Recover pinned original donor
+        run: |
+          set -eux
+          git init donor
+          git -C donor remote add origin https://github.com/congobg/MHI2Q_WiFi_CarPlay
+          git -C donor fetch --depth 1 origin 223b42f90bf7c15fbbbef23259da36caa9bd4994
+          git -C donor checkout --detach FETCH_HEAD
+      - name: Compare named function entry ABI and dynamic provider references
+        run: |
+          set -euo pipefail
+          /tmp/extract-venv/bin/pip install pyelftools==0.31 capstone==5.0.3
+          /tmp/extract-venv/bin/python - <<'PY' | tee evidence/provider-abi.json
+          import hashlib,io,json,os,pathlib,re,tarfile
+          from elftools.elf.elffile import ELFFile
+          from capstone import Cs,CS_ARCH_ARM,CS_MODE_ARM,CS_MODE_THUMB
+          stock_pin="193a4fd9101ec2aa05e7159cfa307b96500810d379ca74a194f172adc13a46b5"
+          pins={"wcpd":"c02192fa89ec193bae4d5b6c5075d6918abf3d7c5a15afc7f43bd5ce5011ac98","wcppaird":"9fba9efeac89dee3357c400a540cb77df7b3c05187691ab02590688cb48ed406"}
+          funcs={"Initialize","Finalize","CopyCertificate","CreateSignature"}
+          def inspect(b):
+              elf=ELFFile(io.BytesIO(b))
+              assert elf.elfclass==32 and elf["e_machine"]=="EM_ARM"
+              ds=elf.get_section_by_name(".dynsym")
+              result={}
+              for sym in ds.iter_symbols():
+                  if sym["st_shndx"]=="SHN_UNDEF" or sym["st_info"]["type"]!="STT_FUNC":continue
+                  if not re.fullmatch(r"(?:APS)?MFiPlatform_(?:"+"|".join(sorted(funcs))+")",sym.name):continue
+                  va=int(sym["st_value"]);addr=va&~1;size=int(sym["st_size"])
+                  data=None
+                  for seg in elf.iter_segments():
+                      if seg["p_type"]=="PT_LOAD" and seg["p_vaddr"]<=addr and addr+size<=seg["p_vaddr"]+seg["p_filesz"]:
+                          offset=seg["p_offset"]+addr-seg["p_vaddr"];data=b[offset:offset+size];break
+                  assert data is not None and size>0,sym.name
+                  md=Cs(CS_ARCH_ARM,CS_MODE_THUMB if va&1 else CS_MODE_ARM)
+                  ins=list(md.disasm(data,addr))
+                  # Publish only compact ABI evidence: prologue, initial argument
+                  # register use, and call counts, not full proprietary routines.
+                  result[sym.name]={"mode":"thumb" if va&1 else "arm","size":size,
+                    "decoded_bytes":sum(x.size for x in ins),
+                    "entry_window":[x.mnemonic+" "+x.op_str for x in ins[:8]],
+                    "call_count":sum(x.mnemonic.startswith(("bl","blx")) for x in ins)}
+              return result
+          stock=None
+          for p in pathlib.Path(os.environ["RUNNER_TEMP"],"original").rglob("libairplay.so"):
+              if p.is_file() and not p.is_symlink():
+                  b=p.read_bytes()
+                  if hashlib.sha256(b).hexdigest()==stock_pin:stock=inspect(b);break
+          assert stock is not None and len(stock)==4
+          donor={};lookups={}
+          with tarfile.open("donor/MHI2QC_3638/wcp.tar.gz","r:gz") as t:
+              for m in t:
+                  if not m.isfile() or not 0<m.size<12000000:continue
+                  name=pathlib.PurePosixPath(m.name).name
+                  if name not in ("wcpd","wcppaird","libairplay.so"):continue
+                  b=t.extractfile(m).read()
+                  if name in pins:assert hashlib.sha256(b).hexdigest()==pins[name]
+                  if name in pins:
+                      # R362 only matched full exact MFiPlatform names; include
+                      # other identifier-shaped authentication lookup candidates.
+                      lookups[name]=sorted({x.decode("ascii") for x in re.findall(rb"[ -~]{4,}",b)
+                         if re.fullmatch(rb"[A-Za-z_][A-Za-z0-9_]{3,95}",x) and re.search(rb"MFi|MFI|Auth(?:Chip|Coprocessor|Platform)",x) and not re.search(rb"fake|bypass|private|secret|key",x,re.I)})
+                  d=inspect(b)
+                  if d:donor[m.name]=d
+          assert set(lookups)==set(pins)
+          assert sum(len(d) for d in donor.values())>=8
+          print(json.dumps({"scope":"Static ABI entry evidence, not complete prototypes or runtime proof",
+             "stock":stock,"donor":donor,"lookup_candidates":lookups,
+             "owner_binding_verified":False,"installable":False},indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R105363-provider-abi-NO-INSTALL
+          path: evidence/
