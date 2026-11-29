@@ -14,5 +14,11 @@ s=s.replace("mu1005-donor-lab",name)
 one('cp "${QNX_DONOR_DIO_FIXTURE:?missing lab configuration}" "$WORK/dio_manager.json"','\n'.join('cp "${QNX_CONGO_STAGE:?}/'+f.name+'" "$WORK/'+f.name+'"' for f in sorted(stage.iterdir()) if f.name!=name))
 one("[perms=0444] dio_manager.json","\n".join("[+raw +page_align perms=0555] "+f.name for f in sorted(stage.iterdir()) if f.name!=name))
 # No external QEMU networking; actual guest loopback only.
-one("-display none -serial stdio","-nic none -display none -serial stdio")
+# Keep real network-manager setup, but replace fixed-delay U-Boot input.
+# Save the exact serial log even when the new boot driver fails.
+a=s.index("( printf '\\n'; sleep 4")
+b=s.index("\nif ! grep -q '@@QNXRUN-START@@'",a)
+s=s[:a]+'''python3 "${QNX_CONGO_BOOT_DRIVER:?missing serial driver}" "$Q/u-boot.bin" "$WORK/fat" "$LOG" || true
+[ -z "${QEMU_KEEP_LOG:-}" ] || cp "$LOG" "$QEMU_KEEP_LOG"
+'''+s[b:]
 p.write_text(s)

@@ -6,10 +6,9 @@
 状态：**SOURCE REVIEW ONLY / NO INSTALL / NOT VEHICLE VERIFIED**
 
 ## 最新接续快照（2026-11-30，覆盖旧版下一任务）
-- R354 7项 SUCCESS，旧 DIRECT 扩展冻结；Congo 完整编译包主体，LuKa 补缺。
-- R355 run46282430080 SUCCESS，R356 run46283035943 SUCCESS，原版 wcpd 77/77、wcppaird 41/41 SDK 符号匹配；不修改原版。
-- R357 `81d906c0964cc60cefbfb9dd829500c75f577845` run46285064873/job141415707530 SUCCESS，artifact15320146053：timer GOT 0x1a7594→0x155bc4；原厂 ServerCreate 0x15ddbc、Control 0x15df88/0x15dfbc；两个 vtable 已定位，但私有 receiver layout 与 requestSetup 未闭环。
-- R358 [说明](../lab/mu1005_congo_final/R105358_CN.md)：执行原版 wcpd/wcppaird，不是模拟协议；真实 SDK guest 仅观察本地 listener，无外部网络、手机或 MFi，待验收。下一任务按实际启动错误处理，若已监听就停止重复 SDK 检查，转向蓝牙和 DIO 最小适配。仍不能安装；保留2.4GHz及有线。
+- R355/R356/R357 均成功：wcpd 77/77、wcppaird 41/41 SDK 符号匹配，保留原版；DIO timer GOT 0x1a7594，ServerCreate 0x15ddbc，Control 0x15df88/0x15dfbc。真实蓝牙与私有接收 ABI 仍未闭环。
+- R358 `0dbb0f475c1799413ad138ba91ba1366c2d29a78` run46285672810 两 job failure：U-Boot 倒计时走完，未到 QNX；原版 daemon 未执行。不是原版程序不兼容证据。
+- R359 [说明](../lab/mu1005_congo_final/R105359_CN.md)：仅修复一次真实串口引导，等待原始提示符、实际 fatload、QNX 退出，不修改原版。待验收；若仍是环境阻塞，不再反复修台架。保留2.4GHz、有线保护、真实 MFi。NO INSTALL。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
 

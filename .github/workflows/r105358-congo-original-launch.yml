@@ -1,4 +1,4 @@
-name: R105.358 execute original Congo daemons on QNX (NO INSTALL)
+name: R105.359 original Congo daemons serial-controlled boot on QNX (NO INSTALL)
 on:
   push:
     branches: [mu1005-si-cprx-real-review]
@@ -47,11 +47,11 @@ jobs:
           cp toolchain/tests/qemu-run.sh toolchain/tests/qemu-original.sh
           python3 integration/mu1005_donor_daemon/prepare_qnx_donor_ifs.py toolchain/tests/qemu-original.sh
           python3 lab/mu1005_congo_final/original_daemon_guest.py toolchain/tests/qemu-original.sh stage "$DAEMON"
-          QNX_DONOR_LAB="$PWD/stage/$DAEMON" QNX_CONGO_STAGE="$PWD/stage" QEMU_KEEP_LOG="$PWD/evidence/qemu.log" QEMU_RUN_SECS=18 QEMU_TIMEOUT=65 bash toolchain/tests/qemu-original.sh "$PWD/original-launch" 8.5 | tee evidence/launch.log
+          QNX_CONGO_BOOT_DRIVER="$PWD/lab/mu1005_congo_final/original_daemon_boot.py" QNX_DONOR_LAB="$PWD/stage/$DAEMON" QNX_CONGO_STAGE="$PWD/stage" QEMU_KEEP_LOG="$PWD/evidence/qemu.log" QEMU_RUN_SECS=18 QEMU_TIMEOUT=65 bash toolchain/tests/qemu-original.sh "$PWD/original-launch" 8.5 | tee evidence/launch.log
           grep -F "ORIGINAL_DAEMON_LOOPBACK_LISTEN $DAEMON $PORT NO_PHONE_NO_MFI" evidence/launch.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: R105358-${{ matrix.daemon }}-original-launch-NO-INSTALL
+          name: R105359-${{ matrix.daemon }}-original-launch-NO-INSTALL
           path: evidence/
           if-no-files-found: warn
