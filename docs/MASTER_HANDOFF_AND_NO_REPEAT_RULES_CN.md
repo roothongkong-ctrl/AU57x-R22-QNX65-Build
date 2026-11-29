@@ -8,11 +8,12 @@
 ## 最新接续快照（2026-11-30，覆盖旧版下一任务）
 - R355/R356/R357 成功：原版 wcpd 77/77、wcppaird 41/41 SDK 符号匹配；DIO timer GOT 0x1a7594、ServerCreate 0x15ddbc、Control 0x15df88/0x15dfbc。真实蓝牙与接收 ABI 未闭环。
 - R358 未进入 QNX；R359 ef80c0c9ce74f96167c1f6774ba0bd6d9bd80c28 run46286563168 两 job failure，但原版两个 daemon 已执行，均 exit=1（wait=256），无 listener。停止修复 U-Boot。
-- R360 1d1934ef591a569dfd9bebf72ba51ad7ab0c081a run46287455755/job141423223004 SUCCESS，artifact15320492632。原版启动脚本65–68行明确等待实体 /dev/i2c8；63行 cd 到安装目录；73行初始 DISCONNECTED；75/78–79行分别启动配对与通信 daemon。两个原版 ELF 均含 /dev/i2c8 字符串。R359 明确禁止该设备出现，故实体 MFi 不可用是已证实环境差异，但 exit=1 的确切分支仍未证实。禁止假 MFi，不再重跑缺硬件的 daemon 启动。
-- R106 实车既有记录（docs/R105196_R106_LIVE_PATH_CN.md）mm-ipod 原厂认证参数同为 /dev/i2c8。R41/R295 已有原厂 libairplay CopyCertificate/CreateSignature 借用接口，尚无真实无线 owner 绑定。不得重新开发签名或竞争原厂芯片。
-- R361 2016951376767c869e29f94a246a979b06241bc9 新增两路并行 ELF 专项：区分原版 daemon 直接设备依赖与现有原厂认证 API，核对 import/relocation、动态查找候选、启动错误字符串及 donor libairplay exports；不重建 QNX、不重新获取用户固件、不打开设备、不执行原版。静态证据不能直接证明运行时调用关系。
-- 下一任务：读取 R361 原始结果，选择原厂认证 owner 复用或原版 daemon 经真实排他授权路线，不使用伪造设备/认证。并以 R303 现有 DIO owner 接口与 Congo 按需启动条件作最小适配，不重复旧静态地址扫描。NO INSTALL；保留有线、2.4GHz、真实 MFi。完整 qemu-mhi2 仅辅助，MU1005 未明确支持。
-- 固件归档 run45923122041 artifact15166526723 有效至2026-12-27；历史 QNX run46164925808 成功，勿重复索取固件。
+- R360 run46287455755/job141423223004 SUCCESS，artifact15320492632。原版启动脚本65–68行等待实体 /dev/i2c8；两个原版 ELF 均含该路径。R359 禁止设备出现，实体 MFi 不可用是明确环境差异；确切退出分支未证实。禁止假 MFi，不重跑缺硬件的启动。
+- R361 2016951376767c869e29f94a246a979b06241bc9 run46290756925 两路 SUCCESS（wcppaird job141433597727 / wcpd job141433597922）。均导入 dlopen/dlsym；wcpd 另有 open，存在 coprocessor init failed、cannot load、dlsym failed 等错误候选；wcppaird 含 MFiPlatform_Initialize 字符串。两个均未直接导入或以字符串引用现有 APSMFiPlatform_CopyCertificate/CreateSignature；donor libairplay 未找到这两个精确名称。没有实际调用关系或退出原因的证明，不能直接替换库。
+- R106 实车既有记录 mm-ipod 原厂认证参数同为 /dev/i2c8。R41/R295 已有原厂 libairplay 借用接口，真实无线 owner 未绑定。禁止重写签名、竞争芯片或绕过认证。
+- R362 0a52a77411adffb770c10e7491fdb35c2a4c0f64 新增精确 provider contract CI：复用已归档 MU1005 固件并验证原厂 libairplay SHA，枚举双方 MFiPlatform_/APSMFiPlatform_ 实际导出、原版程序动态名称候选及同名覆盖差异；不重建 QNX、不运行 daemon、不打开硬件、不提交原厂二进制。只做此前未覆盖的完整名称比较。
+- 下一任务：读取 R362 实际结果，确定最小真实原厂认证接口适配；保持已有 owner/有线优先，不把名称匹配当作 ABI 成立。并复用 R303 DIO owner 接口，按 Congo 按需启动条件适配。NO INSTALL。
+- 固件归档 run45923122041 artifact15166526723 有效至2026-12-27；历史 QNX run46164925808 成功。完整 qemu-mhi2 仅辅助，MU1005 未明确支持。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
 
