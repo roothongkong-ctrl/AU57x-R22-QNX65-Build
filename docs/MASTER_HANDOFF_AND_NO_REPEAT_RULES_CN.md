@@ -6,8 +6,8 @@
 状态：**SOURCE REVIEW ONLY / NO INSTALL / NOT VEHICLE VERIFIED**
 
 ## 最新接续快照（2026-11-29，覆盖旧版下一任务）
-- R105.353 `bd9512bfd5db20ef17ba7b908b01504251658fc1` 首连默认2.4GHz-only；run46279770137 查询 queued，待实际验收，旧6个 workflows 被公共源改动触发，不把排队记作成功。复用 001(8).zip/R106，不重复采集。
-- R105.354 [说明](../lab/mu1005_route4_5/R105354_CN.md)：修复 DIRECT 单次 listener 与 BT worker accept/attestation 竞争，保留健康的未转移 socket 至真实接纳，保留有线优先/原厂 MFi/独立 owner。实际 TCP 延迟接纳测试及 ARM BT runtime 重链接待验收。
+- R105.353 `bd9512bfd5db20ef17ba7b908b01504251658fc1` 首连默认2.4GHz-only；run46279770137 两项 SUCCESS；旧R303因未传--dual、旧R125/R150因调用R345禁用的NULL client callback失败。修正旧测试入口，保留全部功能断言，待复验。复用 001(8).zip/R106，不重复采集。
+- R105.354 [说明](../lab/mu1005_route4_5/R105354_CN.md)：修复 DIRECT 单次 listener 与 BT worker accept/attestation 竞争，保留健康的未转移 socket 至真实接纳，保留有线优先/原厂 MFi/独立 owner。实际 TCP 延迟接纳测试及 ARM BT runtime 重链接待验收；stage 放在已有 handoff 编译单元，修正 host 链接兼容。
 - 第1/7步仍未闭环：原厂生命周期真实调用入口、receiver 身份、手机发现是阻塞；不再增加模拟层。下一步验收 R353/R354；若仍缺 OEM 实际接入证据，明确限制而非宣称首连。不重新上传旧资料。NO INSTALL。
 
 ## 1. 新会话先读这里（不依赖旧聊天）

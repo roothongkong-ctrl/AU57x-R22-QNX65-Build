@@ -6,6 +6,7 @@
  */
 #define _POSIX_C_SOURCE 200809L
 #include "bt_iap2_owner_handoff.h"
+#include "bt_notify_bridge.h"
 #include "rf_arg_experiment.h"
 #include <arpa/inet.h>
 #include <errno.h>
@@ -150,6 +151,26 @@ static int socket_ready(int fd,unsigned port){
 }
 /* Actual connected socket health only; never an OEM or peer identity claim. */
 int au98_prepared_socket_alive(int fd){return socket_ready(fd,57342u);}
+/* A completed TCP connect precedes receiver accept/independent admission.
+ * Keep the same exclusive worker FD while admission is pending. The
+ * enclosing route deadline owns cancellation. A denied/unverified peer
+ * is never passed to an OEM attach. Only unpublished FDs may be closed. */
+int mu_notify_worker_stage(MuBtNotifyBinding*b){
+ if(!b||!b->worker||!b->handoff||!b->prepared_fd||
+    !b->policy.safe_dispatch||!b->policy.wired_idle||
+    !b->daemon_verified||!b->owner.transport_ready||
+    b->policy.safe_dispatch(b->policy.opaque)!=1||
+    b->handoff->state!=AU98_EMPTY)return -1;
+ if(*b->prepared_fd<0)return 0;
+ if(b->policy.wired_idle(b->policy.opaque)!=1||
+    !au98_prepared_socket_alive(*b->prepared_fd)){
+  close(*b->prepared_fd);*b->prepared_fd=-1;return 0;
+ }
+ if(b->daemon_verified(b->daemon_context,*b->prepared_fd)!=1||
+    (b->ack_daemon_verified&&b->ack_daemon_verified(b->daemon_context,*b->prepared_fd)!=1)||
+    b->owner.transport_ready(b->owner.opaque)!=1)return 0;
+ return 1;
+}
 static int adopt_common(Au98Handoff*s,const Au98Hooks*h,const MuBtOwner*o,
                int fd,unsigned port,int(*verified)(void*,int),void*ctx,Au98AckAttach ack){
  uint8_t arg=0;

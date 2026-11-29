@@ -1,26 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "bt_notify_bridge.h"
 #include <unistd.h>
-/* A completed TCP connect precedes receiver accept/independent admission.
- * Keep the same exclusive worker FD while admission is pending. The
- * enclosing route deadline owns cancellation. A denied/unverified peer
- * is never passed to an OEM attach. Only unpublished FDs may be closed. */
-int mu_notify_worker_stage(MuBtNotifyBinding*b){
- if(!b||!b->worker||!b->handoff||!b->prepared_fd||
-    !b->policy.safe_dispatch||!b->policy.wired_idle||
-    !b->daemon_verified||!b->owner.transport_ready||
-    b->policy.safe_dispatch(b->policy.opaque)!=1||
-    b->handoff->state!=AU98_EMPTY)return -1;
- if(*b->prepared_fd<0)return 0;
- if(b->policy.wired_idle(b->policy.opaque)!=1||
-    !au98_prepared_socket_alive(*b->prepared_fd)){
-  close(*b->prepared_fd);*b->prepared_fd=-1;return 0;
- }
- if(b->daemon_verified(b->daemon_context,*b->prepared_fd)!=1||
-    (b->ack_daemon_verified&&b->ack_daemon_verified(b->daemon_context,*b->prepared_fd)!=1)||
-    b->owner.transport_ready(b->owner.opaque)!=1)return 0;
- return 1;
-}
 int mu_notify_handoff_ready(Au98State state){
  /* Empty means reclaimed or never published. Retired/draining/poisoned
   * are NOT a certified released publication. */
