@@ -6,22 +6,15 @@
 状态：**SOURCE REVIEW ONLY / NO INSTALL / NOT VEHICLE VERIFIED**
 
 ## 最新接续快照（2026-11-30，覆盖旧版下一任务）
-- R355–357 成功：原版 wcpd 77/77、wcppaird 41/41 SDK 符号匹配；DIO timer GOT 0x1a7594、ServerCreate 0x15ddbc、Control 0x15df88/0x15dfbc。真实蓝牙及接收 ABI 未闭环。
-- R359 已启动 QNX 与两个原版 daemon，均 exit=1，无 listener。R360 确认原版脚本等待 /dev/i2c8；真实认证芯片在云端缺失，停止重复启动。R361–363 静态分析成功，双方四个认证函数名称/实现有差异，未证明完整 ABI。保留原版认证模块、不硬写别名、不绕过 MFi。
-- R364 run46292478021 SUCCESS：DIO 启动规划，仅复核路径、cwd、Bonjour、环境与有线冲突。R303 原厂 owner 仍待接入。
-- R365 run46292723912 SUCCESS；R354 run46292723904、R246 run46292723924、综合 run46292723846 均 SUCCESS。真实 loopback USB 接管取消未发布 TCP 的回归成功；尚无实车证明。
-- R366 run46292973070 SUCCESS。Congo 57342 类型4 为 connect-out，现有 R45 类型4 为 TX completion ACK；不能直接混接。
-- R367 7d7a43c1cfb6b3fa3779365c7b487c98e1e61c5e run46293032954 双路 SUCCESS，libbthook job141440698839 13个 I/O 调用点，wcpd job141440699090 7个。libbthook worker 0x69f4–0x6a14 显示 8-offset 的发送段，8字节头候选强，但字段未证实。wcpd read 0x108f98/0x10ae4c 为接收缓存候选，writen 0x102898 为发送循环。不能把静态指令窗口当作运行证明。
-- R368 a347102d8490bff37b5b02a6a814e6e4c97cd427 已提交：仅针对上述发送/接收候选取有限指令区间和 writen 调用者，不重建 SDK，不重新提取原厂固件，不执行 donor。下一任务：读取 R368 双端字段证据，确认类型、长度、连接标识的字节位置及方向，证据充分才编写最小协议转换与分片测试；不猜测。DIO/BT 原厂 owner 仍待真实接入。
-- R368 run46294966748/job141446748556 SUCCESS，具体帧字段须读报告再判断；未完成协议转换。
-- R369 云端巡检最近30次：修改前最近12次全部SUCCESS，无挂起。旧R351 run46280169432 host job141400311047 因链接命令漏 bt_notify_bridge.c，undefined reference mu_notify_worker_stage。已修复 workflow，另将 R351 ARM 依赖更新到同 R365 worker 布局的 R354 artifact15322567378（run46292723904），不再混用 R347 旧二进制。commit7217b10430fd38ef2425ce531a0866a0c77e971c，复验 run46296016840，尚待结果。R358启动失败由R359实际进入QNX替代；R359两个真实程序 exit=1 仍未解决，缺实体MFi是已知环境差异，具体退出原因未证实。不要把历史红色记录改成成功或重复无硬件启动。
-- R369 复验 run46296016840 两项均 SUCCESS，旧R351主机链接及ARM库版本问题已解决。
-- R368 真实双端指令证据：wcpd 0x108fb8–0x109014/0x10ae68–0x10aeb0 读取8字节头中2–3小端长度，4–7小端连接标识；长度上限5035；bridge_send 0x103d44–0x103d78 写入对应8字节；libbthook 0x6c88–0x6cdc 类型4分支及连接标识比较。第1字节语义、类型4主动连接完整参数、其他类型5/6、真实MAC顺序仍未证实。
-- R370 db736f94d31587a21c77ba457768ef13abc56141 实现 lab/mu1005_congo_final/congo_frame.h 与 test_congo_frame.c，8字节头编码解码、5035字节上限、流式分片/合并、错误锁存；保留不明flags，拒绝把类型4当R45 ACK，不把连接标识自动认作generation。仅独立codec，未连接原厂运行时。CI run46296907081 queued/null，主机执行+ARM编译。下一任务：读取R370结果，完成类型4与连接ID映射所需证据及真正桥接，不重复查已确认头字段。
-- R371：R370 run46296907081 主机 job141452848939 SUCCESS，ARM job141452849175 因严格 C99 模式下 QNX6.5 SDK 的 size_t 类型不可见失败。沿用已经成功的 GNU99 + _QNX_SOURCE 编译配置，commit a59415fe366cadbbd8032b6c586879fae738a30e，复验 run46297193322，查询结果 [{"id":141453731906,"name":"frame-host","status":"queued","conclusion":null},{"id":141453732526,"name":"frame-arm","status":"queued","conclusion":null}]。未修改协议代码，不重建工具链。复用既有 lab/mu1005_paired_start/rf_client.h 与 lab/mu1005_stock_reconnect/stock_iap2_request.h 作为原厂主动连接候选，仍需独立实际 owner、SDP 与 peer 证据；未证明 Congo 类型4完整格式，不能自动调用。下一任务优先确认复验，再接续实际转换。
-- R372 commit21c9714942703102d965f54b15311e3a316ca311 新增 congo_data.h/test_congo_data.c，显式 connection ID↔generation 映射、仅已建立会话的 type2 DATA 双向转换，真实复用现有 RF ingress C 函数，拒绝 type4、非零flags、错误ID与过期generation。run46297380516 最近查询 queued/null。测试SDK发送为fixture，未连接真实OEM。
-- R371 run46297193322 主机通过，ARM仍报 size_t 未定义；仅编译参数修复不足。R373 cde7f9145a650d7cc639af425d85d86037adbccf 按现有已成功RF ingress头文件顺序加入 sys/types.h，再stddef.h/stdint.h。复验 {"id":46297411181,"name":"R105.370 Congo byte framing (NO INSTALL)","status":"queued","conclusion":null,"sha":"cde7f9145a650d7cc639af425d85d86037adbccf"}；不宣称已修复通过。下一任务先检查两路CI，若仍失败读取真实日志并修复，再处理type4主动连接与真正owner绑定。 
-- NO INSTALL，保留原厂有线及真实 MFi；完整 qemu-mhi2 仅辅助，MU1005 未明确支持；固件归档 run45923122041 artifact15166526723 有效至2026-12-27。
+- R355–357 SUCCESS：wcpd 77/77、wcppaird 41/41 SDK 符号匹配；DIO timer GOT 0x1a7594、ServerCreate 0x15ddbc、Control 0x15df88/0x15dfbc。真实BT/receiver ABI未闭环。
+- R359 QNX实际启动，两个原版daemon exit=1，无listener；R360原作者等待/dev/i2c8，云端缺真实MFi硬件，退出确切原因未证实。R361–363保留原版认证模块，不硬写别名、不绕过MFi。R364启动规划测试通过，R303 owner待接入。
+- R365蓝牙USB接管取消未发布TCP测试、R354/R246及综合回归均SUCCESS。R369修复旧R351链接和旧ARM库，run46296016840两项SUCCESS。
+- R366确认Congo类型4是connect-out而R45类型4为TX ACK。R367双端I/O定位成功。R368 run46294966748 SUCCESS：wcpd读8字节头的2–3小端长度、4–7小端连接ID；上限5035；libbthook类型4分支及连接ID比较。byte1、主动连接参数及MAC顺序仍未完全证实。
+- R370 codec完成；R371编译参数修改不足，R373 commit cde7f9145a650d7cc639af425d85d86037adbccf 加sys/types.h，复验run46297411181 主机141454413812与ARM141454413635均SUCCESS。R372 双向DATA映射既有RF ingress run46297380516/job141454316950 SUCCESS（SDK发送fixture，非实际OEM）。
+- R374 commit7f935ff76a5381f6adc214086ef33f80af22b6f8 新工作流针对原版type4实际发送端109800/10b3e0、接收端7e28以及79e8，固定donor，不重新提取原厂固件。{"id":46324616017,"name":"R105.374 Congo outbound connect field evidence (NO INSTALL)","status":"completed","conclusion":"success"}。
+- R375 commit771ab703f47485506b55f94f841d427986ac3370 新增congo_stream_bridge.h与测试，把分片DATA codec连到现有有界AuIpcStream/RF ingress，绑定独立已建立会话ID+generation；不处理type4，不启用R45 ACK，SDK发送仍fixture，未接入生产。{"id":46324660651,"name":"R105.375 Congo stream to existing RF IPC (NO INSTALL)","status":"completed","conclusion":"success"}。
+- 下一任务：检查R374/R375实际结果，优先确认type4主动连接的精确字段和MAC顺序；复用已有lab/mu1005_stock_reconnect/stock_iap2_request.h、lab/mu1005_paired_start/rf_client.h，真实owner和SDP仍待接入。不要把host fixture当成手机首连；不重复已完成的头字段分析。
+- NO INSTALL，保留原厂有线及真实MFi；固件归档run45923122041 artifact15166526723有效至2026-12-27；完整qemu-mhi2仅辅助，MU1005未明确支持。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
 
