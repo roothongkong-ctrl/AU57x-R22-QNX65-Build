@@ -6,9 +6,9 @@
 状态：**SOURCE REVIEW ONLY / NO INSTALL / NOT VEHICLE VERIFIED**
 
 ## 最新接续快照（2026-11-30，覆盖旧版下一任务）
-- R354 7项最新 workflows 全部 SUCCESS；旧 DIRECT 扩展冻结。用户同意以 congobg 完整编译包为主，LuKa 补缺。
-- R355 `5834e68c6c9b35bf384734187ba83153083bdd9d` run46282430080/job141407415587 SUCCESS，artifact15317834581；两个原版 daemon 仅 NEEDED libc.so.3/libsocket.so.3（app70 未提到，不代表实车缺失）；12组 receiver 接口找到7组符号候选，5组仍缺，参见 R356 说明。
-- R356 [说明](../lab/mu1005_congo_final/R105356_CN.md)：仅复用上次导入清单、现有 QNX SDK，补基础库符号版本对照，不下载固件、不模拟、不发布 donor 原版二进制。待结果。后续专注5组缺失 DIO/receiver 接口及原厂生命周期，不能用静态地址冒充可调用 ABI。保留2.4GHz和有线。NO INSTALL。
+- R354 7项最新 workflows SUCCESS，DIRECT 冻结。Congo 完整编译包主体，LuKa 补缺。
+- R355 run46282430080/job141407415587 SUCCESS，artifact15317834581；12组接收接口7组符号候选，5组未知。R356 `394c888199af39c902bb310ebac455701c7064d4` run46283035943/job141409296419 SUCCESS，artifact15318449715：wcpd 77/77、wcppaird 41/41 与现成 SDK 符号匹配，原版守护程序先不修改；非实车运行证明。
+- R357 [说明](../lab/mu1005_congo_final/R105357_CN.md)：复用原厂 job 及已有解析器，定向核对缺失接收调用点、原厂 timer GOT、真实 ServerCreate/Control/SessionSetup 调用者以及两组 donor build 字段。未提供可执行补丁，待结果。只针对实际缺口，不能把静态候选视为实际接通。保持2.4GHz及有线保护。NO INSTALL。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
 
