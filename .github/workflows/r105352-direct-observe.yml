@@ -1,0 +1,46 @@
+name: R105.352 one consolidated direct route runtime observation (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105352-direct-observe.yml','lab/mu1005_direct_observe/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  readonly-package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - run: |
+          set -eux
+          mkdir package delivery
+          docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 bash -ec '
+            C=arm-unknown-nto-qnx6.5.0eabi-gcc
+            b=project/source/legacy_mu1005/bluetooth
+            r=lab/mu1005_radio_probe
+            "$C" -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -O2 -I"$b" -Itools/review_txn lab/mu1005_bt_live_observe/observe.c "$b/bt_startup_snapshot.c" "$b/bt_owner_identity.c" tools/review_txn/sha256.c -o /tmp/bt-live-observe
+            "$C" -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -O2 "$r/radio_classify.c" "$r/qnx_radio_probe.c" -lsocket -lc -o /tmp/mu1005-radio-probe
+            cp /tmp/bt-live-observe /tmp/mu1005-radio-probe package/
+          '
+          for h in bt-live-observe mu1005-radio-probe; do
+            readelf -h "package/$h" | grep -E 'Machine:.*ARM'
+            cp "package/$h" "package/$h.runner"
+            mv -f "package/$h.runner" "package/$h"
+          done
+          cp lab/mu1005_direct_observe/{probe.sh,README_CN.md} package/
+          cp lab/mu1005_runtime_probe/runtime_probe.sh package/
+          sh -n package/probe.sh
+          sh -n package/runtime_probe.sh
+          chmod 0555 package/bt-live-observe package/mu1005-radio-probe package/probe.sh package/runtime_probe.sh
+          (cd package && sha256sum bt-live-observe mu1005-radio-probe probe.sh runtime_probe.sh README_CN.md > SHA256SUMS && sha256sum -c SHA256SUMS)
+          tar -czf delivery/MU1005-R105352-READONLY.tar.gz -C package .
+          tar -tvf delivery/MU1005-R105352-READONLY.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MU1005-R105352-READONLY-NO-INSTALL
+          path: delivery/
+          if-no-files-found: error

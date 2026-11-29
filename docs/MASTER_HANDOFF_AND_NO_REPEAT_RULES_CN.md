@@ -6,9 +6,9 @@
 状态：**SOURCE REVIEW ONLY / NO INSTALL / NOT VEHICLE VERIFIED**
 
 ## 最新接续快照（2026-11-29，覆盖旧版下一任务）
-- R105.350 `982b9adf60f1bcb606ea208885cd37bcdc547032` 两个 workflow/4 jobs SUCCESS：[46225358179](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46225358179)、[46225358189](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46225358189)。DIRECT-only 开启 R14 listener 已过，暂停 SI 完整接线。
-- R105.351 [说明](../lab/mu1005_route4_5/R105351_CN.md)：DIRECT 原厂 BT startup 使用既有真实 mu_bt_worker_start、原厂 startup/queue/notify，移除 LuKa daemon/私有 SIW2 启动依赖，先建立 R14 控制连接再注册 RFCOMM。host 真实 TCP worker + queue fixture、QNX 复用 R348 BT 库与 R350 DIO 组合待验收。
-- 下一任务：现有原厂运行证据不足以提供真实 lifecycle lease/paired ACL/peer/AP/MFi/DIO callbacks。集中落实一次只读采集（优先复用已交付的 R106/observe），不能再反复增加 adapter 或宣称云端连接即实车首连；保留有线/MFi。NO INSTALL。
+- R105.351 `8b69a04df7a62f18715cb57259f1a10d22bd60a3` [run46226572687](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46226572687) 两项 SUCCESS（141232863559/141232863760），DIRECT 原厂 BT 工作线程与 DIO 组合已过。仍不是无线实车连接。
+- R105.352 [一次只读采集](../lab/mu1005_direct_observe/README_CN.md)：复用旧原厂 observer、radio probe、runtime probe，合并一个 SD 包，定向补原厂 BT 实际对象、MFi 库映射进程、认证 FD 路径及 AP 驱动信道/接口旗标。仅缺失运行证据，不重新扫描固件、不改系统、不重启。使用现有 SDK 缓存编译两个小 helper，仅打包验收，尚待结果。
+- 下一任务：若已有 R222 报告先读，不重复索取 R106/固件。需要实际运行证据，禁止以 fixture 代替；只读结果也不等于生命周期授权。保留 DIRECT 首连和有线/MFi。NO INSTALL。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
 
