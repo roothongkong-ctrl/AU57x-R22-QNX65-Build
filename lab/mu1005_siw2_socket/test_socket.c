@@ -12,7 +12,9 @@
 #include <time.h>
 #include <fcntl.h>
 #include <errno.h>
-typedef struct {int auth,adds;struct si_native_status state;} F;
+typedef struct {int auth,adds,restored;struct si_native_status state;} F;
+extern int mu1005_local_connect(const char*,uint32_t,uint32_t,unsigned);
+static int restored(void*v){return ((F*)v)->restored;}
 static int owner(void*v){return ((F*)v)->auth;}
 static int socket_peer(void*v,int fd){return ((F*)v)->auth&&fd>=0;}
 static int peer(void*v,int fd,const struct si_request*r){return socket_peer(v,fd)&&!strcmp(r->phone_key,"bt:01:02:03:04:05:06");}
@@ -40,9 +42,16 @@ int main(int argc,char**argv){
  assert(!mu_siw2_bind(&b,5));MuSiw2SocketProof proof={&f,owner,socket_peer};
  MuSiw2Socket s;mu_siw2_socket_init(&s);
  char dir[]="/tmp/mu-siw2-XXXXXX";assert(mkdtemp(dir));
- struct sockaddr_un a={0};a.sun_family=AF_UNIX;assert(snprintf(a.sun_path,sizeof a.sun_path,"%s/s.sock",dir)>0);
- int listener=socket(AF_UNIX,SOCK_STREAM,0);assert(listener>=0&&!bind(listener,(struct sockaddr*)&a,sizeof a)&&!chmod(a.sun_path,0600)&&!listen(listener,2));
- assert(!mu_siw2_socket_adopt(&s,listener,&proof));
+ struct sockaddr_un a={0};a.sun_family=AF_UNIX;assert(snprintf(a.sun_path,sizeof a.sun_path,"%s/si.sock",dir)>0);
+ assert(!chmod(dir,0755));
+ assert(mu_siw2_socket_open(&s,dir,geteuid(),getegid(),&proof)==-1);
+ assert(!chmod(dir,0700));
+ assert(!mu_siw2_socket_open(&s,dir,geteuid(),getegid(),&proof));
+ MuSiw2Socket other;mu_siw2_socket_init(&other);
+ assert(mu_siw2_socket_open(&other,dir,geteuid(),getegid(),&proof)==-1);
+ assert(mu1005_local_connect(a.sun_path,(uint32_t)geteuid()+1u,getegid(),1000)<0);
+ int exact=mu1005_local_connect(a.sun_path,geteuid(),getegid(),1000);
+ assert(exact>=0);close(exact);pump(&s);assert(s.client<0);
  run_client(&s,argv[1],a.sun_path,"1","1","0");
  run_client(&s,argv[1],a.sun_path,"3","2","5");assert(f.adds==1);
  run_client(&s,argv[1],a.sun_path,"3","2","5");assert(f.adds==1);
@@ -57,7 +66,21 @@ int main(int argc,char**argv){
  fd=connect_to(&a);assert(write(fd,frame,sizeof frame)==sizeof frame);pump(&s);assert(s.client<0&&f.adds==2);close(fd);
  fd=connect_to(&a);assert(write(fd,frame,1)==1);pump(&s);assert(s.client>=0);
  assert(!mu_siw2_socket_tick(&s,s.deadline));assert(s.client<0&&f.adds==2);close(fd);
- assert(!mu_siw2_socket_close(&s));assert(!unlink(a.sun_path)&&!rmdir(dir));
+ assert(!mu_siw2_socket_close(&s));
+ assert(mu_siw2_socket_release(&s,restored)==-1&&!access(a.sun_path,F_OK));
+ assert(mu_siw2_socket_open(&other,dir,geteuid(),getegid(),&proof)==-1);
+ f.restored=1;assert(!mu_siw2_socket_release(&s,restored)&&access(a.sun_path,F_OK)<0);
+ assert(!mu_siw2_socket_open(&other,dir,geteuid(),getegid(),&proof));
+ assert(!mu_siw2_socket_close(&other));
+ /* A substituted pathname is never removed. Keep original inode alive
+  * via rename so an inode cannot be immediately recycled in this test. */
+ char moved[128];assert(snprintf(moved,sizeof moved,"%s/old.sock",dir)>0);
+ assert(!rename(a.sun_path,moved));int file=open(a.sun_path,O_CREAT|O_EXCL|O_WRONLY,0600);
+ assert(file>=0);close(file);
+ assert(mu_siw2_socket_release(&other,restored)==-1&&!access(a.sun_path,F_OK));
+ assert(!unlink(a.sun_path)&&!rename(moved,a.sun_path));
+ assert(!mu_siw2_socket_release(&other,restored)&&!rmdir(dir));
+ puts("R105346_PRIVATE_SI_ENDPOINT_ACTUAL_DONOR_CONNECT_AND_RESTORE_PASS");
  puts("R105332_REAL_UNIX_UPSTREAM_CLIENT_AND_FRAGMENTED_FRAME_PASS_NO_OEM");
  return 0;
 }

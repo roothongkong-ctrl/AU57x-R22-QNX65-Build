@@ -1,4 +1,4 @@
-name: R105.332 actual upstream SI client Unix transport (NO INSTALL)
+name: R105.346 private SI endpoint and donor connector (NO INSTALL)
 on:
   push:
     branches: [mu1005-si-cprx-real-review]
@@ -22,7 +22,7 @@ jobs:
           b=lab/mu1005_siw2_bridge
           l=lab/mu1005_siw2_socket
           cc -std=gnu99 -Wall -Wextra -Werror -O2 -I"$d" "$d"/{si_control_client,si_wire}.c -o /tmp/si-client
-          cc -std=gnu99 -Wall -Wextra -Werror -O2 -I"$d" -I"$b" -I"$l" "$d"/{si_wire,si_controller}.c "$b"/siw2_bridge.c "$l"/{siw2_socket,test_socket}.c -pthread -o /tmp/socket
+          cc -std=gnu99 -Wall -Wextra -Werror -O2 -I"$d" -I"$b" -I"$l" "$d"/{si_wire,si_controller}.c "$b"/siw2_bridge.c "$l"/{siw2_socket,test_socket}.c integration/mu1005_donor_daemon/mu1005_local_connect.c -pthread -o /tmp/socket
           /tmp/socket /tmp/si-client
   qnx-socket-link:
     runs-on: ubuntu-24.04
@@ -48,6 +48,8 @@ jobs:
             arm-unknown-nto-qnx6.5.0eabi-readelf -h -sW output/libmu1005_siw2_socket_review.so > output/elf.txt
             grep -E "Machine:.*ARM" output/elf.txt
             grep -F mu_siw2_socket_tick output/elf.txt
+            grep -F mu_siw2_socket_open output/elf.txt
+            grep -F mu_siw2_socket_release output/elf.txt
           '
           cp lab/mu1005_siw2_socket/{siw2_socket.c,siw2_socket.h,STATUS_CN.md} output/
           cp lab/mu1005_siw2_bridge/{siw2_bridge.c,siw2_bridge.h} output/
@@ -55,5 +57,5 @@ jobs:
           cp donor/LICENSE output/
       - uses: actions/upload-artifact@v4
         with:
-          name: R105332-SIW2-UNIX-ARM-NO-INSTALL
+          name: R105346-PRIVATE-SIW2-ARM-NO-INSTALL
           path: output/

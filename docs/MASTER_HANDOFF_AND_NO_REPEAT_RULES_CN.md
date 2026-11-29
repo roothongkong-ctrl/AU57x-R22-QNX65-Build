@@ -6,9 +6,9 @@
 状态：**SOURCE REVIEW ONLY / NO INSTALL / NOT VEHICLE VERIFIED**
 
 ## 最新接续快照（2026-11-29，覆盖旧版下一任务）
-- R105.344 `f3afbe33043502e69bc0ba2320dd1bdf960bdc74` [run46197523958](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46197523958) SUCCESS job141141990948：0x2b8334 SDP data 35 03 19 12 00 为 Device ID service（0x1200），没有 iAP2/CarPlay UUID；0x26b0d4 不能作为 iAP2 回调，停止原厂该主动 SDP 路径。
-- R105.345 [说明](../lab/mu1005_sdp_callback/R105345_CN.md)：现有 R45 接收链明确使用 phone-initiated inbound-only 模式，无 SDP/open/cancel client callbacks；复用原有 server-first transport，不增加孤立层，保留 active-client 旧功能及结构 ABI。新增现有 controller + TCP fixture/ARM DIO 统一链接两路，待验收。
-- 下一任务：验收后落实现有 mu_wcp_start_begin/poll、原厂 btstack 生命周期 lease 与真实 SI/DIO owner；不能用假 callback 掩盖缺口。LuKa daemon 的 SI 接线仍缺，不把 R45 等同 LuKa daemon。若缺运行证据，集中一次只读采集而非无限静态重复。NO INSTALL。
+- R105.345 `5c676b27a47b0a50317961f2e0e8ef882c95aabd` [run46207729924](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46207729924) 两路 SUCCESS（141174179342/141174179563），inbound-only 已过；同提交 R240 及统一测试也通过。
+- R105.346 [说明](../lab/mu1005_siw2_socket/STATUS_CN.md)：直接补现有 SIW2 实际私有 si.sock 创建、kernel peer + 独立 owner、关闭保留路径及 restore 后原 inode 释放；实测目标为 LuKa 原始 C 客户端与已适配 daemon 的实际 local_connect C 代码。host/ARM 两路待验收。新 socket 结构需重链接。
+- 下一任务：真实 SI owner 调度、实际 native ops 与 daemon 启动配置（MHI2Q_CP_SI_SOCKET/UID/GID）；必须选有真实证据的目录和生命周期，缺运行证据则集中一次只读采集，不能将 fixture 当实车成功。R45 与 LuKa 不得同时控制 RFCOMM 端口。保留有线/MFi，NO INSTALL。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
 
