@@ -1,0 +1,79 @@
+name: HNR skin R03 candidate resolver
+on:
+  push:
+    branches: [hnr-skin-resource-r02]
+    paths: ['.github/workflows/hnr-skin-resource-r03.yml']
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/hnr-skin-resource-r03.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46258217070
+          path: inputs
+      - name: Resolve candidate background images by pixel digest
+        run: |
+          mkdir -p report
+          python - <<'PY'
+          import json,pathlib,collections,re
+          root=pathlib.Path('inputs')
+          p=next(root.rglob('flat-image-inventory.json'))
+          us=json.loads(p.read_text())
+          raw=json.loads(next(root.rglob('raw-png-inventory.json')).read_text())
+          print('HNR flat PNGs',len(us),'distinct pixel hashes',len({r['pixel_sha256'] for r in us}))
+          print('HNR raw PNGs',len(raw))
+          byhash=collections.defaultdict(list)
+          for r in us: byhash[r['pixel_sha256']].append(r['file'])
+          byraw=collections.defaultdict(list)
+          for r in raw: byraw[r['pixel_sha256']].append(r)
+          rows=[]; stats=[]
+          for f in root.glob('inventory-*/*.json'):
+              s=json.loads(f.read_text())
+              if not isinstance(s,dict) or 'entries' not in s: continue
+              images=[r for r in s['entries'] if 'pixel_sha256' in r]
+              n=sum(r['pixel_sha256'] in byhash for r in images)
+              stats.append({'sample':s['sample'],'decoded':len(images),'matching_HNR_pixels':n})
+              print('PIXEL_OVERLAP',s['sample'],len(images),n)
+              for r in images:
+                  w,h=r['dimensions']
+                  path=r['path']
+                  media=bool(re.search(r'/HMI(?:Media|Common|System|General)[^/]*/',path,re.I))
+                  if not (w>=550 and h>=200 and media): continue
+                  hits=byhash[r['pixel_sha256']]
+                  row={'reference_sample':s['sample'],'reference_path':path,'dimensions':[w,h],'reference_sha256':r['sha256'],'pixel_sha256':r['pixel_sha256'],'hnr_flat_names':hits,'hnr_raw_count':len(byraw[r['pixel_sha256']]),'hnr_path_verified':False}
+                  rows.append(row)
+                  print('CANDIDATE',path,[w,h],'HNR hits',len(hits),'names',hits[:4])
+          # Report HNR large files not identified by reference, grouped by exact pixels.
+          large={}
+          for r in us:
+              w,h=r['size']
+              if w>=550 and h>=200:
+                  large.setdefault(r['pixel_sha256'],{'size':[w,h],'files':[]})['files'].append(r['file'])
+          print('HNR unique large images',len(large))
+          for k,r in sorted(large.items(),key=lambda p:(-len(p[1]['files']),p[0]))[:60]:
+              print('HNR_LARGE',r['size'],r['files'][:4],k)
+          pathlib.Path('report/candidates.json').write_text(json.dumps(rows,indent=2))
+          pathlib.Path('report/large-hnr.json').write_text(json.dumps(large,indent=2))
+          pathlib.Path('report/overlap.json').write_text(json.dumps(stats,indent=2))
+          for p in root.rglob('*.list.txt'):
+              lines=p.read_text(errors='replace').splitlines()
+              hits=[l for l in lines if re.search(r'HMIMedia|HMICommon|HMISystem|28197\.png',l,re.I)]
+              print('DIRECTORY_HINTS',p.name,len(hits))
+              for l in hits[:15]: print(l[:350])
+          if not rows: raise SystemExit('No reference candidates found')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hnr-skin-candidates-r03
+          path: report/
+          retention-days: 14
