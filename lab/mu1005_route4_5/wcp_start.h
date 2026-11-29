@@ -2,6 +2,14 @@
 #ifndef MU1005_WCP_START_H
 #define MU1005_WCP_START_H
 #include "supervised_startup.h"
+typedef struct {
+ char si_dir[108],cprx_dir[108],si[108],cprx[108];
+ struct stat sd,cd,ss;
+ uid_t uid;gid_t gid;
+ void *ctx;
+ int (*verified)(void*,const char*,const char*);
+ int configured;
+} MuWcpPrivateLease;
 /* Stable storage in the original btstack process, zero-initialized.
  * Called by the genuine supervisor, never by an unrelated daemon.
  * No automatic activation: the original lifecycle/owner provider must
@@ -12,6 +20,7 @@ typedef struct {
  MuBtNotifyBinding notify;
  MuBtQueuePulseBinding queue;
  int fd,phase;
+ MuWcpPrivateLease private_lease;
 } MuWcpStart;
 /* Start the actual donor daemon in inherited ACK mode, using existing
  * supervisor/READY protocol, then keep the descriptor for the stock AO.

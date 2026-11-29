@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
+#define _POSIX_C_SOURCE 200809L
 #include "wcp_start.h"
 #include "bt_startup_snapshot.h"
 #include <string.h>
@@ -61,13 +62,32 @@ int mu_wcp_start_begin(MuWcpStart*s,const MuBtNotifyBinding*n,const MuBtQueuePul
  }
  return 0;
 }
+static int private_live(const MuWcpPrivateLease*);
+typedef struct { MuWcpStart *s; int(*authorized)(void*); void *ctx; } PollProof;
+static int poll_auth(void*v){
+ PollProof*p=v;
+ int r=p->authorized(p->ctx);
+ if(r!=1)return r;
+ return private_live(&p->s->private_lease)?1:-1;
+}
 int mu_wcp_start_poll(MuWcpStart*s,int(*authorized)(void*),void*ctx){
  if(!s||!authorized)return -1;
  if(s->phase==3)return 1;
  if(s->phase!=1&&s->phase!=2)return -1;
+ PollProof p={s,authorized,ctx};
+ if(s->private_lease.configured){
+  int valid=poll_auth(&p);
+  if(valid==0)return 0;
+  if(valid!=1){
+   if(s->phase==1)(void)mu_wcp_start_cancel_unpublished(s);
+   else s->phase=-1; /* publication may have begun: retain for owner */
+   return -1;
+  }
+ }
  s->phase=2; /* no cancellation from supervisor after first queue attempt */
  int rc=mu_supervised_startup_tick(&s->startup,&s->daemon,&s->notify,
-  &s->queue,0,500,1,authorized,ctx);
+  &s->queue,0,500,1,s->private_lease.configured?poll_auth:authorized,
+  s->private_lease.configured?(void*)&p:ctx);
  if(rc==1)s->phase=3;
  else if(rc<0)s->phase=-1;
  return rc;
@@ -103,6 +123,15 @@ static int directory(const char*d,uid_t u,gid_t g,struct stat*s){
 static int socket_mode(const char*p,uid_t u,gid_t g,struct stat*s,int optional){
  if(lstat(p,s))return optional&&errno==ENOENT;
  return S_ISSOCK(s->st_mode)&&(s->st_mode&07777)==0600&&s->st_uid==u&&s->st_gid==g;
+}
+static int private_live(const MuWcpPrivateLease*l){
+ struct stat a,b,s,t;
+ return l->configured&&l->verified&&
+ directory(l->si_dir,l->uid,l->gid,&a)&&same_inode(&a,&l->sd)&&
+ directory(l->cprx_dir,l->uid,l->gid,&b)&&same_inode(&b,&l->cd)&&
+ socket_mode(l->si,l->uid,l->gid,&s,0)&&same_inode(&s,&l->ss)&&
+ socket_mode(l->cprx,l->uid,l->gid,&t,1)&&
+ l->verified(l->ctx,l->si,l->cprx)==1;
 }
 static int private_auth(void*v){
  PrivateStart*x=v;const MuWcpPrivateConfig*c=x->config;
@@ -144,8 +173,17 @@ int mu_wcp_start_begin_private(MuWcpStart*s,const MuBtNotifyBinding*n,const MuBt
  (void)snprintf(vars[6],sizeof vars[6],"MHI2Q_CP_CPRX_GID=%lu",(unsigned long)c->gid);
  for(unsigned i=0;i<7;i++)child[count++]=vars[i];
  child[count]=0;
- /* All config storage and the authorization wrapper are synchronous:
-  * wcp_start_begin performs both checks before returning. Later poll must
-  * use the genuine supervisor's ongoing endpoint/owner admission. */
- return mu_wcp_start_begin(s,n,q,path,child,identity,ic,ack,ac,private_auth,&x);
+ /* Preserve the exact endpoint identity across the asynchronous startup
+  * polling phase. Copy paths, not the caller's stack-backed config. The
+  * original verifier and its context must remain live until publication. */
+ int rc=mu_wcp_start_begin(s,n,q,path,child,identity,ic,ack,ac,private_auth,&x);
+ if(rc==0){
+  MuWcpPrivateLease*l=&s->private_lease;
+  memset(l,0,sizeof *l);
+  strcpy(l->si_dir,c->si_dir);strcpy(l->cprx_dir,c->cprx_dir);
+  strcpy(l->si,x.si);strcpy(l->cprx,x.cprx);
+  l->sd=x.sd;l->cd=x.cd;l->ss=x.ss;l->uid=c->uid;l->gid=c->gid;
+  l->ctx=c->ctx;l->verified=c->verified;l->configured=1;
+ }
+ return rc;
 }

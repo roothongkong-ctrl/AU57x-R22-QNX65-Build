@@ -6,9 +6,9 @@
 状态：**SOURCE REVIEW ONLY / NO INSTALL / NOT VEHICLE VERIFIED**
 
 ## 最新接续快照（2026-11-29，覆盖旧版下一任务）
-- R105.346 `33e54855765bf7b4c93b112eabeffedd1e7c61e2` [run46208070545](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46208070545) 两路 SUCCESS，SI 私有 socket 实际客户端及 ARM 通过。
-- R105.347 [说明](../lab/mu1005_route4_5/R105347_CN.md)：现有 wcp_start 增加真实 donor child env 生成及 SI/CPRX 启动顺序（SI 先存在，CPRX 允许延迟创建）；保留原厂授权与 FD3、READY；host/ARM 待验收。
-- 下一任务：真实 SI owner 调度与实际 native ops 接线，实际 BT lifecycle lease；不得再用孤立 fixture 替代真实接入。若缺实车数据集中一次只读采集，复用原厂及 LuKa，不并行控制端口。NO INSTALL。
+- R105.347 `1bcfd6aaeac29608ef7054aa2304255425337cc5` [主 run46222413084](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46222413084) 两路 SUCCESS；R273 run46222413023 SUCCESS；R281 run46222413021 的 native 成功，严格 C99 startup-order 失败（141219876770，POSIX declarations）。
+- R105.348 修复严格 C99 POSIX 声明，并把私有 SI/CPRX 路径与 inode 证明保留到实际 queue publication；首次 poll 前失效撤回，已开始发布则保留原厂恢复责任。复用原有启动流程，新增两种失效回归。MuWcpStart 新布局须统一重链接。待验收。
+- 下一任务：以已有 R106 实车记录和原厂调度证据为基准接真实 BT/SI owner；若证据不能支持安全调用，明确集中一次只读采集，不重复静态检查。无真实无线首连，NO INSTALL。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
 

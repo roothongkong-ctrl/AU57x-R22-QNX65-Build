@@ -1,4 +1,5 @@
 /* Coordinator fixtures only, native startup evidence is not simulated into production. */
+#define _POSIX_C_SOURCE 200809L
 #include "wcp_start.h"
 #include "bt_startup_snapshot.h"
 #include <assert.h>
@@ -12,7 +13,7 @@
 static int check_private;static char expected_si[108],expected_cprx[108];
 static int endpoints(void*v,const char*s,const char*c){(void)v;return !strcmp(s,expected_si)&&!strcmp(c,expected_cprx);}
 static int has(char*const e[],const char*k,const char*v){size_t n=strlen(k);for(unsigned i=0;e[i];i++)if(!strncmp(e[i],k,n)&&!strcmp(e[i]+n,v))return 1;return 0;}
-static int auth,started,lease,held,spawns,retracts,revoke_after_spawn;
+static int auth,started,lease,held,spawns,retracts,revoke_after_spawn,poll_wait,polls;
 static int authorized(void*p){(void)p;return auth;}
 static int enter(void*p){(void)p;if(!lease)return 0;assert(!held);held=1;return 1;}
 static void leave(void*p){(void)p;assert(held);held=0;}
@@ -25,7 +26,7 @@ int mu_supervised_notify_prepare(MuDaemonSupervisor*d,MuBtNotifyBinding*n,const 
 }
 int mu_daemon_supervisor_retract_unpublished(MuDaemonSupervisor*d,int f){assert(f==8&&d->transferred);retracts++;d->transferred=0;d->fd=-1;return 0;}
 int mu_supervised_startup_tick(MuSupervisedStartup*s,MuDaemonSupervisor*d,const MuBtNotifyBinding*n,const MuBtQueuePulseBinding*q,int(*t)(void),unsigned a,unsigned b,int(*fn)(void*),void*c){
- (void)s;(void)d;(void)n;(void)q;(void)t;(void)a;(void)b;(void)fn;(void)c;return 1;
+ (void)s;(void)d;(void)n;(void)q;(void)t;(void)a;(void)b;polls++;assert(fn(c)==1);return poll_wait?0:1;
 }
 int main(void){
  MuWcpStart s={0};Au98Handoff h={0};
@@ -57,7 +58,19 @@ int main(void){
  char*bad[]={"MHI2Q_CP_SI_CONTROL=/wrong",0};
  assert(P(bad)==-1&&spawns==before);
  assert(P(env)==0&&spawns==before+1); /* CPRX intentionally absent */
- assert(mu_wcp_start_cancel_unpublished(&s)==0);
+ int old_polls=polls,old_retracts=retracts;
+ char moved[128];snprintf(moved,sizeof moved,"%s/old.sock",tmp);
+ assert(!rename(expected_si,moved));
+ assert(mu_wcp_start_poll(&s,authorized,0)==-1&&polls==old_polls&&retracts==old_retracts+1);
+ assert(!rename(moved,expected_si));
+ s=(MuWcpStart){0};assert(P(env)==0);
+ poll_wait=1;assert(mu_wcp_start_poll(&s,authorized,0)==0&&polls==old_polls+1);
+ assert(!rename(expected_si,moved));
+ assert(mu_wcp_start_poll(&s,authorized,0)==-1&&polls==old_polls+1&&retracts==old_retracts+1);
+ assert(!rename(moved,expected_si));
+ s=(MuWcpStart){0};assert(P(env)==0);
+ poll_wait=0;assert(mu_wcp_start_poll(&s,authorized,0)==1&&polls==old_polls+2);
  close(listener);assert(!unlink(expected_si)&&!rmdir(tmp));
+ puts("R105348_PRIVATE_ENDPOINT_LEASE_UNTIL_PUBLICATION_PASS");
  puts("R105347_DONOR_PRIVATE_ENV_START_ORDER_PASS");
 }
