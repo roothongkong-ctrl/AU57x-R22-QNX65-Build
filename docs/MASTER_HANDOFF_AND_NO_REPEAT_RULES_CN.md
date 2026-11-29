@@ -9,9 +9,10 @@
 - R355–357 成功：原版 wcpd 77/77、wcppaird 41/41 SDK 符号匹配；DIO timer GOT 0x1a7594、ServerCreate 0x15ddbc、Control 0x15df88/0x15dfbc。真实蓝牙及接收 ABI 未闭环。
 - R359 已启动 QNX 与两个原版 daemon，均 exit=1，无 listener。R360 确认原版脚本等待 /dev/i2c8；真实认证芯片在云端缺失，停止重复启动。R361–363 静态分析成功，双方四个认证函数名称/实现有差异，未证明完整 ABI。保留原版认证模块、不硬写别名、不绕过 MFi。
 - R364 run46292478021 SUCCESS：DIO 启动规划，仅复核路径、cwd、Bonjour、环境与有线冲突。R303 原厂 owner 仍待接入。
-- R365 3197110df1820f083ed024780ff3a07b99dfbde8：真实 loopback USB 接管时取消未发布 TCP 的测试 run46292723912 SUCCESS；R354 run46292723904、R246 run46292723924 回归 SUCCESS；综合 run46292723846 最近查询 queued。尚无实车证明。
-- R366 52e614771ff7cdce97262b71f020c96e430cd run46292973070 SUCCESS。固定 Congo 技术参考 §5 明确 57342 类型4 为 connect-out，现有 R45 类型4 为 TX completion ACK，R45 normalized 8字节头不能视为 Congo 头；新增独立 review-only 协议选择测试，非运行时适配。不能仅凭相同端口直接连原版 wcpd。
-- R367 7d7a43c1cfb6b3fa3779365c7b487c98e1e61c5e 已提交两路静态 socket callsite 取证（原版 wcpd 与 libbthook.so，固定 SHA），仅取参数窗口，不执行 donor、不重新获取 MU1005 固件或重建 SDK。待 CI。下一任务：优先由双端真实帧证据确认头格式、长度和方向，再实现最小协议转换；若无法确认则不猜测。另查旧 mu1005-congo-direct-reuse 的 receiver_integration.c 与 native_iap2_bridge.h 是否可复用，避免重复开发；DIO/BT 原厂 owner 仍未闭环。
+- R365 run46292723912 SUCCESS；R354 run46292723904、R246 run46292723924、综合 run46292723846 均 SUCCESS。真实 loopback USB 接管取消未发布 TCP 的回归成功；尚无实车证明。
+- R366 run46292973070 SUCCESS。Congo 57342 类型4 为 connect-out，现有 R45 类型4 为 TX completion ACK；不能直接混接。
+- R367 7d7a43c1cfb6b3fa3779365c7b487c98e1e61c5e run46293032954 双路 SUCCESS，libbthook job141440698839 13个 I/O 调用点，wcpd job141440699090 7个。libbthook worker 0x69f4–0x6a14 显示 8-offset 的发送段，8字节头候选强，但字段未证实。wcpd read 0x108f98/0x10ae4c 为接收缓存候选，writen 0x102898 为发送循环。不能把静态指令窗口当作运行证明。
+- R368 a347102d8490bff37b5b02a6a814e6e4c97cd427 已提交：仅针对上述发送/接收候选取有限指令区间和 writen 调用者，不重建 SDK，不重新提取原厂固件，不执行 donor。下一任务：读取 R368 双端字段证据，确认类型、长度、连接标识的字节位置及方向，证据充分才编写最小协议转换与分片测试；不猜测。DIO/BT 原厂 owner 仍待真实接入。
 - NO INSTALL，保留原厂有线及真实 MFi；完整 qemu-mhi2 仅辅助，MU1005 未明确支持；固件归档 run45923122041 artifact15166526723 有效至2026-12-27。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
