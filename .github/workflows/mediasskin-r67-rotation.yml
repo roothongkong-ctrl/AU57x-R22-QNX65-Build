@@ -1,0 +1,92 @@
+name: MediaSkin R67 exact MU1005 rotation interface audit (NO INSTALL)
+on:
+  push:
+    branches: [mediasskin-r39-qnx-runtime]
+    paths: ['.github/workflows/mediasskin-r67-rotation.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  original-runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Recover exact original MU1005 app70
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          mkdir firmware original-tools evidence
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          archive="$PWD/firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z"
+          echo "6946216d1f87f073aefc873a4252b9b952d261e3b9fd2fedf403d26ea2f2db94  $archive" | sha256sum -c -
+          git fetch --depth 1 origin 713fddea9bb11acfdb1df7eff02ca645011ad6d6
+          git archive FETCH_HEAD tools/mu1005_extract_app70.py | tar -x -C original-tools
+          git fetch --depth 1 origin 7c7ced59f733c0fea86685ee896154bc2e82eb14
+          git archive FETCH_HEAD tools/mu1005_extract_stage2.py | tar -x -C original-tools
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv /tmp/extract-venv
+          /tmp/extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+          python3 original-tools/tools/mu1005_extract_app70.py "$archive" "$RUNNER_TEMP/app70/app.img"
+          /tmp/extract-venv/bin/python extractor/tools/extract_firmware.py --source "$RUNNER_TEMP/app70/app.img" --output "$RUNNER_TEMP/original" --variant 70 --qnxmount-root "$PWD/qnxmount" > /tmp/app-summary.json
+          /tmp/extract-venv/bin/python original-tools/tools/mu1005_extract_stage2.py "$archive" "$RUNNER_TEMP/original/stage2" --toolkit extractor --qnxmount qnxmount --report evidence/stage2-summary.json
+      - name: Convert exact original JXE and inspect timer and widget implementations
+        shell: bash
+        run: |
+          set -euo pipefail
+          JXE="$RUNNER_TEMP/original/stage2/filesystems/stage2/ifs/lsd.jxe"
+          echo "a5979e98eb765c942f8b2e2beca36c74ad4b4db31a08c1bf64e4b4f1da3d2787  $JXE" | sha256sum -c -
+          git init /tmp/jxe2jar
+          git -C /tmp/jxe2jar remote add origin https://github.com/luka-dev/jxe2jar.git
+          git -C /tmp/jxe2jar fetch --depth 1 origin 9eeb45bbf14bf8afe3452c7be96a4d1f0206a286
+          git -C /tmp/jxe2jar checkout --detach FETCH_HEAD
+          python3 /tmp/jxe2jar/src/jxe2jar.py "$JXE" "$RUNNER_TEMP/stock.jar" > evidence/conversion.log 2>&1
+          sha256sum "$JXE" "$RUNNER_TEMP/stock.jar" > evidence/hashes.txt
+          python3 - "$RUNNER_TEMP/stock.jar" <<'PY'
+          import sys,zipfile,subprocess
+          from pathlib import Path
+          jar=sys.argv[1]; out=Path("evidence")
+          exact=["de/audi/atip/timer/Timer","de/audi/atip/timer/TimerListener","de/audi/atip/hmi/event/TimerSyncer","de/audi/tghu/hmi/view/DecoratorWidget","de/audi/tghu/hmi/view/AbstractWidget","de/audi/tghu/hmi/view/ScreenWidget","de/audi/tghu/hmi/view/InitializationContext","de/audi/tghu/media/hmi/mibhigh3d/MediaScreenBag4"]
+          with zipfile.ZipFile(jar) as z:
+              names=set(z.namelist())
+              timer_users=[]
+              for n in sorted(names):
+                  if not n.startswith("de/audi/tghu/") or not n.endswith(".class"): continue
+                  b=z.read(n)
+                  if b"de/audi/atip/timer/Timer" in b and b"de/audi/atip/hmi/event/TimerSyncer" in b:
+                      timer_users.append(n[:-6])
+              (out/"timer-users.txt").write_text("\n".join(timer_users)+"\n")
+              selected=exact+[n for n in timer_users if "/media/" in n or "/view/" in n][:30]
+              for n in dict.fromkeys(selected):
+                  if n+".class" not in names:
+                      print("MISSING",n); continue
+                  result=subprocess.run(["javap","-classpath",jar,"-c","-p","-s",n.replace("/",".")],capture_output=True,text=True)
+                  (out/(n.replace("/","_")+".txt")).write_text(result.stdout+result.stderr)
+                  print("CLASS",n,"rc",result.returncode,"bytes",len(result.stdout))
+                  if n in exact and result.returncode: raise SystemExit(2)
+              missing=[n for n in exact if n+".class" not in names]
+              if missing: raise SystemExit("missing "+str(missing))
+          PY
+          for f in evidence/de_audi_atip_timer_Timer.txt evidence/de_audi_atip_hmi_event_TimerSyncer.txt; do
+            echo "===== $f"
+            cat "$f"
+          done
+          for f in evidence/de_audi_tghu_hmi_view_{DecoratorWidget,AbstractWidget,ScreenWidget}.txt; do
+            echo "===== $f"
+            grep -n -A 20 -E ' (setBitmaps|setOnScreen|setVisible|connected|triggerRepaint|setCompositeDirty|getBitmapTextDirection|fireTimer|isVisible)\(' "$f" || true
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MediaSkin-R67-exact-MU1005-rotation-audit-NO-INSTALL
+          path: evidence/
+          retention-days: 14
