@@ -23,6 +23,12 @@ int cp_wcp_bt_init(struct cp_wcp_autoconnect *s,const struct cp_wcp_bt_ops *ops)
     !ops->stock_open_iap2||!ops->stock_cancel_iap2)return CP_WCP_INVALID;
  memset(s,0,sizeof *s);s->ops=*ops;return CP_WCP_OK;
 }
+int cp_wcp_bt_init_inbound(struct cp_wcp_autoconnect *s,const struct cp_wcp_bt_ops *ops){
+ if(!s||!ops||!ops->stock_owner_verified||!ops->paired_acl_verified||
+    !ops->wired_idle_verified||!ops->stock_iap2_connected||
+    ops->phone_iap2_sdp||ops->stock_open_iap2||ops->stock_cancel_iap2)return CP_WCP_INVALID;
+ memset(s,0,sizeof *s);s->ops=*ops;return CP_WCP_OK;
+}
 static int begin_acl(struct cp_wcp_autoconnect *s,uint32_t gen,uint64_t now){
  if(s->generation&&gen<=s->generation)return CP_WCP_STALE;
  if(s->generation&&now<s->last_ms)return CP_WCP_CLOCK;
@@ -116,6 +122,12 @@ int cp_wcp_bt_tick(struct cp_wcp_autoconnect *s,uint32_t gen,uint64_t now){
  }
  if(s->state==CP_WCP_READY){
   (void)cp_wcp_bt_abort(s,gen,1);return CP_WCP_DENIED;
+ }
+ /* Inbound server mode has no client operations at all. Its external
+  * route deadline and original transport owner handle timeout/withdrawal.
+  * A pending inbound SYN must not schedule any SDP query or client open. */
+ if(!s->ops.phone_iap2_sdp){
+  return s->state==CP_WCP_DELAY&&!s->requested?CP_WCP_WAIT:CP_WCP_INVALID;
  }
  if(now<s->deadline_ms)return CP_WCP_WAIT;
  if(s->state==CP_WCP_OPENING){

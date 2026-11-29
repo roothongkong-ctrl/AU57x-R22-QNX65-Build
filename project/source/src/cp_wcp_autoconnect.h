@@ -60,6 +60,11 @@ struct cp_wcp_autoconnect {
  int requested;
 };
 int cp_wcp_bt_init(struct cp_wcp_autoconnect *,const struct cp_wcp_bt_ops *);
+/* Phone-initiated RFCOMM: observe an independently admitted inbound link.
+ * All three client callbacks MUST be NULL; never query, open or cancel an
+ * outbound channel. The original transport owner retains withdrawal duty.
+ * No structure layout change; active-client init retains its old contract. */
+int cp_wcp_bt_init_inbound(struct cp_wcp_autoconnect *,const struct cp_wcp_bt_ops *);
 /* Only call with real paired ACL evidence from original btstack. */
 int cp_wcp_bt_acl_up(struct cp_wcp_autoconnect *,uint32_t generation,uint64_t now_ms);
 /* Owner-loop recovery after confirmed prior teardown and a newer verified

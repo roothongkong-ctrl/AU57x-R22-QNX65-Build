@@ -97,9 +97,6 @@ static int connected(void *p,uint32_t g){
  l=&r->bridge->session->link;
  return l->phase==CP_LK_NORMAL && l->have_peer_syn==1;
 }
-static int sdp(void *p,uint32_t g){(void)p;(void)g;return -1;}
-static int open_client(void *p,uint32_t g){(void)p;(void)g;return -1;}
-static int cancel_client(void *p,uint32_t g){(void)p;(void)g;return 0;}
 int cp_wcp_r45_remote_ops(struct cp_wcp_r45_remote *r,struct cp_wcp_bt_ops *out){
  if(!r||!out||!live(r,r->generation))return -1;
  memset(out,0,sizeof *out);
@@ -108,10 +105,7 @@ int cp_wcp_r45_remote_ops(struct cp_wcp_r45_remote *r,struct cp_wcp_bt_ops *out)
  out->paired_acl_verified=paired;
  out->wired_idle_verified=wired;
  out->stock_iap2_connected=connected;
- /* No guessed client SDP/open/cancel ABI; original server path only. */
- out->phone_iap2_sdp=sdp;
- out->stock_open_iap2=open_client;
- out->stock_cancel_iap2=cancel_client;
+ /* Inbound path uses no client callbacks, not synthetic failure stubs. */
  return 0;
 }
 int cp_wcp_r45_bootstrap_tick(struct cp_wcp_r45_remote *r,
@@ -152,7 +146,7 @@ int cp_wcp_r45_bootstrap_tick(struct cp_wcp_r45_remote *r,
  if(!r->bound){
   if(cp_wcp_r45_remote_bind(r,w,t,&r->o)!=0)return CP_WCP_DENIED;
   if(cp_wcp_r45_remote_ops(r,&ops)!=0||
-     cp_wcp_bt_init(ac,&ops)!=CP_WCP_OK||
+     cp_wcp_bt_init_inbound(ac,&ops)!=CP_WCP_OK||
      cp_wcp_bt_acl_up(ac,r->generation,now)!=CP_WCP_OK)
    return CP_WCP_DENIED;
  }

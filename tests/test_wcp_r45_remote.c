@@ -115,9 +115,8 @@ int main(void){
  assert(cp_s4_socket_poll(&w,101)==CP_LK_OK);
  assert(cp_wcp_r45_remote_bind(&r,&w,&t,&ops)==0);
  assert(cp_wcp_r45_remote_ops(&r,&out)==0);
- assert(out.stock_open_iap2(out.ctx,7)<0); /* unverified original client ABI */
- assert(out.phone_iap2_sdp(out.ctx,7)<0);
- assert(cp_wcp_bt_init(&ac,&out)==CP_WCP_OK);
+ assert(!out.stock_open_iap2&&!out.phone_iap2_sdp&&!out.stock_cancel_iap2);
+ assert(cp_wcp_bt_init_inbound(&ac,&out)==CP_WCP_OK);
  assert(cp_wcp_bt_acl_up(&ac,7,102)==CP_WCP_OK);
  /* Original R89 bug: a plain R45 CONNECT previously reported LINK_READY
   * even though ZERO iAP2 bytes had arrived. Must remain WAIT. */

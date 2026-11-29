@@ -113,6 +113,21 @@ int main(void){
  f.cancel_rc=1;assert(cp_wcp_bt_restore_tick(&s,7)==CP_WCP_OK&&!s.requested);
  assert(s.state==CP_WCP_BLOCKED);
  puts("MU1005_NATIVE_CLIENT_PENDING_AND_UNCERTAIN_RELEASE_PASS");
+ setup(&s,&f);
+ struct cp_wcp_bt_ops inbound={&f,own,paired,wired,linked,NULL,NULL,NULL};
+ assert(cp_wcp_bt_init(&s,&inbound)==CP_WCP_INVALID);
+ assert(cp_wcp_bt_init_inbound(&s,&inbound)==CP_WCP_OK);
+ assert(cp_wcp_bt_acl_up(&s,7,100)==CP_WCP_OK);
+ assert(cp_wcp_bt_tick(&s,7,4100)==CP_WCP_WAIT);
+ assert(cp_wcp_bt_tick(&s,7,100000)==CP_WCP_WAIT&&s.state==CP_WCP_DELAY);
+ assert(!s.requested&&!s.attempts&&!f.opens&&!f.cancels);
+ f.linked=1;assert(cp_wcp_bt_tick(&s,7,100001)==CP_WCP_LINK_READY);
+ f.wired=0;assert(cp_wcp_bt_tick(&s,7,100002)==CP_WCP_DENIED);
+ assert(s.state==CP_WCP_BLOCKED&&!f.cancels);
+ f.wired=1;f.linked=0;
+ assert(cp_wcp_bt_resume_wired(&s,7,100003,released)==CP_WCP_OK);
+ assert(cp_wcp_bt_tick(&s,7,200000)==CP_WCP_WAIT&&!f.opens);
+ puts("R105345_PHONE_INITIATED_NO_CLIENT_QUERY_OR_OPEN_PASS");
  printf("R87 WCP car-initiated original iAP2 state machine: PASS\n");
  return 0;
 }

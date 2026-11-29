@@ -6,9 +6,9 @@
 状态：**SOURCE REVIEW ONLY / NO INSTALL / NOT VEHICLE VERIFIED**
 
 ## 最新接续快照（2026-11-29，覆盖旧版下一任务）
-- R105.343 `db3de8d7a877d671ed742f6030cbf2f0ddc7ef09` [run46172858733](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46172858733) 两路 SUCCESS（141064937763/141064937989），误断线/重复退出修复已过。
-- R105.344 [说明](../lab/mu1005_sdp_callback/STATUS_CN.md)：依据 R327 实际日志恢复此前未解出的 SDP PIC 指针，owner slot 0x2c239c、data 0x2b8334、callback 0x26b0d4；提交 exact seed 定向核实服务 UUID/回调参数及 parser/RF 路径。不代表 iAP2 回调已确认，不增加模拟层。
-- 下一任务：读取实际回调/UUID结果，若普通服务则停止该路线，首连优先复用已存在 LuKa server-first SDP/EIR 原厂适配与已配对 ACL；真正 BT/SI/DIO owner 仍须接线。保留有线/MFi，NO INSTALL。
+- R105.344 `f3afbe33043502e69bc0ba2320dd1bdf960bdc74` [run46197523958](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46197523958) SUCCESS job141141990948：0x2b8334 SDP data 35 03 19 12 00 为 Device ID service（0x1200），没有 iAP2/CarPlay UUID；0x26b0d4 不能作为 iAP2 回调，停止原厂该主动 SDP 路径。
+- R105.345 [说明](../lab/mu1005_sdp_callback/R105345_CN.md)：现有 R45 接收链明确使用 phone-initiated inbound-only 模式，无 SDP/open/cancel client callbacks；复用原有 server-first transport，不增加孤立层，保留 active-client 旧功能及结构 ABI。新增现有 controller + TCP fixture/ARM DIO 统一链接两路，待验收。
+- 下一任务：验收后落实现有 mu_wcp_start_begin/poll、原厂 btstack 生命周期 lease 与真实 SI/DIO owner；不能用假 callback 掩盖缺口。LuKa daemon 的 SI 接线仍缺，不把 R45 等同 LuKa daemon。若缺运行证据，集中一次只读采集而非无限静态重复。NO INSTALL。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
 

@@ -38,6 +38,7 @@ int cp_wcp_r45_remote_bind(struct cp_wcp_r45_remote *,
 /* Returns R87's existing transport callback surface for a proven already-
  * connected, server-first original RFCOMM link. A transport CONNECT alone
  * is never iAP2 READY: wait for the validated R44 SYN/LSP/ACK exchange.
+ * Initialize with cp_wcp_bt_init_inbound: all client callbacks are NULL.
  * Still no invented client-open ABI or MFi bypass. */
 int cp_wcp_r45_remote_ops(struct cp_wcp_r45_remote *,struct cp_wcp_bt_ops *);
 /* Single owner tick for the initial server-first connection. Polls real
