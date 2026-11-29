@@ -1,0 +1,57 @@
+name: R105.358 execute original Congo daemons on QNX (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105358-congo-original-launch.yml','lab/mu1005_congo_final/original_daemon_*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  original-binary:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - daemon: wcpd
+            port: 57342
+          - daemon: wcppaird
+            port: 57343
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      DAEMON: ${{ matrix.daemon }}
+      PORT: ${{ matrix.port }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - name: Recover unchanged original executable
+        run: |
+          set -eux
+          git init donor
+          git -C donor remote add origin https://github.com/congobg/MHI2Q_WiFi_CarPlay
+          git -C donor fetch --depth 1 origin 223b42f90bf7c15fbbbef23259da36caa9bd4994
+          git -C donor checkout --detach FETCH_HEAD
+          git init toolchain
+          git -C toolchain remote add origin https://github.com/luka-dev/qnx65-armv7-toolchain
+          git -C toolchain fetch --depth 1 origin baa45224f18ae6b13c2e9c77c6663bb8181eb6a1
+          git -C toolchain checkout --detach FETCH_HEAD
+          python3 lab/mu1005_congo_final/original_daemon_stage.py donor/MHI2QC_3638/wcp.tar.gz stage "$DAEMON"
+          command -v qemu-system-arm || { sudo apt-get update -qq; sudo apt-get install -y -qq qemu-system-arm; }
+      - name: Actual original process with genuine QNX loopback; no phone
+        run: |
+          set -euxo pipefail
+          mkdir evidence
+          docker run --rm -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 arm-unknown-nto-qnx6.5.0eabi-gcc -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -O2 "-DDONOR_NAME=\"$DAEMON\"" "-DDONOR_PORT=$PORT" lab/mu1005_congo_final/original_daemon_launch.c -lsocket -o original-launch
+          cp toolchain/tests/qemu-run.sh toolchain/tests/qemu-original.sh
+          python3 integration/mu1005_donor_daemon/prepare_qnx_donor_ifs.py toolchain/tests/qemu-original.sh
+          python3 lab/mu1005_congo_final/original_daemon_guest.py toolchain/tests/qemu-original.sh stage "$DAEMON"
+          QNX_DONOR_LAB="$PWD/stage/$DAEMON" QNX_CONGO_STAGE="$PWD/stage" QEMU_KEEP_LOG="$PWD/evidence/qemu.log" QEMU_RUN_SECS=18 QEMU_TIMEOUT=65 bash toolchain/tests/qemu-original.sh "$PWD/original-launch" 8.5 | tee evidence/launch.log
+          grep -F "ORIGINAL_DAEMON_LOOPBACK_LISTEN $DAEMON $PORT NO_PHONE_NO_MFI" evidence/launch.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R105358-${{ matrix.daemon }}-original-launch-NO-INSTALL
+          path: evidence/
+          if-no-files-found: warn

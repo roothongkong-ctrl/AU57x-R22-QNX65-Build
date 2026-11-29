@@ -6,9 +6,10 @@
 状态：**SOURCE REVIEW ONLY / NO INSTALL / NOT VEHICLE VERIFIED**
 
 ## 最新接续快照（2026-11-30，覆盖旧版下一任务）
-- R354 7项最新 workflows SUCCESS，DIRECT 冻结。Congo 完整编译包主体，LuKa 补缺。
-- R355 run46282430080/job141407415587 SUCCESS，artifact15317834581；12组接收接口7组符号候选，5组未知。R356 `394c888199af39c902bb310ebac455701c7064d4` run46283035943/job141409296419 SUCCESS，artifact15318449715：wcpd 77/77、wcppaird 41/41 与现成 SDK 符号匹配，原版守护程序先不修改；非实车运行证明。
-- R357 [说明](../lab/mu1005_congo_final/R105357_CN.md)：复用原厂 job 及已有解析器，定向核对缺失接收调用点、原厂 timer GOT、真实 ServerCreate/Control/SessionSetup 调用者以及两组 donor build 字段。未提供可执行补丁，待结果。只针对实际缺口，不能把静态候选视为实际接通。保持2.4GHz及有线保护。NO INSTALL。
+- R354 7项 SUCCESS，旧 DIRECT 扩展冻结；Congo 完整编译包主体，LuKa 补缺。
+- R355 run46282430080 SUCCESS，R356 run46283035943 SUCCESS，原版 wcpd 77/77、wcppaird 41/41 SDK 符号匹配；不修改原版。
+- R357 `81d906c0964cc60cefbfb9dd829500c75f577845` run46285064873/job141415707530 SUCCESS，artifact15320146053：timer GOT 0x1a7594→0x155bc4；原厂 ServerCreate 0x15ddbc、Control 0x15df88/0x15dfbc；两个 vtable 已定位，但私有 receiver layout 与 requestSetup 未闭环。
+- R358 [说明](../lab/mu1005_congo_final/R105358_CN.md)：执行原版 wcpd/wcppaird，不是模拟协议；真实 SDK guest 仅观察本地 listener，无外部网络、手机或 MFi，待验收。下一任务按实际启动错误处理，若已监听就停止重复 SDK 检查，转向蓝牙和 DIO 最小适配。仍不能安装；保留2.4GHz及有线。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
 
