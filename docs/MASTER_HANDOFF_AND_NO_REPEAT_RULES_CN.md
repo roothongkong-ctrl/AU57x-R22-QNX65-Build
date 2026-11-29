@@ -6,9 +6,9 @@
 状态：**SOURCE REVIEW ONLY / NO INSTALL / NOT VEHICLE VERIFIED**
 
 ## 最新接续快照（2026-11-29，覆盖旧版下一任务）
-- R105.345 `5c676b27a47b0a50317961f2e0e8ef882c95aabd` [run46207729924](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46207729924) 两路 SUCCESS（141174179342/141174179563），inbound-only 已过；同提交 R240 及统一测试也通过。
-- R105.346 [说明](../lab/mu1005_siw2_socket/STATUS_CN.md)：直接补现有 SIW2 实际私有 si.sock 创建、kernel peer + 独立 owner、关闭保留路径及 restore 后原 inode 释放；实测目标为 LuKa 原始 C 客户端与已适配 daemon 的实际 local_connect C 代码。host/ARM 两路待验收。新 socket 结构需重链接。
-- 下一任务：真实 SI owner 调度、实际 native ops 与 daemon 启动配置（MHI2Q_CP_SI_SOCKET/UID/GID）；必须选有真实证据的目录和生命周期，缺运行证据则集中一次只读采集，不能将 fixture 当实车成功。R45 与 LuKa 不得同时控制 RFCOMM 端口。保留有线/MFi，NO INSTALL。
+- R105.346 `33e54855765bf7b4c93b112eabeffedd1e7c61e2` [run46208070545](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46208070545) 两路 SUCCESS，SI 私有 socket 实际客户端及 ARM 通过。
+- R105.347 [说明](../lab/mu1005_route4_5/R105347_CN.md)：现有 wcp_start 增加真实 donor child env 生成及 SI/CPRX 启动顺序（SI 先存在，CPRX 允许延迟创建）；保留原厂授权与 FD3、READY；host/ARM 待验收。
+- 下一任务：真实 SI owner 调度与实际 native ops 接线，实际 BT lifecycle lease；不得再用孤立 fixture 替代真实接入。若缺实车数据集中一次只读采集，复用原厂及 LuKa，不并行控制端口。NO INSTALL。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
 

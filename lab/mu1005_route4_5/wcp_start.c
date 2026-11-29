@@ -3,6 +3,10 @@
 #include "bt_startup_snapshot.h"
 #include <string.h>
 #include <unistd.h>
+#include <stdio.h>
+#include <errno.h>
+#include <sys/stat.h>
+#include <sys/un.h>
 static int begin_prepared(MuWcpStart*s,const MuBtNotifyBinding*n,const MuBtQueuePulseBinding*q,
  const char*path,char*const env[],int(*identity)(void*,const char*),void*ic,
  int(*ack)(void*,const char*),void*ac){
@@ -75,4 +79,73 @@ int mu_wcp_start_cancel_unpublished(MuWcpStart*s){
  int rc=mu_daemon_supervisor_retract_unpublished(&s->daemon,s->fd);
  if(rc<0){s->phase=-2;return rc;}
  s->fd=-1;s->phase=-1;return rc;
+}
+
+/* The existing QNX donor reads SI_CONTROL, SI_SOCKET, SI_UID/GID and
+ * CPRX_SOCKET/UID/GID. Generate those exact keys in the spawn environment;
+ * no global setenv, no TCP fallback, no guessed production path. */
+typedef struct {
+ const MuWcpPrivateConfig *config;
+ int (*authorized)(void*);void *ctx;
+ char si[108],cprx[108];
+ struct stat sd,cd,ss;
+} PrivateStart;
+static int same_inode(const struct stat*a,const struct stat*b){
+ return a->st_dev==b->st_dev&&a->st_ino==b->st_ino&&a->st_uid==b->st_uid&&a->st_gid==b->st_gid&&a->st_mode==b->st_mode;
+}
+static int directory(const char*d,uid_t u,gid_t g,struct stat*s){
+ size_t n;
+ if(!d||d[0]!='/'||(n=strlen(d))<2||n>80||d[n-1]=='/'||
+ strstr(d,"//")||strstr(d,"/../")||strstr(d,"/./")||
+ !strcmp(d+n-2,"/.")||(n>=3&&!strcmp(d+n-3,"/..")))return 0;
+ return !lstat(d,s)&&S_ISDIR(s->st_mode)&&(s->st_mode&07777)==0700&&s->st_uid==u&&s->st_gid==g;
+}
+static int socket_mode(const char*p,uid_t u,gid_t g,struct stat*s,int optional){
+ if(lstat(p,s))return optional&&errno==ENOENT;
+ return S_ISSOCK(s->st_mode)&&(s->st_mode&07777)==0600&&s->st_uid==u&&s->st_gid==g;
+}
+static int private_auth(void*v){
+ PrivateStart*x=v;const MuWcpPrivateConfig*c=x->config;
+ struct stat a,b,s,t;
+ int r=x->authorized(x->ctx);
+ if(r!=1)return r;
+ if(!directory(c->si_dir,c->uid,c->gid,&a)||!same_inode(&a,&x->sd)||
+ !directory(c->cprx_dir,c->uid,c->gid,&b)||!same_inode(&b,&x->cd)||
+ !socket_mode(x->si,c->uid,c->gid,&s,0)||!same_inode(&s,&x->ss)||
+ !socket_mode(x->cprx,c->uid,c->gid,&t,1))return -1;
+ return c->verified(c->ctx,x->si,x->cprx)==1?1:-1;
+}
+int mu_wcp_start_begin_private(MuWcpStart*s,const MuBtNotifyBinding*n,const MuBtQueuePulseBinding*q,
+ const char*path,char*const env[],const MuWcpPrivateConfig*c,int(*identity)(void*,const char*),void*ic,
+ int(*ack)(void*,const char*),void*ac,int(*authorized)(void*),void*ctx){
+ PrivateStart x={0};char vars[7][160];char*child[128];unsigned count=0;
+ if(!c||!c->verified||!authorized||c->uid!=geteuid()||c->gid!=getegid()||
+ !directory(c->si_dir,c->uid,c->gid,&x.sd)||!directory(c->cprx_dir,c->uid,c->gid,&x.cd))return -1;
+ x.config=c;x.authorized=authorized;x.ctx=ctx;
+ int a=snprintf(x.si,sizeof x.si,"%s/si.sock",c->si_dir);
+ int b=snprintf(x.cprx,sizeof x.cprx,"%s/cprx.sock",c->cprx_dir);
+ if(a<1||b<1||(size_t)a>=sizeof ((struct sockaddr_un*)0)->sun_path||
+ (size_t)b>=sizeof ((struct sockaddr_un*)0)->sun_path||(size_t)a>=sizeof x.si||(size_t)b>=sizeof x.cprx||
+ !socket_mode(x.si,c->uid,c->gid,&x.ss,0))return -1;
+ if(env)for(;env[count];count++){
+  if(count>=118||!strncmp(env[count],"MHI2Q_CP_SI_CONTROL=",20)||
+   !strncmp(env[count],"MHI2Q_CP_SI_SOCKET=",19)||
+   !strncmp(env[count],"MHI2Q_CP_SI_UID=",16)||!strncmp(env[count],"MHI2Q_CP_SI_GID=",16)||
+   !strncmp(env[count],"MHI2Q_CP_CPRX_SOCKET=",21)||
+   !strncmp(env[count],"MHI2Q_CP_CPRX_UID=",18)||!strncmp(env[count],"MHI2Q_CP_CPRX_GID=",18))return -1;
+  child[count]=env[count];
+ }
+ (void)snprintf(vars[0],sizeof vars[0],"MHI2Q_CP_SI_CONTROL=%s",x.si);
+ (void)snprintf(vars[1],sizeof vars[1],"MHI2Q_CP_SI_SOCKET=%s",x.si);
+ (void)snprintf(vars[2],sizeof vars[2],"MHI2Q_CP_SI_UID=%lu",(unsigned long)c->uid);
+ (void)snprintf(vars[3],sizeof vars[3],"MHI2Q_CP_SI_GID=%lu",(unsigned long)c->gid);
+ (void)snprintf(vars[4],sizeof vars[4],"MHI2Q_CP_CPRX_SOCKET=%s",x.cprx);
+ (void)snprintf(vars[5],sizeof vars[5],"MHI2Q_CP_CPRX_UID=%lu",(unsigned long)c->uid);
+ (void)snprintf(vars[6],sizeof vars[6],"MHI2Q_CP_CPRX_GID=%lu",(unsigned long)c->gid);
+ for(unsigned i=0;i<7;i++)child[count++]=vars[i];
+ child[count]=0;
+ /* All config storage and the authorization wrapper are synchronous:
+  * wcp_start_begin performs both checks before returning. Later poll must
+  * use the genuine supervisor's ongoing endpoint/owner admission. */
+ return mu_wcp_start_begin(s,n,q,path,child,identity,ic,ack,ac,private_auth,&x);
 }

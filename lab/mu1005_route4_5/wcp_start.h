@@ -23,6 +23,21 @@ typedef struct {
 int mu_wcp_start_begin(MuWcpStart*,const MuBtNotifyBinding*,const MuBtQueuePulseBinding*,
  const char*,char*const[],int(*)(void*,const char*),void*,int(*)(void*,const char*),void*,
  int(*)(void*),void*);
+/* Actual adapted donor startup configuration. Both directories are existing
+ * owner-pinned private directories. SI socket must already exist; CPRX
+ * may be created by the original DIO owner after session admission.
+ * The independent witness must verify original SI/DIO owner and path
+ * lifetime, not just the filesystem permissions. */
+typedef struct {
+ const char *si_dir,*cprx_dir;
+ uid_t uid;
+ gid_t gid;
+ void *ctx;
+ int (*verified)(void*,const char*,const char*);
+} MuWcpPrivateConfig;
+int mu_wcp_start_begin_private(MuWcpStart*,const MuBtNotifyBinding*,const MuBtQueuePulseBinding*,
+ const char*,char*const[],const MuWcpPrivateConfig*,int(*)(void*,const char*),void*,
+ int(*)(void*,const char*),void*,int(*)(void*),void*);
 /* Drive from original startup supervisor. 1=queued, not connected.
  * 0=waiting; -1=terminal/retain resources for certified withdrawal. */
 int mu_wcp_start_poll(MuWcpStart*,int(*)(void*),void*);
