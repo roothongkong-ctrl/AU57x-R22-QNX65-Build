@@ -1,0 +1,74 @@
+name: CN MHI2 skin R02 AU37x Java evidence
+on:
+  push:
+    branches: [mhi2-cn-skin-family-research]
+    paths: ['.github/workflows/mhi2-cn-skin-family-r02.yml']
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/mhi2-cn-skin-family-r02.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Obtain published Java analysis tools and shared reference
+        run: |
+          mkdir report
+          python -m pip install --quiet gdown
+          git clone --depth 1 https://github.com/tfourj/MIB2-Patcher.git tools
+          timeout 480 gdown --quiet 1nQw0JMAJ_TlESbnTNKVITUxPawEJIa0S -O reference.archive
+      - name: Inspect only firmware Java image, not other backup content
+        run: |
+          python - <<'PY'
+          import zipfile, pathlib, re, subprocess, hashlib, json
+          archive=pathlib.Path('reference.archive')
+          result={'train_reported_by_source':'MHI2_CN_AU37x_P0916','source':'https://github.com/chefranov/mhi2-au37x-carplay/issues/7','verified_compatible':False}
+          output=pathlib.Path('target.jxe')
+          def target(n):
+              return bool(re.fullmatch(r'(?:\d+-)?lsd\.jxe',n.replace('\\','/').split('/')[-1],re.I))
+          if zipfile.is_zipfile(archive):
+              with zipfile.ZipFile(archive) as z:
+                  files=[x for x in z.infolist() if target(x.filename) and not x.is_dir() and x.file_size<200*1024*1024]
+                  result['jxe_count']=len(files)
+                  if len(files)==1:output.write_bytes(z.read(files[0]))
+          else:
+              p=subprocess.run(['7z','l','-slt',str(archive)],capture_output=True,text=True)
+              files=[l[7:] for l in p.stdout.splitlines() if l.startswith('Path = ') and target(l[7:])]
+              result['jxe_count']=len(files)
+              if len(files)==1:
+                  with output.open('wb') as f:
+                      p=subprocess.run(['7z','x','-so',str(archive),files[0]],stdout=f,stderr=subprocess.DEVNULL)
+                  if p.returncode:output.unlink(missing_ok=True)
+          if not output.exists():
+              pathlib.Path('report/result.json').write_text(json.dumps(result,indent=2))
+              print('TARGET_JXE_NOT_FOUND')
+              raise SystemExit(1)
+          b=output.read_bytes()
+          result.update(jxe_bytes=len(b),jxe_sha256=hashlib.sha256(b).hexdigest(),header_sha1=hashlib.sha1(b[:64]).hexdigest())
+          tool=['python','tools/tools/jxe/jxe.py',str(output)]
+          targets={}
+          for term in ('MediaScreenBag4','dataPlayerListMain','HWGManager','MediaScreenBag','MediaSMM'):
+              p=subprocess.run(tool+['list',term],capture_output=True,text=True,timeout=120)
+              matches=[l.strip() for l in p.stdout.splitlines() if term.lower() in l.lower()]
+              targets[term]={'exit':p.returncode,'matches':matches[:100]}
+              print('CLASS_DISCOVERY',term,json.dumps(targets[term]))
+              for i,l in enumerate(matches[:10]):
+                  m=re.search(r'(?:[A-Za-z_$][\w$]*/)+[A-Za-z_$][\w$]*',l)
+                  if not m:continue
+                  q=subprocess.run(tool+['class','-s',m.group(0)],capture_output=True,text=True,timeout=120)
+                  if q.returncode==0:pathlib.Path('report',term+'-'+str(i)+'.txt').write_text(q.stdout)
+          result['targets']=targets
+          pathlib.Path('report/result.json').write_text(json.dumps(result,indent=2))
+          print('JXE_EVIDENCE',json.dumps({k:v for k,v in result.items() if k!='targets'}))
+          PY
+      - name: Remove temporary reference data
+        if: always()
+        run: rm -f reference.archive target.jxe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: au37x-p0916-java-signatures
+          path: report/
+          retention-days: 14
