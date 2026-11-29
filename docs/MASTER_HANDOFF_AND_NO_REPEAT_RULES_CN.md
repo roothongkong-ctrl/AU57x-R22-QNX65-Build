@@ -17,7 +17,9 @@
 - R376 bd87be939cb9f3edeae5abc18f46c8801b4ca8ef：新增congo_connect.h/test_congo_connect.c，type4精确解码，通过独立peer mapping回调交给真实现有 stock_iap2_request.c 的新 mu_stock_iap2_open_peer（同一已验证snapshot比较peer后调用原有RF client，不再二次选择设备），每个generation只尝试一次；有线、未配对、错误peer拒绝。测试硬件边界仍fixture，原厂owner和SDP仍缺。CI {"id":46325024127,"name":"R105.376 Congo outbound request to stock iAP2 (NO INSTALL)","status":"completed","conclusion":"success"}。
 - R376 run46325024127/job141541700789 SUCCESS；R326 run46325024096 host141541700724/native141541700962 均SUCCESS。
 - R377 32dc58ba65725621e95ed1cd1d7447509f0f537f：新增 congo_owner_session.h / test_congo_owner_session.c，把type4请求及type2 DATA统一交给同一个序列化owner调度，分别绑定ACL generation和实际RF generation，真实link witness前不启用DATA；USB接管撤销同一会话软件队列，不强制释放native SDK；wrong-thread不修改状态。host/ARM fixture tests {"id":46325537115,"name":"R105.377 serialized Congo owner session (NO INSTALL)","status":"queued","conclusion":null}。未接入真实owner或socket，不能装车。
-- 下一任务：查R377实际CI并修复任何失败，然后优先完成真正owner callback与daemon socket的接线，补齐type1连接事件/type3关闭的实际方向和格式，不继续重复独立DATA fixture。DIO真实接入仍未完成。
+- R377 run46325537115 主机141543328788、ARM141543329045 均SUCCESS，未实现实车首连。
+- R378 commit789f2c3bcfd3200b909956c8335bc491229cc788：固定原版二进制，仅定位 wcpd type1/type3 分支与 libbthook 原版RF callback/queue producer（符号候选，不假定地址），补齐连接成功和断开通知格式；{"id":46325985772,"name":"R105.378 Congo connection lifecycle frame evidence (NO INSTALL)","status":"queued","conclusion":null}。
+- 下一任务：检查R378日志，确认type1/3真实字段并接入现有RF ingress事件输出路径，完成实际原厂owner与daemon socket接线；DIO仍待真实接入。不要重复已通过的测试，不把静态证据或fixture当手机首连。
 - NO INSTALL，保留原厂有线及真实MFi；固件归档run45923122041 artifact15166526723有效至2026-12-27；完整qemu-mhi2仅辅助，MU1005未明确支持。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
