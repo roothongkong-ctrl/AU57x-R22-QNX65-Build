@@ -1,0 +1,75 @@
+name: R105.361 original authentication provider boundary (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105361-auth-provider-boundary.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  provider:
+    strategy:
+      fail-fast: false
+      matrix:
+        daemon: [wcpd, wcppaird]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      DAEMON: ${{ matrix.daemon }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Recover original pinned daemon
+        run: |
+          set -eux
+          git init donor
+          git -C donor remote add origin https://github.com/congobg/MHI2Q_WiFi_CarPlay
+          git -C donor fetch --depth 1 origin 223b42f90bf7c15fbbbef23259da36caa9bd4994
+          git -C donor checkout --detach FETCH_HEAD
+          python3 lab/mu1005_congo_final/original_daemon_stage.py donor/MHI2QC_3638/wcp.tar.gz stage "$DAEMON"
+      - name: Determine original provider boundary without opening device or running daemon
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          python3 - <<'PY' | tee evidence/provider.json
+          import os, re, subprocess, pathlib, json
+          name=os.environ["DAEMON"]
+          binary=pathlib.Path("stage")/name
+          def readelf(flag,path):
+              return subprocess.check_output(["readelf",flag,"-W",str(path)],text=True)
+          def symbols(path):
+              result=[]
+              for line in readelf("--dyn-syms",path).splitlines():
+                  fields=line.split()
+                  if len(fields)>=8 and fields[0].endswith(":") and fields[0][:-1].isdigit():
+                      result.append({"symbol":fields[7],"section":fields[6]})
+              return result
+          def base(x): return x.split("@",1)[0]
+          syms=symbols(binary)
+          wanted=re.compile(r"^(?:_?open(?:64)?|close|devctl(?:v)?|ioctl|dlopen|dlsym|APSMFiPlatform_.*|I2C.*|MFi.*)$",re.I)
+          imports=[x["symbol"] for x in syms if x["section"]=="UND" and wanted.fullmatch(base(x["symbol"]))]
+          rel=[l.strip() for l in readelf("-r",binary).splitlines() if any(re.search(r"\b"+re.escape(base(x))+r"\b",l) for x in imports)]
+          strings=[s.decode("ascii") for s in re.findall(rb"[ -~]{4,}",binary.read_bytes())]
+          diagnostics=sorted({s for s in strings if len(s)<180 and re.search(r"(?:i2c|mfi|auth chip|coprocessor|certificate|signature)",s,re.I) and re.search(r"(?:fail|error|missing|cannot|unable|not found|open|init)",s,re.I) and not re.search(r"fake|bypass|secret|private|password|key",s,re.I)})
+          stock_api=["APSMFiPlatform_CopyCertificate","APSMFiPlatform_CreateSignature"]
+          donorlib=pathlib.Path("stage/libairplay.so")
+          exports=[x["symbol"] for x in symbols(donorlib) if x["section"]!="UND" and base(x["symbol"]) in stock_api]
+          historical=pathlib.Path("integration/mu1005_donor_daemon/README_MFI_CN.md").read_text()
+          stock=pathlib.Path("project/source/src/cp_step04_stock_mfi.c").read_text()
+          assert all(x in stock for x in stock_api)
+          assert "/dev/i2c8" in historical
+          data={"daemon":name,"scope":"Read-only ELF provider boundary, not authentication or executable compatibility",
+                "direct_imports":imports,"provider_relocations":rel,
+                "i2c_device_literal":"/dev/i2c8" in strings,
+                "startup_diagnostic_candidates":diagnostics,
+                "donor_libairplay_provider_exports":exports,
+                "stock_owner_adapter_symbols":stock_api,
+                "direct_stock_api_imports":[x for x in imports if base(x) in stock_api],
+                "dynamic_lookup_candidates":[x for x in stock_api if x in strings],
+                "original_owner_binding_proven":False,"installable":False}
+          print(json.dumps(data,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R105361-${{ matrix.daemon }}-provider-boundary-NO-INSTALL
+          path: evidence/
