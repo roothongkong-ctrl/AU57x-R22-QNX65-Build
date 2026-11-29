@@ -19,7 +19,9 @@
 - R377 32dc58ba65725621e95ed1cd1d7447509f0f537f：新增 congo_owner_session.h / test_congo_owner_session.c，把type4请求及type2 DATA统一交给同一个序列化owner调度，分别绑定ACL generation和实际RF generation，真实link witness前不启用DATA；USB接管撤销同一会话软件队列，不强制释放native SDK；wrong-thread不修改状态。host/ARM fixture tests {"id":46325537115,"name":"R105.377 serialized Congo owner session (NO INSTALL)","status":"queued","conclusion":null}。未接入真实owner或socket，不能装车。
 - R377 run46325537115 主机141543328788、ARM141543329045 均SUCCESS，未实现实车首连。
 - R378 commit789f2c3bcfd3200b909956c8335bc491229cc788：固定原版二进制，仅定位 wcpd type1/type3 分支与 libbthook 原版RF callback/queue producer（符号候选，不假定地址），补齐连接成功和断开通知格式；{"id":46325985772,"name":"R105.378 Congo connection lifecycle frame evidence (NO INSTALL)","status":"queued","conclusion":null}。
-- 下一任务：检查R378日志，确认type1/3真实字段并接入现有RF ingress事件输出路径，完成实际原厂owner与daemon socket接线；DIO仍待真实接入。不要重复已通过的测试，不把静态证据或fixture当手机首连。
+- R378 run46325985772/job141544764872 SUCCESS，已读实际日志：wcpd type1分支0x109318保存连接ID、0x109388 out_bytes、0x1093c4 dio_ensure（session_running检查后）；type3分支清理状态。libbthook queue_push 0x168c 已证实头字段，但当前取得的主RF callback窗口未覆盖全部type1/type3生产者，AA callback不可代替CarPlay。DIO调用发生在type1处理路径，是否另有前置条件需读dio_ensure完整函数。
+- R379/R380 commit ada8f53f1d5a00228d773173ac925e430bf76f66 并行提交。R379一次提取主queue_push实际调用者与dio_ensure完整函数/调用者，确认连接通知和DIO启动条件；{"id":46326230760,"name":"R105.379 Congo lifecycle and DIO startup parallel evidence (NO INSTALL)","status":"queued","conclusion":null}。R380新增congo_tx.h/test_congo_tx.c，将原有IPC输出DATA映射到Congo连接ID、处理分段写入，只有整帧成功才提交原有credit计数，控制帧暂留待处理；{"id":46326230750,"name":"R105.380 outgoing DATA partial-write regression (NO INSTALL)","status":"queued","conclusion":null}。
+- 下一任务：读取R379/380实际结果；若失败先修复，再以证实的type1/type3生产参数完成生命周期发送与真正owner/socket接线；并行处理DIO真实接入。不能把静态证据或fixture当实车连接，不重建已通过的QNX缓存。
 - NO INSTALL，保留原厂有线及真实MFi；固件归档run45923122041 artifact15166526723有效至2026-12-27；完整qemu-mhi2仅辅助，MU1005未明确支持。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
