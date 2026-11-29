@@ -1,0 +1,52 @@
+name: CN skin R04 public HMI interface reference
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/mhi2-cn-skin-family-r04.yml']
+  push:
+    branches: [mhi2-cn-skin-family-research]
+    paths: ['.github/workflows/mhi2-cn-skin-family-r04.yml']
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Obtain upstream analysis tool and standalone public HMI reference
+        run: |
+          git clone --depth 1 https://github.com/tfourj/MIB2-Patcher.git upstream
+          curl -fL --max-time 180 'https://github.com/user-attachments/files/34573224/lsd_P3242_MU0679.zip' -o public-jxe.zip
+          mkdir report
+      - name: Verify public reference and compare relevant interface names
+        run: |
+          python - <<'PY'
+          import hashlib, json, pathlib, sys, zipfile
+          sys.path.insert(0,'upstream/tools/jxe')
+          from j9rom import RomImage
+          expected='1d8ce2f0b4590499f1289fb3c53dc13c566c25e55f7cb8a8cee427b36026957a'
+          with zipfile.ZipFile('public-jxe.zip') as z:
+              files=[f for f in z.infolist() if f.filename.lower().endswith('.jxe') and 0<f.file_size<100000000]
+              if len(files)!=1: raise ValueError('Expected one standalone JXE')
+              b=z.read(files[0])
+          if hashlib.sha256(b).hexdigest()!=expected: raise ValueError('Published checksum mismatch')
+          pathlib.Path('reference.jxe').write_bytes(b)
+          img=RomImage('reference.jxe')
+          classes=['de/audi/tghu/media/hmi/mibhigh3d/MediaScreenBag4','de/audi/tghu/hmi/view/ActionWidget','de/audi/tghu/hmi/view/IdleTimerWidget','de/audi/atip/hmi/event/TimerSyncer','de/audi/atip/timer/Timer','fi/hybrid/hwg/Bitmap']
+          results=[]
+          for n in classes:
+              row={'name':n,'present':img.has(n)}
+              if row['present']:
+                  c=img.get(n)
+                  row.update(superclass=c.super_name,methods=[{'name':m.name,'descriptor':m.sig} for m in c.methods()])
+              results.append(row)
+              print('CLASS',n,'PRESENT',row['present'],'METHODS',len(row.get('methods',[])))
+          r={'source':'https://github.com/chefranov/mhi2-au37x-carplay/issues/70','reference_train':'MHI2_ER_AU37x_P3242','source_sha256':expected,'classes':results,'cn_compatibility_verified':False,'install_authorized':False}
+          pathlib.Path('report/interface-reference.json').write_text(json.dumps(r,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: public-au37x-interface-reference
+          path: report/
+          retention-days: 14
