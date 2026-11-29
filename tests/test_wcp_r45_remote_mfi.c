@@ -82,11 +82,14 @@ static int unified_endpoint_owned(void*v,pid_t pid,uint32_t e,const MuCprxRemote
  (void)v;(void)pid;(void)e;(void)ep;return 0;
 }
 static int unified_ap_calls;
+static int unified_5_queries,unified_dual;
 static int unified_caps(void*v,enum cp_radio_band band){
- (void)v;return band==CP_RADIO_5||band==CP_RADIO_24;
+ (void)v;
+ if(band==CP_RADIO_5)unified_5_queries++;
+ return band==CP_RADIO_5||band==CP_RADIO_24;
 }
 static int unified_ap(void*v,uint32_t epoch,enum cp_radio_band band){
- struct original*o=v;assert(epoch==o->epoch&&band==CP_RADIO_5);
+ struct original*o=v;assert(epoch==o->epoch&&band==(unified_dual?CP_RADIO_5:CP_RADIO_24));
  ++unified_ap_calls;return 1;
 }
 static int unified_radio_wait(void*v,uint32_t epoch,enum cp_radio_band band){
@@ -187,7 +190,12 @@ static void reject_coalesced_unpaired(void){
  close(fd);
  puts("PASS coalesced unpaired CONNECT+DATA rejected before iAP2 dispatch");
 }
-int main(void){
+int main(int argc,char **argv){
+#ifdef MU_STOCK_COMBINED_TEST
+ unified_dual=argc==2&&!strcmp(argv[1],"--dual");
+#else
+ (void)argc;(void)argv;
+#endif
  reject_coalesced_unpaired();
  struct original o={0};
  struct cp_step04_session s={0};
@@ -218,6 +226,7 @@ int main(void){
  }
 #ifdef MU_STOCK_COMBINED_TEST
  struct cp_cloud_pipeline cloud;cp_cloud_init(&cloud);
+ if(unified_dual)assert(cp_cloud_prefer_stock_dual_band(&cloud)==CP_CLOUD_OK);
  struct cp_cloud_owner cloud_ops={
   .ctx=&o,.bt_alive=o_owner,.wired_idle=o_wired,.radio_capability=unified_caps,
   .ap_prepare=unified_ap,.ap_association=unified_radio_wait,.ap_disconnected=unified_radio_wait,
@@ -306,7 +315,7 @@ int main(void){
  MuSiDioCloud dio={.original={&o,unified_launch_admit,unified_launch_cleanup},
   .env=launch_env,.library="/tmp/libmu1005_review.so",.endpoint_owned=unified_endpoint_owned};
  assert(mu_si_dio_cloud_tick(&dio,&r,&w,&t,&ops,&ac,&cloud,&cloud_ops,NULL,NULL,123)==CP_CLOUD_RETRY);
- assert(cloud.started&&cloud.prefer_stock_dual_band&&cloud.require_live_ap_refresh);
+ assert(cloud.started&&cloud.prefer_stock_dual_band==(unified_dual?CP_CLOUD_STOCK_DUAL_BAND:CP_CLOUD_FIRST_CONNECT_24)&&cloud.require_live_ap_refresh);
  assert(mu_si_dio_cloud_tick(&dio,&r,&w,&t,&ops,&ac,&cloud,&cloud_ops,NULL,NULL,124)==CP_CLOUD_RETRY);
  assert(mu_si_dio_cloud_tick(&dio,&r,&w,&t,&ops,&ac,&cloud,&cloud_ops,NULL,NULL,125)==CP_CLOUD_RETRY);
  assert(!unified_launch_calls&&!dio.child.launch.attempted);
@@ -314,9 +323,13 @@ int main(void){
  assert(mu_si_dio_cloud_tick(&dio,&r,&w,&t,&ops,&ac,&cloud,&cloud_ops,&unrelated,"uap0",126)==CP_CLOUD_PROOF);
  assert(!unified_launch_calls&&!dio.child.launch.attempted);
  puts("R105303_NO_DIO_BEFORE_ASSOCIATION_OR_UNVERIFIED_ENDPOINT_PASS");
- assert(unified_ap_calls==1&&cloud.band==CP_RADIO_5&&!cloud.live_ap_config);
+ assert(unified_ap_calls==1&&cloud.band==(unified_dual?CP_RADIO_5:CP_RADIO_24)&&!cloud.live_ap_config);
+ assert(unified_dual?unified_5_queries>0:unified_5_queries==0);
+ if(!unified_dual){assert(cloud.radio.cap24&&!cloud.radio.cap5);
+  puts("R105353_DIRECT_FIRST24_NO_5GHZ_QUERY_OR_FALLBACK_PASS");
+ }
  assert(!cloud.remote_phase&&!cp_cloud_first_session_seen(&cloud));
- puts("R105299_REAL_TCP_TO_STOCK_DUAL_BAND_OWNER_ROUTE_FIXTURE_PASS");
+ if(unified_dual)puts("R105299_REAL_TCP_TO_STOCK_DUAL_BAND_OWNER_ROUTE_FIXTURE_PASS");
 #else
  assert(cp_wcp_r45_bootstrap_tick(&r,&w,&t,&ops,&ac,123)==CP_WCP_OK);
 #endif

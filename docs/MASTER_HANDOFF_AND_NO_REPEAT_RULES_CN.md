@@ -6,9 +6,9 @@
 状态：**SOURCE REVIEW ONLY / NO INSTALL / NOT VEHICLE VERIFIED**
 
 ## 最新接续快照（2026-11-29，覆盖旧版下一任务）
-- R105.351 `8b69a04df7a62f18715cb57259f1a10d22bd60a3` [run46226572687](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46226572687) 两项 SUCCESS（141232863559/141232863760），DIRECT 原厂 BT 工作线程与 DIO 组合已过。仍不是无线实车连接。
-- R105.352 [一次只读采集](../lab/mu1005_direct_observe/README_CN.md)：复用旧原厂 observer、radio probe、runtime probe，合并一个 SD 包，定向补原厂 BT 实际对象、MFi 库映射进程、认证 FD 路径及 AP 驱动信道/接口旗标。仅缺失运行证据，不重新扫描固件、不改系统、不重启。使用现有 SDK 缓存编译两个小 helper，仅打包验收，尚待结果。
-- 下一任务：若已有 R222 报告先读，不重复索取 R106/固件。需要实际运行证据，禁止以 fixture 代替；只读结果也不等于生命周期授权。保留 DIRECT 首连和有线/MFi。NO INSTALL。
+- R105.352 `d09ff0ffba826f5f3a870c22f52d3ebb0bebbcbd` run46229002651 成功，但用户要求先复用上次采集。原始 001(8).zip SHA cdb2617784d871aa561938ca11e83e346abfa54c0fa18c7a8cf48b9a1f817b63，和 R106 已有包一致。OSAPI、DIO libairplay/libiap2client、2.4GHz association 已有证据；RESULT 明确 IAP2_OEM_OWNER_VERIFIED=no / MFI_PROVEN=no / WIRELESS_CARPLAY_PROVEN=no。暂不重复上车采集。
+- R105.353 [说明](../lab/mu1005_route4_5/R105353_CN.md)：修复 R45 强制5GHz优先；首连默认仅2.4GHz，保留显式双频，真实 AP 与 MFi 校验不变。主机双模式和 QNX 原厂 DIO 统一重链接待验收。
+- 7步主线第1步未闭环：复用实际原厂 BT OSAPI 与 LuKa 广告注册思路，完成真实运行入口和手机发现；不重复固件/旧报告/5GHz探测。仍不能安装。随后 MFi→2.4GHz→DIO→画面→双频/重连→SD安装。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
 

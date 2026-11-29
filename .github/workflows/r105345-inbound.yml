@@ -1,8 +1,8 @@
-name: R105.345 phone initiated RFCOMM without client SDP (NO INSTALL)
+name: R105.353 original BT first-connect 2.4 GHz only (NO INSTALL)
 on:
   push:
     branches: [mu1005-si-cprx-real-review]
-    paths: ['.github/workflows/r105345-inbound.yml','project/source/src/cp_wcp_autoconnect.*','project/source/src/cp_wcp_r45_remote.*','tests/test_wcp_autoconnect.c','tests/test_wcp_r45_remote*.c']
+    paths: ['.github/workflows/r105345-inbound.yml','project/source/src/cp_wcp_autoconnect.*','project/source/src/cp_wcp_r45_remote.*','project/source/src/cp_wcp_r45_cloud.*','project/source/src/cp_cloud_pipeline.*','tests/test_wcp_autoconnect.c','tests/test_wcp_r45_remote*.c']
   workflow_dispatch:
 permissions:
   contents: read
@@ -23,7 +23,9 @@ jobs:
           b=project/source/legacy_mu1005/bluetooth
           cc -std=gnu99 -O1 -g -Wall -Wextra -Werror -DMU_STOCK_COMBINED_TEST -rdynamic -I"$s" -I"$a" -I"$b" tests/test_wcp_r45_remote_mfi.c "$s"/{cp_wcp_r45_cloud,cp_wcp_r45_remote,cp_wcp_handoff,cp_cloud_pipeline,cp_wcp_autoconnect,cp_radio_policy,cp_session_handoff,cp_step04_socket_io,cp_step04_tcp_bridge,cp_step04_session,cp_step04_link,cp_step04_iap2_auth,cp_step04_stock_mfi,cp_wireless,cp_oem_boundary,cp_csm,cp_event}.c "$a"/{mu1005_r34_ap_server,native_exports,cprx_service,semantic}.c "$b/mu1005_rf_ingress.c" lab/mu1005_si_dio_owner/{si_dio_owner,si_dio_cloud}.c lab/mu1005_dio_launch/dio_launch.c -ldl -o output/stock-unified
           output/stock-unified | tee output/host.log
-          grep -Fx R105299_REAL_TCP_TO_STOCK_DUAL_BAND_OWNER_ROUTE_FIXTURE_PASS output/host.log
+          grep -Fx R105353_DIRECT_FIRST24_NO_5GHZ_QUERY_OR_FALLBACK_PASS output/host.log
+          output/stock-unified --dual | tee output/dual.log
+          grep -Fx R105299_REAL_TCP_TO_STOCK_DUAL_BAND_OWNER_ROUTE_FIXTURE_PASS output/dual.log
           grep -Fx R105303_NO_DIO_BEFORE_ASSOCIATION_OR_UNVERIFIED_ENDPOINT_PASS output/host.log
   native-integrated:
     runs-on: ubuntu-24.04
@@ -48,8 +50,14 @@ jobs:
             grep -F cp_wcp_r45_cloud_tick output/elf.txt
             grep -F mu_si_dio_cloud_tick output/elf.txt
             grep -F mu_dio_launch_wireless output/elf.txt
+            grep -F cp_cloud_first_connect_24 output/elf.txt
+            l=lab/mu1005_dio_route
+            d=lab/mu1005_si_dio_owner
+            "$C" -std=gnu99 -D_QNX_SOURCE -O2 -Wall -Wextra -Werror -fPIC -shared -Wl,--no-undefined -Wl,--hash-style=sysv -I"$s" -I"$a" -I"$b" -I"$d" -I"$l" -Ilab/mu1005_auto_routes -Ilab/mu1005_multiroute "$l/dio_route.c" -Loutput -lmu1005_stock_unified_review -lsocket -lc -o output/libmu1005_dio_route_review.so
+            arm-unknown-nto-qnx6.5.0eabi-readelf -h -dW output/libmu1005_dio_route_review.so > output/dio-elf.txt
+            grep -F libmu1005_stock_unified_review.so output/dio-elf.txt
           '
       - uses: actions/upload-artifact@v4
         with:
-          name: R105345-inbound-stock-DIO-ARM-NO-INSTALL
+          name: R105353-FIRST24-DIRECT-DIO-ARM-NO-INSTALL
           path: output/

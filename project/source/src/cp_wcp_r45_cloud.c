@@ -25,7 +25,14 @@ int cp_wcp_r45_cloud_tick(struct cp_wcp_r45_remote*r,struct cp_s4_socket_io*w,
  }
  if(!p->started){
   if(!w->attached||w->bridge!=t)return CP_CLOUD_PROOF;
-  if(cp_cloud_prefer_stock_dual_band(p)!=CP_CLOUD_OK)return CP_CLOUD_ORDER;
+  /* Default to the known R106 2.4 GHz path; only an explicit pre-start
+   * caller opt-in restores the later dual-band policy. Do not reset live
+   * AP configuration on every Bluetooth polling tick. */
+  if(!p->prefer_stock_dual_band){
+   if(cp_cloud_first_connect_24(p)!=CP_CLOUD_OK)return CP_CLOUD_ORDER;
+  }else if((p->prefer_stock_dual_band!=CP_CLOUD_FIRST_CONNECT_24&&
+            p->prefer_stock_dual_band!=CP_CLOUD_STOCK_DUAL_BAND)||
+           !p->require_live_ap_refresh)return CP_CLOUD_ORDER;
   int rc=cp_wcp_r45_bootstrap_tick(r,w,t,o,a,now);
   if(rc==CP_WCP_WAIT)return CP_CLOUD_RETRY;
   if(rc!=CP_WCP_OK)return CP_CLOUD_PROOF;

@@ -374,7 +374,11 @@ int cp_cloud_confirm_bootstrap_auth(struct cp_cloud_pipeline *s){
     s->bootstrap->link.generation!=s->bt_generation||
     !cp_s4_authenticated(s->bootstrap))return CP_CLOUD_PROOF;
  cap24=s->owner.radio_capability(s->owner.ctx,CP_RADIO_24)==1;
- cap5=s->owner.radio_capability(s->owner.ctx,CP_RADIO_5)==1;
+ /* R106 demonstrates 2.4 GHz AP association, not 5 GHz capability.
+  * A first-connect trial must not query or attempt the unverified band. */
+ if(s->prefer_stock_dual_band==CP_CLOUD_FIRST_CONNECT_24){
+  cap5=0;preferred=CP_RADIO_24;
+ }else cap5=s->owner.radio_capability(s->owner.ctx,CP_RADIO_5)==1;
  /* A bound first-connect AP configuration chooses the preferred band.
   * Unbound legacy radio policy keeps its original 5 GHz default. */
  if(!s->prefer_stock_dual_band&&s->bootstrap->wireless_bound&&s->bootstrap->wireless.session){
@@ -395,7 +399,12 @@ int cp_cloud_require_live_ap_refresh(struct cp_cloud_pipeline *s){
 }
 int cp_cloud_prefer_stock_dual_band(struct cp_cloud_pipeline *s){
  int r=cp_cloud_require_live_ap_refresh(s);
- if(r==CP_CLOUD_OK)s->prefer_stock_dual_band=1;
+ if(r==CP_CLOUD_OK)s->prefer_stock_dual_band=CP_CLOUD_STOCK_DUAL_BAND;
+ return r;
+}
+int cp_cloud_first_connect_24(struct cp_cloud_pipeline *s){
+ int r=cp_cloud_require_live_ap_refresh(s);
+ if(r==CP_CLOUD_OK)s->prefer_stock_dual_band=CP_CLOUD_FIRST_CONNECT_24;
  return r;
 }
 int cp_cloud_radio_start(struct cp_cloud_pipeline *s){
