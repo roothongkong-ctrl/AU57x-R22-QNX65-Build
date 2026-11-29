@@ -31,3 +31,10 @@ int mu_stock_iap2_open(void*v,uint32_t gen){
   * verify the actual device and descriptor before issuing native request. */
  return mu1005_rf_client_open(&s->rf,r.handler,r.peer,r.descriptor,r.scn,r.profile);
 }
+
+int mu_stock_iap2_open_peer(MuStockIap2*s,uint32_t gen,const uint8_t peer[6]){
+ MuStockIap2Request r;
+ if(!peer||!mu_stock_iap2_request_snapshot(s,gen,&r)||memcmp(peer,r.peer,6)||
+    s->wired_idle(s->ctx)!=1)return CP_WCP_OPEN_REJECTED;
+ return mu1005_rf_client_open(&s->rf,r.handler,r.peer,r.descriptor,r.scn,r.profile);
+}
