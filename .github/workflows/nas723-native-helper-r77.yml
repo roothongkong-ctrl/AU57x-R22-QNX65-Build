@@ -1,0 +1,153 @@
+name: NAS 3.723 R77 native migration helper and drive material review (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/nas723-native-helper-r77.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        image: [app70]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 86baa108ec490e0863f49bf15eb7a8b95cbb311d
+          sparse-checkout: tools
+          persist-credentials: false
+      - name: Reuse retained firmware artifact
+        run: |
+          mkdir -p firmware report
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          test -s firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          7z t firmware/*.7z > /dev/null
+      - name: Prepare previously used read-only extraction tools
+        run: |
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv /tmp/extract-venv
+          /tmp/extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+          git clone --depth 1 https://github.com/tfourj/MIB2-Patcher.git jxe-tools
+      - name: Extract the selected stock image in runner temporary storage
+        run: |
+          set -euo pipefail
+          src=firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          if [ "$IMAGE" = app70 ]; then
+            python3 tools/mu1005_extract_app70.py "$src" "$RUNNER_TEMP/app70/app.img"
+            /tmp/extract-venv/bin/python extractor/tools/extract_firmware.py --source "$RUNNER_TEMP/app70/app.img" --output "$RUNNER_TEMP/hmi-tree" --variant 70 --qnxmount-root "$PWD/qnxmount" >/dev/null
+          else
+            /tmp/extract-venv/bin/python tools/mu1005_extract_stage2.py "$src" "$RUNNER_TEMP/hmi-tree" --toolkit extractor --qnxmount qnxmount --report "$RUNNER_TEMP/stage2-summary.json"
+          fi
+      - name: Verify only new migration helper on real firmware and review alternative drive material
+        run: |
+          set -euo pipefail
+          git fetch --depth 1 origin 6c9caaa91fb5210180515357d1669f994992a226
+          mkdir -p "$RUNNER_TEMP/r77/classes" "$RUNNER_TEMP/r77/old" "$RUNNER_TEMP/prior61" "$RUNNER_TEMP/prior75" "$RUNNER_TEMP/prior76"
+          for f in LegacySha256R63 KzbNativeMigrationR77; do
+            git show 6c9caaa91fb5210180515357d1669f994992a226:lab/nas723_delta/$f.java > "$RUNNER_TEMP/r77/$f.java"
+          done
+          javac --release 8 -d "$RUNNER_TEMP/r77/classes" "$RUNNER_TEMP/r77/"*.java
+          gh run download 46355953112 --repo "$GITHUB_REPOSITORY" --name nas723-r61-icon-merge --dir "$RUNNER_TEMP/prior61"
+          gh run download 46367704695 --repo "$GITHUB_REPOSITORY" --name nas723-r75-native-delta --dir "$RUNNER_TEMP/prior75"
+          gh run download 46368536368 --repo "$GITHUB_REPOSITORY" --name nas723-r76-migration-review --dir "$RUNNER_TEMP/prior76"
+          git init upstream
+          git -C upstream remote add origin https://github.com/Toprr/audi-a6-a7-c7-mib2-high-diy-info-database-carplay-cockpit-overlay-vehicle-data-3d-car-model-kzb-mods.git
+          git -C upstream fetch --depth 1 origin 9585ea88907411958a58ebb01e89b3c452abc73c
+          git -C upstream checkout --detach FETCH_HEAD
+          KZB=$(find "$RUNNER_TEMP/hmi-tree/filesystems" -name content.kzb -type f -print -quit)
+          export KZB
+          python3 upstream/tools/kzb/kzb_dir.py "$KZB" "$RUNNER_TEMP/kzb-dir.json"
+          python3 - <<'PY'
+          import os,pathlib,json,hashlib,struct,sys,collections
+          sys.path.insert(0,'upstream/tools/kzb')
+          import kzbmesh
+          root=pathlib.Path(os.environ['RUNNER_TEMP']);p=root/'r77'
+          d=pathlib.Path(os.environ['KZB']).read_bytes();sha=lambda b:hashlib.sha256(b).hexdigest()
+          m=json.loads((root/'prior76/r76-migration-manifest.json').read_text())
+          assert sha(d)==m['stock_sha256'] and len(m['ranges'])==19
+          live=bytearray(d);lines=[m['native_candidate_sha256']]
+          for x in m['ranges']:
+              a=x['offset'];n=x['length'];name=pathlib.Path(x['path']).name+'.slot'
+              old=d[a:a+n];assert sha(old)==x['stock_sha256']
+              lines.append(f"{a} {n} {x['stock_sha256']} {x['target_sha256']} {name}")
+              if name=='MIB1_WizardRing.png.slot':continue
+              (p/'old'/name).write_bytes(old)
+              new=(root/'prior61'/name).read_bytes();assert len(new)==n
+              live[a:a+n]=new
+          assert sha(live)==m['r71_sha256']
+          (p/'old/complete').write_bytes(bytes([66]));(p/'live').write_bytes(live)
+          (p/'manifest').write_text('\n'.join(lines)+'\n');(p/'want').write_text(m['native_candidate_sha256'])
+          # R76 found mesh 698 already has one consumer. Inspect exact reference chain only.
+          es=json.loads((root/'kzb-dir.json').read_text())['files'];ix={i+1:e for i,e in enumerate(es)}
+          ordered=sorted(es,key=lambda e:e['off']);bound={a['off']:b['off'] for a,b in zip(ordered,ordered[1:])};bound[ordered[-1]['off']]=len(d)
+          def blob(e):
+              o=e['off'];n=struct.unpack_from('<I',d,o)[0];end=o+4+n+e['size'];assert n<=65536 and end<=bound[o];return d[o:end]
+          def payload(e):
+              b=blob(e);return b[4+struct.unpack_from('<I',b)[0]:]
+          refs=collections.defaultdict(list)
+          for i,e in ix.items():
+              if e['type']!=120:continue
+              try:q=payload(e);j=struct.unpack_from('<I',q,len(q)-4)[0]
+              except Exception:continue
+              refs[j].append(e['path'])
+          rows=[]
+          for i in (580,698):
+              e=ix[i];b=blob(e);v=kzbmesh.parse_auto(b,e['off']);assert kzbmesh.build(v,v['ref'])==b
+              mats=[]
+              for mat in [s['mat'] for s in v['subs']]:
+                  me=ix[mat];q=payload(me);textures=[]
+                  if len(q)>=28:
+                      ti=struct.unpack_from('<I',q,24)[0]
+                      if ti in ix and ix[ti]['type']==2020:
+                          te=ix[ti];t=payload(te);image=struct.unpack_from('<I',t,20)[0] if len(t)>=24 else 0
+                          textures.append(dict(index=ti,path=te['path'],image=ix[image]['path'] if image in ix and ix[image]['type']==10 else None))
+                  mats.append(dict(index=mat,path=me['path'],texture_candidates=textures))
+              rows.append(dict(mesh=i,path=e['path'],consumers=refs[i],materials=mats))
+          pathlib.Path('report/r77-drive-materials.json').write_text(json.dumps(dict(rows=rows,scope='read only; shared or occupied resources not modified'),indent=2))
+          for x in rows: print('R77_DRIVE_MATERIAL',json.dumps(x,ensure_ascii=True))
+          PY
+          p="$RUNNER_TEMP/r77"
+          want=$(cat "$p/want")
+          native="$RUNNER_TEMP/prior75/main-native.png.slot"
+          # Only test new legacy-compatible Java helper; no older installer or asset tests.
+          python3 - "$p/classes" <<'PY'
+          import pathlib,sys
+          for f in pathlib.Path(sys.argv[1]).glob('*.class'):
+              b=bytearray(f.read_bytes());b[6:8]=bytes([0,46]);f.write_bytes(b)
+          PY
+          run(){ java -Xverify:all -cp "$p/classes" KzbNativeMigrationR77 "$@"; }
+          run backup "$p/live" "$p/supp" "$p/manifest" "$p/old" "$p/supp" "$native" "$want"
+          run upgrade "$p/live" "$p/target" "$p/manifest" "$p/old" "$p/supp" "$native" "$want"
+          run restore "$p/target" "$p/restored" "$p/manifest" "$p/old" "$p/supp" "$native" "$want"
+          cmp "$KZB" "$p/restored"
+          cp -a "$p/supp" "$p/bad"
+          printf x > "$p/bad/MIB1_WizardRing.png.slot"
+          if run restore "$p/target" "$p/refused" "$p/manifest" "$p/old" "$p/bad" "$native" "$want"; then exit 1; fi
+          test ! -e "$p/refused"
+          if run upgrade "$p/live" "$p/target" "$p/manifest" "$p/old" "$p/supp" "$native" "$want"; then exit 1; fi
+          test "$(sha256sum "$p/target" | cut -d' ' -f1)" = "$want"
+          echo R77_CORRUPT_SUPPLEMENT_AND_OVERWRITE_REFUSED
+          printf '%s\n' 'R77 host Java migration and exact factory stage passed; real J9, hook integration and rendering remain unverified.' > report/r77-summary.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nas723-r77-review
+          path: report/
+          if-no-files-found: error
+          retention-days: 14
