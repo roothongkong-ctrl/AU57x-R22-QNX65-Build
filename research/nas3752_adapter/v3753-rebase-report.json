@@ -1,0 +1,29 @@
+{
+  "source_spk_sha256": "3be6ecf62ea4f8689aeca9050b380ad29aa06970cbce29da05e40efb89923728",
+  "version": "3.753",
+  "comparison": {
+    "outer_files": 51,
+    "outer_changed": [
+      "INFO"
+    ],
+    "inner_old": 398,
+    "inner_new": 400,
+    "added": [
+      "app/features/website_backup_crypto.cjs",
+      "app/features/website_full_backup.py"
+    ],
+    "changed": 13,
+    "removed": 0,
+    "audi_named_files_changed": 0
+  },
+  "local_rebase_checks": {
+    "passed": 20,
+    "workers": 20,
+    "real_r85_pngs": 4,
+    "review_mh_bytes": 485050,
+    "review_hf_bytes": 20313
+  },
+  "runtime_verified": false,
+  "production_changed": false,
+  "notes": "Actual v3.753 uploaded SPK extracted to separate review directory. Reused unregistered adapter and pinned local review templates. Full MIB2 generator not run (external asset bundle unavailable); host review only. No installable package or SPK emitted."
+}
