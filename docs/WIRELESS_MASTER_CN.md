@@ -1,6 +1,6 @@
 # AU57x 无线 CarPlay｜统一研发主入口
 
-用户已批准统一方案；基线：R454 实际日志已验收。当前状态：研发中 / NO INSTALL / 无线首连未完成。**剩余3项研发；实车验收由用户自行完成，不计入研发。**。
+用户已批准统一方案；基线：R454 实际日志已验收。当前状态：研发中 / NO INSTALL / 无线首连未完成。**剩余3项研发；实车验收由用户自行完成，不计入研发。**
 
 ## 目标与边界
 2017 Audi A6L C7 / MHI2_CN_AU57x_K1006_2 / MU1005 / QNX 6.5 ARMv7。纯软件、原厂有线优先、保留真实 MFi，不动仪表投屏、壁纸及 SIM 项目。无 SSH，最终使用独立 SD 卡、绿屏手动试运行，停车验证并可恢复。先手动无线首连，自动连接与重连后续完善。
@@ -34,6 +34,11 @@ C 备用：Congo / LuKa 可移植组件；复用现有实现及上游许可，�
 
 ## R462 实际 QNX 虚拟手机测试
 [两项实际运行](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46464248618)均通过：真实 QNX ARM 两进程以 loopback TCP 完成 iAP2、识别、模拟认证、5703/4301 及 ACK。真实物理蓝牙、MFi 芯片、媒体与原厂 owner 仍未接通。R463 新增实际接收器的只读 OPTIONS /info 请求，不重复启动协议测试。最多20个独立任务，不要求凑满。
+
+## R465/R466 最新验收
+- [R465](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46466685591) 四项独立模拟手机安全场景通过；原厂硬件仍未接通。
+- [R466](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46468089147) 原有只读观察器 ARM 编译、六项主机脚本检查、SD ZIP 校验通过；[只读检查包](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46468089147/artifacts/15400893778)，未上车执行，不是安装包。
+- 优先复用旧 R417_RESULT.txt；没有旧报告且用户愿意时，仅停车用绿屏手动执行一次 R466，回传 R466-result.txt。只读快照不是 owner 授权，可能仍需新接口证据。没有新增证据则标注阻塞，不再凑版本或重复模拟测试。
 
 ## 研发规则
 每轮先看账本、实际日志和已有代码，再做实际接入。最多20个独立云端任务，不为凑数重复测试。版本号仅用于追踪，不代替实际进度。区分静态、编译、隔离 QNX、真实手机及车辆证据；禁止把云端 success 当实车成功。保留真实认证、兼容检查、有线优先、可恢复；不把 NO INSTALL 产物当装车包。固件原始文件及凭据不新增到公开 Git 树，已有归档只引用。

@@ -58,8 +58,8 @@
   ],
   "first_connection": "manual",
   "history_preserved": true,
-  "latest_review": "R466 SD-only observation wrapper and build submitted; R465 four cases passed",
-  "next_action": "Use existing R417 report first; if genuinely absent, optional manual parked read-only R466 observation. No simulated owner substituted; full installation remains blocked.",
+  "latest_review": "R466 read-only SD package verified, no live evidence yet",
+  "next_action": "Blocked on new actual owner evidence. Prefer existing R417_RESULT.txt; otherwise optional parked green-menu R466 report or supported upstream MU1005 component. No repeat cloud fixtures or unsafe install.",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
     "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
@@ -219,7 +219,18 @@
     }
   },
   "observation": {
-    "r466": "SUBMITTED_PENDING",
+    "r466": {
+      "run": 46468089147,
+      "jobs": [
+        142022208179,
+        142022208548
+      ],
+      "status": "CLOUD_BUILD_AND_SIX_HOST_CHECKS_PASS",
+      "artifact": 15400893778,
+      "zip_sha256": "22ea347e17336248fcf9f688288b708ac90f912daca07f1de20f526f4d46aa1e",
+      "vehicle_executed": false,
+      "owner_authorized": false
+    },
     "scope": "existing bounded read-only observer, manual SD GEM adapter; not install; no real owner authorization; prefer previous R417 report"
   }
 }
