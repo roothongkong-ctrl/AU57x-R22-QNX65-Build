@@ -58,8 +58,8 @@
   ],
   "first_connection": "manual",
   "history_preserved": true,
-  "latest_review": "R488 all 13 jobs success. R489 upstream check: five reference repositories unchanged; searched public issues for MU1005/AU57x/K1006; no compatible native provider found; no repeated tests started.",
-  "next_action": "Actual OEM BluetoothServices owner, mapping, serialized caller/lifecycle and genuine same-session MFi are still missing. Supported same-model provider or runtime evidence is needed for integration. No automatic repeat of already successful software tests; no install-ready artifact.",
+  "latest_review": "R490 new USB-assisted pairing route submitted; existing OEM driver contains transport ID and Wi-Fi config logic, full USB-to-wireless pairing support not established.",
+  "next_action": "Review actual R490 USB-assisted pairing findings before deciding whether the original USB pairing handoff can be reused; no copying old session credentials or claiming wireless authentication.",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
     "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
@@ -522,6 +522,10 @@
           "name": "unified-upstream-graft-evidence"
         }
       ]
+    },
+    "r490": {
+      "status": "SUBMITTED",
+      "scope": "New specific USB-assisted first wireless pairing audit of exact retained OEM archive: pinned USB iAP2 driver, stock AirPlay receiver, SI/DIO controller, actual extracted configuration and transport inventory. Four independent local parallel lanes, one shared archive download/extraction. No raw OEM bytes or pairing records exported; static leads do not establish native wireless support."
     }
   },
   "development_substeps": {
