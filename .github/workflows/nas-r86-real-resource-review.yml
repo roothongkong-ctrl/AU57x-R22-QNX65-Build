@@ -1,0 +1,206 @@
+name: NAS R86 real firmware dynamic background review (NO INSTALL)
+on:
+  push:
+    branches: [nas-r86-cloud-review]
+    paths: ['.github/workflows/nas-r86-real-resource-review.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        image: [app70]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 86baa108ec490e0863f49bf15eb7a8b95cbb311d
+          sparse-checkout: tools
+          persist-credentials: false
+      - name: Reuse retained firmware artifact
+        run: |
+          mkdir -p firmware report
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          test -s firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          7z t firmware/*.7z > /dev/null
+      - name: Prepare previously used read-only extraction tools
+        run: |
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv /tmp/extract-venv
+          /tmp/extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+          git clone --depth 1 https://github.com/tfourj/MIB2-Patcher.git jxe-tools
+      - name: Extract the selected stock image in runner temporary storage
+        run: |
+          set -euo pipefail
+          src=firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          if [ "$IMAGE" = app70 ]; then
+            python3 tools/mu1005_extract_app70.py "$src" "$RUNNER_TEMP/app70/app.img"
+            /tmp/extract-venv/bin/python extractor/tools/extract_firmware.py --source "$RUNNER_TEMP/app70/app.img" --output "$RUNNER_TEMP/hmi-tree" --variant 70 --qnxmount-root "$PWD/qnxmount" >/dev/null
+          else
+            /tmp/extract-venv/bin/python tools/mu1005_extract_stage2.py "$src" "$RUNNER_TEMP/hmi-tree" --toolkit extractor --qnxmount qnxmount --report "$RUNNER_TEMP/stage2-summary.json"
+          fi
+      - name: Reconstruct previously verified resource and exercise new dynamic background algorithm
+        run: |
+          set -euo pipefail
+          KZB=$(find "$RUNNER_TEMP/hmi-tree/filesystems" -name content.kzb -type f -print -quit)
+          export KZB
+          test -n "$KZB"
+          gh run download 46355953112 --repo "$GITHUB_REPOSITORY" --name nas723-r61-icon-merge --dir "$RUNNER_TEMP/prior61"
+          gh run download 46367704695 --repo "$GITHUB_REPOSITORY" --name nas723-r75-native-delta --dir "$RUNNER_TEMP/prior75"
+          gh run download 46377292243 --repo "$GITHUB_REPOSITORY" --name nas723-r83-visual-proof --dir "$RUNNER_TEMP/prior83"
+          gh run download 46380357244 --repo "$GITHUB_REPOSITORY" --name nas723-r83-nav-alpha --dir "$RUNNER_TEMP/priornav"
+          mkdir -p "$RUNNER_TEMP/r86test"
+          python3 - <<'PY'
+          import os,pathlib,hashlib,struct,json,zlib
+          root=pathlib.Path(os.environ['RUNNER_TEMP']);p=root/'r86test';d=pathlib.Path(os.environ['KZB']).read_bytes()
+          sha=lambda b:hashlib.sha256(b).hexdigest()
+          assert len(d)==53119874 and sha(d)=='c5206df5814e48e5f521203ac18cc72ed136afaa06f7fef8f285e64a42a2111e'
+          live=bytearray(d);ranges=[]
+          for x in json.loads((root/'prior61/result.json').read_text())['ranges']:
+              name=pathlib.Path(x['path']).name+'.slot';o=x['offset'];n=x['length'];b=(root/'prior61'/name).read_bytes();assert len(b)==n;live[o:o+n]=b;ranges.append((o,n,name))
+          o=50959604;n=22989;live[o:o+n]=(root/'prior75/main-native.png.slot').read_bytes();ranges.append((o,n,'main'))
+          assert sha(live)=='320631c09b5bbc68d1f4909cde9823e028e4597e3ff65bbbbed133ae619abc35'
+          for o,n,name in ranges:
+              if name in ('d4_wizard_maingroups_nav_enabled.png.slot','d4_wizard_maingroups_media_enabled.png.slot'):
+                  b=(root/'prior83'/name).read_bytes();assert len(b)==n;live[o:o+n]=b
+          b=(root/'priornav/wizard_maingroups_nav_enabled_JP.png.slot').read_bytes()
+          assert len(b)==6319 and sha(b)=='e552f7f59e9ab3671cc04fe388adf8b400aa155b5e46f7eee0a902f08783ef3f'
+          live[42679000:42685319]=b;ranges.append((42679000,6319,'navjp'))
+          # Use a generated RGB preset, not the unavailable final R84/R85 PNG.
+          def png(rgb):
+              def chunk(t,b):return struct.pack('>I',len(b))+t+b+struct.pack('>I',zlib.crc32(t+b)&0xffffffff)
+              return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',800,480,8,2,0,0,0))+chunk(b'IDAT',zlib.compress((b'\0'+bytes(rgb)*800)*480))+chunk(b'IEND',b'')
+          preset=png((25,25,25));red=png((120,0,0));blue=png((0,0,120))
+          def rebuild(prefix,img):
+              a=bytearray(prefix);assert len(a)==53119874
+              struct.pack_into('>I',a,4,53119880+len(img));struct.pack_into('>II',a,232852,53119876,len(img));return bytes(a)+b'\0'*6+img
+          base=rebuild(live,preset)
+          for name,b in [('base.kzb',base),('preset.png',preset),('red.png',red),('blue.png',blue)]:(p/name).write_bytes(b)
+          bad=bytearray(base);bad[1000000]^=1;(p/'bad.kzb').write_bytes(bad)
+          # Verify independently that every byte can return to exact stock.
+          reverse=bytearray(base[:len(d)])
+          for o,n,name in ranges:reverse[o:o+n]=d[o:o+n]
+          reverse[4:8]=d[4:8];reverse[232852:232860]=d[232852:232860]
+          assert reverse==d
+          print('R86_REAL_PREFIX_AND_EXACT_STOCK_REVERSE_OK',sha(d),sha(base))
+          PY
+          cd "$RUNNER_TEMP/r86test"
+          git -C "$GITHUB_WORKSPACE" fetch --depth 1 origin 213d879d42fb1212a696edeae39fb91db88db290
+          git -C "$GITHUB_WORKSPACE" show 213d879d42fb1212a696edeae39fb91db88db290:lab/nas723_delta/LegacySha256R63.java > LegacySha256R63.java
+          cat > KzbCustomR86.java <<'JAVA'
+          import java.io.*;
+          import java.util.zip.CRC32;
+
+          /** Stage-only helper: does not rename or alter live files. */
+          public final class KzbCustomR86 {
+              static final int BASE=53119874, DATA=53119876, PNG=53119880, ENTRY=232852, MAX=1000000;
+              static final String DEFAULT="c2239bd778d8b02d85289ebad721710be20852287b297e4f82fbd1877a8475a6";
+              static final String DEFAULT_PNG="bfca9294407cf6065b3ce2e080c6038b8d9b4c4bb084a41209187a3a77726f57";
+              static void require(boolean ok,String why) throws IOException {if(!ok)throw new IOException(why);}
+              static int word(byte[] a,int n){return ((a[n]&255)<<24)|((a[n+1]&255)<<16)|((a[n+2]&255)<<8)|(a[n+3]&255);}
+              static void put(byte[] a,int n,int v){a[n]=(byte)(v>>>24);a[n+1]=(byte)(v>>>16);a[n+2]=(byte)(v>>>8);a[n+3]=(byte)v;}
+              static byte[] read(File f) throws IOException {require(f.isFile()&&f.length()>0&&f.length()<=MAX,"invalid PNG file");byte[] b=new byte[(int)f.length()];DataInputStream in=new DataInputStream(new FileInputStream(f));try{in.readFully(b);require(in.read()==-1,"PNG changed");}finally{in.close();}return b;}
+              static void validate(byte[] b) throws IOException {
+                  require(b.length>=45&&b.length<=MAX&&word(b,0)==0x89504e47&&word(b,4)==0x0d0a1a0a,"PNG signature");
+                  int p=8,state=0; boolean end=false;
+                  while(p<=b.length-12){int n=word(b,p),t=word(b,p+4);require(n>=0&&n<=b.length-p-12,"PNG chunk length");CRC32 crc=new CRC32();crc.update(b,p+4,n+4);require((int)crc.getValue()==word(b,p+8+n),"PNG CRC");
+                      if(t==0x49484452){require(state==0&&n==13&&word(b,p+8)==800&&word(b,p+12)==480&&b[p+16]==8&&b[p+17]==2&&b[p+18]==0&&b[p+19]==0&&b[p+20]==0,"PNG format");state=1;}
+                      else if(t==0x49444154){require(state==1||state==2,"PNG IDAT order");state=2;}
+                      else if(t==0x49454e44){require(state==2&&n==0&&p+12==b.length,"PNG end");end=true;break;}
+                      else throw new IOException("PNG unsupported chunk");p+=12+n;
+                  }require(end,"PNG missing end");
+              }
+              static void canonical(File src,byte[] preset,String expected,File dst,byte[] target) throws IOException {
+                  require(src.isFile()&&src.length()>PNG&&src.length()<=PNG+MAX,"unsupported KZB length");
+                  int len=(int)src.length(), n=len-PNG;
+                  boolean created=false, success=false;
+                  RandomAccessFile in=new RandomAccessFile(src,"r");FileOutputStream out=null;
+                  try {
+                      in.seek(4);require(in.readInt()==len,"KZB header");in.seek(ENTRY);require(in.readInt()==DATA&&in.readInt()==n,"KZB directory");in.seek(BASE);for(int i=0;i<6;i++)require(in.readByte()==0,"KZB alignment");byte[] old=new byte[n];in.readFully(old);require(in.read()==-1,"KZB changed");
+                      if(!LegacySha256R63.digest(old).equals(LegacySha256R63.digest(preset)))validate(old);
+                      if(dst!=null){validate(target);require(!dst.exists()&&dst.createNewFile(),"stage exists");created=true;out=new FileOutputStream(dst);}
+                      LegacySha256R63 h=new LegacySha256R63();byte[] b=new byte[65536];in.seek(0);int pos=0;
+                      while(pos<BASE){int k=Math.min(b.length,BASE-pos);in.readFully(b,0,k);
+                          if(pos==0)put(b,4,PNG+preset.length);
+                          if(pos<=ENTRY&&ENTRY+8<=pos+k){put(b,ENTRY-pos,DATA);put(b,ENTRY-pos+4,preset.length);}
+                          h.update(b,0,k);
+                          if(out!=null){if(pos==0)put(b,4,PNG+target.length);if(pos<=ENTRY&&ENTRY+8<=pos+k)put(b,ENTRY-pos+4,target.length);out.write(b,0,k);}pos+=k;
+                      }
+                      byte[] zeros=new byte[6];h.update(zeros,0,6);h.update(preset,0,preset.length);require(h.finish().equals(expected),"unrecognized bytes outside background");
+                      if(out!=null){out.write(zeros);out.write(target);out.getFD().sync();out.close();out=null;canonical(dst,preset,expected,null,null);}
+                      success=true;
+                  } finally {try{in.close();}finally{try{if(out!=null)out.close();}finally{if(created&&!success&&!dst.delete())System.err.println("stage cleanup failed");}}}
+              }
+              static void match(File src,byte[] preset,String expected,byte[] target) throws IOException {
+                  validate(target);
+                  canonical(src,preset,expected,null,null);
+                  require(src.length()==PNG+target.length,"stage target length");
+                  RandomAccessFile in=new RandomAccessFile(src,"r");
+                  try { in.seek(PNG); byte[] actual=new byte[target.length];in.readFully(actual);
+                      for(int i=0;i<target.length;i++)require(actual[i]==target[i],"stage target differs");
+                      require(in.read()==-1,"stage trailing data");
+                  } finally {in.close();}
+              }
+              public static void main(String[] a) throws Exception {
+                  require(a.length==3||a.length==4||a.length==5,"usage: check src preset | stage src preset dst target");byte[] preset=read(new File(a[2]));require(LegacySha256R63.digest(preset).equals(DEFAULT_PNG),"preset hash");
+                  File src=new File(a[1]);
+                  if(a.length==3&&a[0].equals("check")){canonical(src,preset,DEFAULT,null,null);System.out.println(LegacySha256R63.digestFile(src));}
+                  else if(a.length==4&&a[0].equals("match")){match(src,preset,DEFAULT,read(new File(a[3])));System.out.println(LegacySha256R63.digestFile(src));}
+                  else if(a.length==5&&a[0].equals("stage")){File dst=new File(a[3]);canonical(src,preset,DEFAULT,dst,read(new File(a[4])));System.out.println(LegacySha256R63.digestFile(dst));}
+                  else throw new IOException("invalid mode");
+              }
+          }
+          JAVA
+          test "$(sha256sum KzbCustomR86.java | cut -d' ' -f1)" = 4cf755488b293cf0e633f81197c511e9b2a64f0dbedbabce6c2979633f2842f1
+          cat > RealProof.java <<'JAVA'
+          import java.io.*;
+          public class RealProof {
+            static void require(boolean ok,String reason){if(!ok)throw new AssertionError(reason);}
+            public static void main(String[] a)throws Exception{
+              File root=new File("."); File base=new File(root,"base.kzb"), red=new File(root,"red.kzb"), blue=new File(root,"blue.kzb"), restored=new File(root,"restored.kzb"), bad=new File(root,"bad.kzb"), rejected=new File(root,"rejected.kzb");
+              byte[] p=KzbCustomR86.read(new File(root,"preset.png")),r=KzbCustomR86.read(new File(root,"red.png")),b=KzbCustomR86.read(new File(root,"blue.png"));
+              String hash=LegacySha256R63.digestFile(base);
+              KzbCustomR86.canonical(base,p,hash,red,r);
+              KzbCustomR86.match(red,p,hash,r);
+              try{KzbCustomR86.match(red,p,hash,b);throw new AssertionError("wrong stage accepted");}catch(IOException expected){}
+              KzbCustomR86.canonical(red,p,hash,blue,b);
+              KzbCustomR86.canonical(blue,p,hash,restored,p);
+              require(LegacySha256R63.digestFile(restored).equals(hash),"restore differs");
+              try{KzbCustomR86.canonical(bad,p,hash,rejected,b);throw new AssertionError("bad input accepted");}catch(IOException expected){}
+              require(!rejected.exists(),"failed stage not cleaned");
+              require(LegacySha256R63.digestFile(base).equals(hash),"source changed");
+              System.out.println("R86_REAL_RESOURCE_STAGE_SWITCH_RESUME_RESTORE_OK");
+            }
+          }
+          JAVA
+          javac --release 8 *.java
+          python3 - <<'PY'
+          import pathlib
+          for p in pathlib.Path('.').glob('*.class'):
+              b=bytearray(p.read_bytes());b[6:8]=bytes([0,46]);p.write_bytes(b)
+          PY
+          java -Xverify:all -cp . RealProof | tee "$GITHUB_WORKSPACE/report/r86-proof.txt"
+          cmp base.kzb restored.kzb
+          echo 'Real firmware-derived prefix, generated test preset, host JVM only. No real QNX/J9 or SWDL installation claim.' >> "$GITHUB_WORKSPACE/report/r86-proof.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nas-r86-real-resource-review
+          path: report/
+          retention-days: 14
+          if-no-files-found: error
