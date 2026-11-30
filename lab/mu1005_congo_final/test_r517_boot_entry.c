@@ -17,12 +17,19 @@ int mu_congo_auto_start_run(MuCongoAutoStart*s,const MuCongoAutoConfig*c,int(*st
  }
  return -1;
 }
-int main(void){
+int main(int argc,char**argv){
+ (void)argv;
  MuCongoDaemonConfig d={0};MuBtNotifyBinding n={0};MuBtQueuePulseBinding q={0};
  MuCongoAutoConfig c={&d,&n,&q,digest,0,yes,yes,yes,0};
  assert(mu_congo_boot_status()==0);
  mu_congo_boot_test_arm();assert(mu_congo_boot_status()==0&&mu_congo_boot_bind(&c)==1);
  pinned=1;mu_congo_boot_test_arm();assert(mu_congo_boot_status()==1);
+ if(argc>1){
+  mu_congo_boot_request_stop();
+  assert(mu_congo_boot_status()==3&&mu_congo_boot_bind(&c)==-1&&calls==0);
+  mu_congo_boot_test_arm();assert(mu_congo_boot_status()==3);
+  puts("R544_CANCEL_BEFORE_BIND_PASS");return 0;
+ }
  assert(mu_congo_boot_bind(&c)==0);
  assert(mu_congo_boot_bind(&c)==-1);
  mu_congo_boot_request_stop();
