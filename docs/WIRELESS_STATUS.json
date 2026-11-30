@@ -58,8 +58,8 @@
   ],
   "first_connection": "manual",
   "history_preserved": true,
-  "latest_review": "R488 reuse existing startup code with strict proof values, four focused jobs",
-  "next_action": "Read R488 actual results; genuine OEM Bluetooth/MFi provider remains blocked pending legitimate runtime evidence. Do not rerun same virtual rejection diagnostic.",
+  "latest_review": "R488 all 13 jobs success. R489 upstream check: five reference repositories unchanged; searched public issues for MU1005/AU57x/K1006; no compatible native provider found; no repeated tests started.",
+  "next_action": "Actual OEM BluetoothServices owner, mapping, serialized caller/lifecycle and genuine same-session MFi are still missing. Supported same-model provider or runtime evidence is needed for integration. No automatic repeat of already successful software tests; no install-ready artifact.",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
     "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
@@ -470,8 +470,58 @@
       }
     },
     "r488": {
-      "status": "SUBMITTED",
-      "scope": "exact boolean proofs in existing OEM wireless dispatch and deferred start pump; four new host fault groups; no changes to stock firmware or mock authorization"
+      "status": "ALL_13_JOBS_PASS",
+      "scope": "exact boolean proofs in existing OEM wireless dispatch and deferred start pump; four new host fault groups; no changes to stock firmware or mock authorization",
+      "runs": {
+        "proof": 46488549273,
+        "regression": 46488549090
+      },
+      "passed": {
+        "proof": 4,
+        "regression": 9
+      },
+      "artifacts": [
+        {
+          "id": 15411321345,
+          "name": "MU1005-unified-review-NO-INSTALL"
+        },
+        {
+          "id": 15411011836,
+          "name": "unified-lane-transport"
+        },
+        {
+          "id": 15410743244,
+          "name": "si-cprx-native-build-evidence"
+        },
+        {
+          "id": 15410628183,
+          "name": "unified-lane-recovery"
+        },
+        {
+          "id": 15410583423,
+          "name": "unified-lane-stock-config"
+        },
+        {
+          "id": 15410383574,
+          "name": "mu1005-si-cprx-arm-NO-INSTALL"
+        },
+        {
+          "id": 15410232716,
+          "name": "unified-lane-authentication"
+        },
+        {
+          "id": 15410147799,
+          "name": "unified-lane-radio"
+        },
+        {
+          "id": 15410052988,
+          "name": "unified-lane-media"
+        },
+        {
+          "id": 15409664873,
+          "name": "unified-upstream-graft-evidence"
+        }
+      ]
     }
   },
   "development_substeps": {
