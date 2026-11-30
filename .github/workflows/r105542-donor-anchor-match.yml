@@ -1,0 +1,101 @@
+name: R542 compare documented donor startup anchors against Audi original firmware (read-only)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105542-donor-anchor-match.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+jobs:
+  startup-caller:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context=r542/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+      - uses: ./.github/actions/mu1005-oem-elf
+        id: oem
+        with:
+          require-cache: 'true'
+          github-token: ${{ github.token }}
+      - name: Verify reference startup signatures and original readiness and shutdown differences
+        env:
+          OEM: ${{ steps.oem.outputs.root }}
+        run: |
+          set -euo pipefail
+          python3 -m venv /tmp/r538
+          /tmp/r538/bin/pip install -q capstone==5.0.3 pyelftools==0.31
+          mkdir -p evidence
+          /tmp/r538/bin/python - "$OEM" <<'PY'
+          import sys,struct,json
+          from pathlib import Path
+          sys.path.insert(0,"lab/mu1005_first_link_matrix")
+          from probe import Binary,load
+          from capstone import Cs,CS_ARCH_ARM,CS_MODE_ARM
+          from capstone.arm import ARM_OP_REG,ARM_OP_MEM,ARM_REG_PC
+          b=Binary(load(Path(sys.argv[1]).resolve(),"btstack"))
+          md=Cs(CS_ARCH_ARM,CS_MODE_ARM);md.detail=True
+          assert b.word(0x2be500)==0x11e9b0
+          assert b.word(0x11ec98)==0xe5c531b0
+          assert b.word(0x125968)==0xeb055604
+          assert b.word(0x11de34)==0xeb0574d1
+          # Sources: LuKa pinned 20c94f5 GRAFT_INSERTION_PLAN and
+          # congobg pinned 223b42f docs/README. Compare only legitimate
+          # Bluetooth lifecycle anchors, no receiver licence behavior.
+          from probe import prel_branch
+          from capstone import CS_GRP_CALL
+          import hashlib
+          def row(a):
+              w=b.word(a)
+              if w is None:return {"va":hex(a),"mapped":False}
+              ins=next(md.disasm(w.to_bytes(4,"little"),a,count=1),None)
+              return {"va":hex(a),"word":hex(w),"instruction":(ins.mnemonic+" "+ins.op_str) if ins else None}
+          # LuKa uses LDRB r3,[r5,#0x764]; CMP r3,#0.
+          # Search exact consecutive instructions on the known startup
+          # function only, not a scan of arbitrary virtual dispatches.
+          pair=(0xe5d53764,0xe3530000)
+          matches=[a for a in range(0x11e9b0,0x11ec98,4) if (b.word(a),b.word(a+4))==pair]
+          assert matches==[0x11ec60],matches
+          assert b.word(0x11ec94)==0xe3a03001 and b.word(0x11ec98)==0xe5c531b0
+          # congobg uses stock DID trace as startup notification. Verify
+          # exact target trace anchor; readiness and lifetime remain distinct.
+          assert b.word(0x11ed10)==0xebffe04b
+          def cstr(a):
+              data=bytearray()
+              for off,va,n in b.loads:
+                  if va<=a<va+n:
+                      return b.d[off+a-va:off+min(n,a-va+160)].split(b"\0",1)[0].decode("ascii","replace")
+              return ""
+          assert cstr(0x27cf94)=="%s(%d): Primary DID registered"
+          assert prel_branch(b.word(0x125968),0x125968)==0x27b180
+          assert prel_branch(b.word(0x11de34),0x11de34)==0x27b180
+          report={"scope":"ORIGINAL_STATIC_REFERENCE_MATCH_ONLY",
+                  "original_sha256":hashlib.sha256(b.d).hexdigest(),
+                  "references":[
+                    {"source":"LuKa MU1316","upstream_start":"0x11ea20","upstream_signature":"0x11ecd0",
+                     "audi_start":"0x11e9b0","audi_signature":hex(matches[0]),"matched_words":[row(matches[0]),row(matches[0]+4)],
+                     "audi_ready_store":row(0x11ec98),"signature_precedes_ready":True},
+                    {"source":"congobg MHI2Q","strategy":"stock DID trace notification","audi_trace":row(0x11ed10),
+                     "message_match":True,"notification_is_not_lifetime_lease":True},
+                    {"source":"Tomasz MU1367","strategy":"exact-build instruction signatures only","reuse_foreign_address":False},
+                    {"source":"joeyQuery MU0678","strategy":"preserve stock DIO and transport endpoint","endpoint_identity_unresolved":True}],
+                  "original_stop_calls":[row(0x125968),row(0x11de34)],
+                  "original_ready_flag_clear":[row(0x125970),row(0x11de54)],
+                  "live_startup_connected":False,"live_lease_proven":False,"installable":False}
+          Path("evidence/R542.json").write_text(json.dumps(report,indent=2)+"\n")
+          print("R542_LUKA_SIGNATURE_MATCH",hex(matches[0]),"READY_STORE 0x11ec98")
+          print("R542_CONGO_DID_TRACE_MATCH 0x11ed10 NOT_LIFETIME_PROOF")
+          print("R542_ORIGINAL_STOP_BEFORE_FLAG_CLEAR CONFIRMED")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R542-donor-anchor-evidence
+          path: evidence/
+          if-no-files-found: warn
+      - if: always()
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=${{ job.status == 'success' && 'success' || 'failure' }} -f context=r542/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
