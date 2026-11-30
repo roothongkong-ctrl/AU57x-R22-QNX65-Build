@@ -58,8 +58,8 @@
   ],
   "first_connection": "manual",
   "history_preserved": true,
-  "latest_review": "R482 virtual hardware boundary diagnostics, no production auth bypass",
-  "next_action": "Read actual QNX virtual resource manager and original four-process results; distinguish driver communication from real authentication; retain hardware prerequisites.",
+  "latest_review": "R483 fix actual virtual device build failure before costly OEM staging",
+  "next_action": "Read R483 actual device selftest and, if passed, original four-process diagnostic. Native authentication is not simulated or replaced.",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
     "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
@@ -389,8 +389,16 @@
       "scope": "Pinned original ipod_i2c_init imports open/devctl; original ipod_main calls ACP before driver/transport. Consistent with absent physical /dev/i2c8 in R477 and R479; exact runtime errno not retained. No authentic owner binding proven."
     },
     "r482": {
+      "status": "COMPILE_FAILED_MISSING_HW_I2C_H",
+      "scope": "QNX native virtual test resource manager at isolated separate path; explicit fixture command succeeds; native I2C/auth commands ENOTSUP; original genuine driver redirected only in cloud diagnostic arguments; no credential or signing impersonation; four-process boundary test follows verified device selftest",
+      "run": 46483452163,
+      "job": 142076630398,
+      "preflight": "PASS",
+      "original_firmware_downloaded": false
+    },
+    "r483": {
       "status": "SUBMITTED",
-      "scope": "QNX native virtual test resource manager at isolated separate path; explicit fixture command succeeds; native I2C/auth commands ENOTSUP; original genuine driver redirected only in cloud diagnostic arguments; no credential or signing impersonation; four-process boundary test follows verified device selftest"
+      "scope": "remove unnecessary missing I2C header, exercise refusal with distinct generic lab-only devctl command; actual original native commands still rejected, no guessed I2C constants or authentication success"
     }
   }
 }

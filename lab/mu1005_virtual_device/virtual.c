@@ -9,7 +9,6 @@
 #include <sys/dispatch.h>
 #include <sys/resmgr.h>
 #include <devctl.h>
-#include <hw/i2c.h>
 #include <process.h>
 #include <sys/wait.h>
 #include <signal.h>
@@ -56,7 +55,10 @@ int main(int argc,char**argv){
  for(unsigned i=0;i<40;i++){fd=open(R482_PATH,O_RDWR);if(fd>=0)break;usleep(100000);}
  if(fd>=0){
   int a=devctl(fd,R482_PING,NULL,0,NULL);
-  int b=devctl(fd,DCMD_I2C_LOCK,NULL,0,NULL);
+  /* An independent, unsupported LAB command exercises the refusal path.
+   * No fabricated QNX I2C constants are needed. All actual original native
+   * commands remain rejected by the same handler. */
+  int b=devctl(fd,R482_UNSUPPORTED,NULL,0,NULL);
   close(fd);
   if(a==EOK&&b==ENOTSUP){puts("R482_QNX_VIRTUAL_DEVICE_CONTRACT_PASS");rc=0;}
  }
