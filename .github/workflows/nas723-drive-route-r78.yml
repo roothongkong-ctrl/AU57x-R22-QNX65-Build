@@ -1,0 +1,128 @@
+name: NAS 3.723 R78 native drive scene-local property route (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/nas723-drive-route-r78.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        image: [app70]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 86baa108ec490e0863f49bf15eb7a8b95cbb311d
+          sparse-checkout: tools
+          persist-credentials: false
+      - name: Reuse retained firmware artifact
+        run: |
+          mkdir -p firmware report
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          test -s firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          7z t firmware/*.7z > /dev/null
+      - name: Prepare previously used read-only extraction tools
+        run: |
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv /tmp/extract-venv
+          /tmp/extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+          git clone --depth 1 https://github.com/tfourj/MIB2-Patcher.git jxe-tools
+      - name: Extract the selected stock image in runner temporary storage
+        run: |
+          set -euo pipefail
+          src=firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          if [ "$IMAGE" = app70 ]; then
+            python3 tools/mu1005_extract_app70.py "$src" "$RUNNER_TEMP/app70/app.img"
+            /tmp/extract-venv/bin/python extractor/tools/extract_firmware.py --source "$RUNNER_TEMP/app70/app.img" --output "$RUNNER_TEMP/hmi-tree" --variant 70 --qnxmount-root "$PWD/qnxmount" >/dev/null
+          else
+            /tmp/extract-venv/bin/python tools/mu1005_extract_stage2.py "$src" "$RUNNER_TEMP/hmi-tree" --toolkit extractor --qnxmount qnxmount --report "$RUNNER_TEMP/stage2-summary.json"
+          fi
+      - name: Find proven scene-local material overrides and safe native isolation route
+        run: |
+          set -euo pipefail
+          git init upstream
+          git -C upstream remote add origin https://github.com/Toprr/audi-a6-a7-c7-mib2-high-diy-info-database-carplay-cockpit-overlay-vehicle-data-3d-car-model-kzb-mods.git
+          git -C upstream fetch --depth 1 origin 9585ea88907411958a58ebb01e89b3c452abc73c
+          git -C upstream checkout --detach FETCH_HEAD
+          KZB=$(find "$RUNNER_TEMP/hmi-tree/filesystems" -name content.kzb -type f -print -quit)
+          export KZB
+          python3 upstream/tools/kzb/kzb_dir.py "$KZB" "$RUNNER_TEMP/kzb-dir.json"
+          python3 - <<'PY'
+          import os,json,pathlib,struct,re,collections,hashlib,sys
+          sys.path.insert(0,'upstream/tools/kzb')
+          import kzbmesh
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])
+          d=pathlib.Path(os.environ['KZB']).read_bytes()
+          assert hashlib.sha256(d).hexdigest()=='c5206df5814e48e5f521203ac18cc72ed136afaa06f7fef8f285e64a42a2111e'
+          inventory=json.loads((root/'kzb-dir.json').read_text());es=inventory['files'];ix={i+1:e for i,e in enumerate(es)}
+          ordered=sorted(es,key=lambda e:e['off']);bounds={a['off']:b['off'] for a,b in zip(ordered,ordered[1:])};bounds[ordered[-1]['off']]=len(d)
+          def payload(e):
+              o=e['off'];n=struct.unpack_from('<I',d,o)[0];end=o+4+n+e['size'];assert n<=65536 and end<=bounds[o]
+              return d[o+4+n:end]
+          def refs(p,types):
+              found=[]
+              for off in range(0,len(p)-3,4):
+                  k=struct.unpack_from('<I',p,off)[0]
+                  if k in ix and ix[k]['type'] in types:found.append(dict(offset=off,index=k,path=ix[k]['path'],type=ix[k]['type']))
+              return found
+          # Material 456 and 458 are occupied. Resolve texture candidates at every
+          # aligned field, not a guessed universal +24 offset. Candidates are not
+          # treated as typed references until corroborated by structure.
+          material=[]
+          for i in (456,458):
+              p=payload(ix[i]);rs=refs(p,{2020,10})
+              material.append(dict(index=i,path=ix[i]['path'],payload_length=len(p),candidate_texture_fields=rs,payload_hex=p.hex()))
+          # Compare actual instance property layouts with the four exact drive nodes.
+          nodes=[];examples=[];counts=collections.Counter()
+          for i,e in ix.items():
+              if e['type']!=120:continue
+              try:p=payload(e);mesh=struct.unpack_from('<I',p,len(p)-4)[0]
+              except Exception:continue
+              if mesh not in ix or ix[mesh]['type']!=500:continue
+              r=refs(p[:-4],{ix[456]['type']});headers=[]
+              for q in range(0,len(p)-19,4):
+                  size,prop,kind,z=struct.unpack_from('<4I',p,q)
+                  if 20<=size<=len(p)-4-q and size%4==0 and 0<prop<4096 and kind<=32 and z==0:
+                      end=q+size
+                      for x in r:
+                          if q+16<=x['offset']<end:
+                              k=(prop,kind,x['offset']-q,size);counts[k]+=1
+                              headers.append(dict(property=prop,kind=kind,relative_offset=x['offset']-q,property_size=size,material_candidate=x))
+              rec=dict(path=e['path'],mesh=mesh,length=len(p),candidate_material_properties=headers)
+              if re.search(r'^/Scenes/AU571(?:_S)?_PA_CharismaView_(?:Left|Right)sided/Root Node/CarLocator/CarMenuBackground$',e['path']):
+                  rec['payload_hex']=p.hex();nodes.append(rec)
+              elif headers and len(examples)<60:
+                  examples.append(rec)
+          assert len(nodes)==4
+          slack=ordered[0]['off']-inventory['dir_end']
+          result=dict(drive_nodes=nodes,material_candidates=material,existing_instance_property_examples=examples,property_frequency=[dict(signature=list(k),count=v) for k,v in counts.most_common(30)],directory_slack_bytes=slack,decision='No edits or guessed material overrides. If no independently proven scene-local override exists, keep OEM drive background and restore visible OEM 3D vehicle via overlay removal. No shared mesh/material edits.')
+          pathlib.Path('report/r78-drive-route.json').write_text(json.dumps(result,indent=2))
+          print('R78_DRIVE_ROUTE_REVIEW',len(nodes),len(examples),slack)
+          for x in material:print('R78_MATERIAL_FIELDS',json.dumps(x,ensure_ascii=True))
+          for x in nodes:print('R78_TARGET_NODE',json.dumps(x,ensure_ascii=True))
+          print('R78_PROPERTY_SIGNATURES',json.dumps(result['property_frequency']))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nas723-r78-drive-route
+          path: report/
+          if-no-files-found: error
+          retention-days: 14
