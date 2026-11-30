@@ -1,0 +1,30 @@
+name: R474 judge retained QNX result without rerunning guest (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105474-retained-result.yml','lab/mu1005_harman_result/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  retained-evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: R472-QNX-FIXED-LIFECYCLE-NO-INSTALL
+          run-id: 46476001063
+          github-token: ${{ github.token }}
+          path: retained
+      - name: Re-evaluate original logs with normalized line endings
+        run: |
+          set -euo pipefail
+          python3 lab/mu1005_harman_result/judge.py retained | tee result.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R474-retained-evidence-NO-INSTALL
+          path: result.txt
