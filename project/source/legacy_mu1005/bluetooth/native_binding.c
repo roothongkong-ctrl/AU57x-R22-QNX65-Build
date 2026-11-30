@@ -139,7 +139,7 @@ static int native_attach(const MuBtOwner *o,int fd,int (*ack_peer_ready)(void*,i
  n.initial_rx_credits=res.owner.rf_arg3_snapshot;
  if(ir5_init(&res.bridge,&n,mu38_resolve_peer,fd,(uint32_t)(uintptr_t)callback))return -1;
  if(ack_peer_ready&&(ack_peer_ready(ack_context,fd)!=1||
-     ir5_enable_completion_ack(&res.bridge)))return -1;
+     (wire_step?ir5_set_wire(&res.bridge,wire_step,ack_context):ir5_enable_completion_ack(&res.bridge))))return -1;
  int rc=ir5_publish(&res.bridge);
  if(rc==0)(void)mu_bt_native_refresh_eir();
  return rc;
