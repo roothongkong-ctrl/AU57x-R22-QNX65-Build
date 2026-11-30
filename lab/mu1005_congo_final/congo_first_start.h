@@ -4,6 +4,7 @@
 #ifndef MU1005_CONGO_FIRST_START_H
 #define MU1005_CONGO_FIRST_START_H
 #include "congo_daemon_start.h"
+#include "congo_profile.h"
 #include "congo_native_wire.h"
 typedef struct {
  MuCongoDaemonStart daemon;
@@ -26,4 +27,14 @@ int mu_congo_first_retire(MuCongoFirstStart*,int(*)(void*),void*);
  * hardware/receiver quiescence, then bounded direct child stop. 0 means
  * children gone only, never OEM restore or authenticated session. */
 int mu_congo_first_stop_tick(MuCongoFirstStart*,uint64_t,int(*)(void*),int(*)(void*),void*);
+/* Exact build selection before either child starts. Existing native
+ * admission and hardware/receiver lifetime gates remain mandatory.
+ * Automatic entry for a caller with a genuine original-image provider. */
+static inline int mu_congo_first_begin_auto(MuCongoFirstStart*s,
+ const MuCongoDaemonConfig*c,const MuBtNotifyBinding*n,
+ const MuBtQueuePulseBinding*q,unsigned ticks,uint64_t now,
+ MuCongoImageDigest digest,void*ctx,size_t*failed){
+ if(!mu_congo_select_profile(digest,ctx,failed))return -1;
+ return mu_congo_first_begin(s,c,n,q,ticks,now);
+}
 #endif

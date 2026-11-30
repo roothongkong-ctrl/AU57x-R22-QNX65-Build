@@ -1,0 +1,32 @@
+name: R513 Congo automatic build selection
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105513-congo-profile.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  profile-host:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          b=lab/mu1005_congo_final
+          gcc -std=c99 -Wall -Wextra -Werror -Iproject/source/legacy_mu1005/bluetooth -I"$b" "$b/test_r513_profile.c" -o /tmp/r513
+          /tmp/r513
+  qnx-arm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - run: |
+          docker run --rm -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 bash -ec '
+            b=lab/mu1005_congo_final
+            C=arm-unknown-nto-qnx6.5.0eabi-gcc
+            "$C" -std=gnu99 -D_QNX_SOURCE -O2 -Wall -Wextra -Werror -Iproject/source/legacy_mu1005/bluetooth -I"$b" -c "$b/test_r513_profile.c" -o /tmp/r513.o
+            arm-unknown-nto-qnx6.5.0eabi-readelf -h /tmp/r513.o | grep -E "Machine:.*ARM"
+          '
