@@ -1,0 +1,19 @@
+name: R518 same-revision communication libraries
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105518-current-communication.yml','ci/r518_current_communication.sh']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  communication-arm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - run: |
+          docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 bash ci/r518_current_communication.sh
