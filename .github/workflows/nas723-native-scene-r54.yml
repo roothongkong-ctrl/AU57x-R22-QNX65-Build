@@ -1,0 +1,99 @@
+name: NAS 3.723 R54 native scene format and layout inspection (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/nas723-native-scene-r54.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        image: [app70]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 86baa108ec490e0863f49bf15eb7a8b95cbb311d
+          sparse-checkout: tools
+          persist-credentials: false
+      - name: Reuse retained firmware artifact
+        run: |
+          mkdir -p firmware report
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          test -s firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          7z t firmware/*.7z > /dev/null
+      - name: Prepare previously used read-only extraction tools
+        run: |
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv /tmp/extract-venv
+          /tmp/extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+          git clone --depth 1 https://github.com/tfourj/MIB2-Patcher.git jxe-tools
+      - name: Extract the selected stock image in runner temporary storage
+        run: |
+          set -euo pipefail
+          src=firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          if [ "$IMAGE" = app70 ]; then
+            python3 tools/mu1005_extract_app70.py "$src" "$RUNNER_TEMP/app70/app.img"
+            /tmp/extract-venv/bin/python extractor/tools/extract_firmware.py --source "$RUNNER_TEMP/app70/app.img" --output "$RUNNER_TEMP/hmi-tree" --variant 70 --qnxmount-root "$PWD/qnxmount" >/dev/null
+          else
+            /tmp/extract-venv/bin/python tools/mu1005_extract_stage2.py "$src" "$RUNNER_TEMP/hmi-tree" --toolkit extractor --qnxmount qnxmount --report "$RUNNER_TEMP/stage2-summary.json"
+          fi
+      - name: Read only native scene container headers and target layout metadata
+        run: |
+          python3 - <<'PY'
+          import pathlib,os,json,re,collections,struct,hashlib
+          root=pathlib.Path(os.environ['RUNNER_TEMP'],'hmi-tree','filesystems')
+          rows=[]
+          layouts=[]
+          for p in root.rglob('*'):
+              if not p.is_file(): continue
+              rel=str(p.relative_to(root))
+              ext=p.suffix.lower()
+              if ext in {'.kzb','.3ds','.esd','.scs','.glslf','.glslv','.canim','.ctx'} or (ext=='.so' and re.search(r'kanzi|render|3d|hmi|scene|graphics|hwg',p.name,re.I)):
+                  with p.open('rb') as f: b=f.read(256)
+                  rows.append({'path':rel,'size':p.stat().st_size,'header_hex':b[:16].hex(),'printable_header':''.join(chr(c) if 32<=c<=126 else '.' for c in b[:32])})
+              if ext=='.wlc' and re.match(r'(mainGroups|charisma)',p.name):
+                  b=p.read_bytes()
+                  row={'path':rel,'size':len(b),'header_hex':b[:32].hex(),'sha256':hashlib.sha256(b).hexdigest()}
+                  if len(b)<65536:
+                      t=b.decode('utf-8',errors='replace')
+                      if t.lstrip().startswith('<'):
+                          import xml.etree.ElementTree as ET
+                          try:
+                              e=ET.fromstring(t)
+                              row['elements']=[{'tag':x.tag,'attrs':{k:v for k,v in x.attrib.items() if re.search(r'x|y|pos|size|angle|scale|name|id|index',k,re.I)}} for x in list(e.iter())[:150]]
+                          except ET.ParseError: row['format']='xml-like-unparsed'
+                      else: row['format']='binary'
+                  layouts.append(row)
+          assert layouts and rows
+          pathlib.Path('report/scene-formats.json').write_text(json.dumps({'scene_files':rows,'layouts':layouts},indent=2))
+          print('R54_SCENE_TYPES',dict(collections.Counter(pathlib.Path(x['path']).suffix for x in rows)))
+          print('R54_LAYOUTS',len(layouts))
+          for x in rows:
+              if pathlib.Path(x['path']).suffix in {'.kzb','.3ds'} or re.search(r'kanzi|wizard|charisma|engine3d',x['path'],re.I):
+                  print('R54_TARGET',x['path'],x['size'],x['header_hex'])
+          print('R54_METADATA_ONLY_NO_INSTALL')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nas723-r54-scene-formats
+          path: report/
+          if-no-files-found: error
+          retention-days: 14
