@@ -55,8 +55,8 @@
   ],
   "first_connection": "manual",
   "history_preserved": true,
-  "latest_review": "R458 independent simulator deployment, three CI jobs pending; R457 passed",
-  "next_action": "检查独立模拟器实际CI结果；成功后建立本车QNX可达测试入口、真实控制服务连接，不重复工具自身基线",
+  "latest_review": "R459 interop submitted; no production code change",
+  "next_action": "检查两种真实协议交互日志；成功后接 QNX ARM guest，实际硬件依然待验证",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
     "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
@@ -144,9 +144,11 @@
   },
   "phone_lab": {
     "revision": "R458",
-    "status": "SUBMITTED_PENDING",
+    "status": "R458_ALL_THREE_PASS",
     "allplay": "9086b0d52c22e3cde3ff8e80872d9fba4590fb71",
     "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
-    "scope": "reference simulator, independent protocol decoding, probe build; no real OEM hardware authentication or car connection"
+    "scope": "reference simulator, independent protocol decoding, probe build; no real OEM hardware authentication or car connection",
+    "run": 46462237160,
+    "next_run_scope": "R459 actual AU57x host control implementation vs unchanged independent phone, test-only hardware stand-ins"
   }
 }

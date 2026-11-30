@@ -1,0 +1,58 @@
+name: R459 real upstream synthetic phone to AU57x control service (HOST ONLY)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105459-phone-interop.yml','lab/mu1005_phone_interop/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  phone-interop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        auth_first: ['0','1']
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build unmodified LuKa synthetic phone and actual AU57x control service
+        run: |
+          set -euxo pipefail
+          mkdir evidence
+          git init luka
+          git -C luka fetch --depth 1 https://github.com/luka-dev/mib2q-carplay-rgi.git 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          git -C luka checkout --detach FETCH_HEAD
+          test "$(git -C luka rev-parse HEAD)" = 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          cargo build --offline --locked --manifest-path luka/wireless/daemon/Cargo.toml --features qemu-probe --bin phone-qemu-probe --target-dir "$RUNNER_TEMP/luka-target" 2>&1 | tee evidence/build-phone.log
+          SRC=project/source/src
+          BT=project/source/legacy_mu1005/bluetooth
+          cc -std=c99 -O1 -g -Wall -Wextra -Werror -rdynamic -I"$SRC" -I"$BT" lab/mu1005_phone_interop/control_host.c "$SRC"/{cp_wcp_r45_remote,cp_wcp_autoconnect,cp_step04_socket_io,cp_step04_tcp_bridge,cp_step04_session,cp_step04_link,cp_step04_iap2_auth,cp_step04_stock_mfi,cp_wireless,cp_oem_boundary,cp_csm,cp_event}.c "$BT/mu1005_rf_ingress.c" -ldl -o /tmp/au57x-control-host
+      - name: Cross implementation TCP iAP2 handshake and isolated fixture auth
+        env:
+          MHI2Q_PHONE_QEMU_AUTH_FIRST: ${{ matrix.auth_first }}
+        run: |
+          set -euxo pipefail
+          stdbuf -oL -eL /tmp/au57x-control-host > evidence/control.log 2>&1 &
+          server=$!
+          python3 lab/mu1005_phone_interop/stub_stop.py evidence/control.log > evidence/stub.log 2>&1 &
+          helper=$!
+          trap 'kill "$server" "$helper" 2>/dev/null || true' EXIT
+          set +e
+          timeout 75 "$RUNNER_TEMP/luka-target/debug/phone-qemu-probe" > evidence/phone.log 2>&1
+          phone_rc=$?
+          wait "$server"; server_rc=$?
+          wait "$helper"; helper_rc=$?
+          set -e
+          cat evidence/control.log evidence/phone.log evidence/stub.log
+          test "$phone_rc" = 0
+          test "$server_rc" = 0
+          test "$helper_rc" = 0
+          grep -F 'AU57X_LUKA_HOST_INTEROP_PASS_TEST_ONLY' evidence/control.log
+          grep -F '[phone-qemu] CarPlayStartSession=1' evidence/phone.log
+          grep -F '[phone-qemu] full daemon path=1' evidence/phone.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R459-au57x-phone-interop-auth-first-${{ matrix.auth_first }}
+          path: evidence/
