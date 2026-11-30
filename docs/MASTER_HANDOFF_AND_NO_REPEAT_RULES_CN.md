@@ -6,6 +6,8 @@
 状态：**SOURCE REVIEW ONLY / NO INSTALL / NOT VEHICLE VERIFIED**
 
 ## 最新接续快照（2026-11-30，覆盖旧版下一任务）
+- R418 文档提交 daa7c8fa8694aaba9ecc0bba55bb084cdbc03b38：[原厂MFi接入边界](R105418_MFI_STOCK_ROUTE_CN.md)。复用R36历史报告中原厂诊断、USB owner配置和libairplay共同指向/dev/i2c8的证据（未重验原始文件），R41原厂认证适配和R395/396门禁。明确路径存在、FD NOT_SEEN和配对监听不能证明MFi授权；保留原厂认证owner优先路线及原版donor备选，不混用未经ABI验证的库，不做假provider。当前仍缺真实owner/硬件运行证据，R417结果未找到。没有新CI或功能通过，不重复云端无硬件启动；下一步仅有新证据时核实真实生命周期、认证接入及安全恢复，禁止装车。
+
 - 2026-11-30 新会话接续（R417采集脚本复核，非新增功能）：实际车辆无SSH，只有SD与绿屏/MIB入口，覆盖旧文档SSH可用假设。已直接复核R415 run46365280228两份原始job日志：wcppaird 141669436601 SUCCESS且57343实际监听（明确NO_PHONE_NO_MFI）；wcpd 141669436297 FAILURE，MFi coprocessor init failed、进程退出1，未监听57342。云端缺物理MFi，不能推断车辆芯片故障。历史实车配置指出/dev/i2c8，真实节点当前占用与可用性仍未确认。已复核既有R417 custom脚本只读查询、SD报告及finalScript为独立SWDL Launcher入口，不是R417运行结果；未找到R417_RESULT.txt，禁止推定已执行或已认证。用户要求暂不再提供车机资料，优先复用已有固件/日志，下一任务为原厂合法认证入口与真实进程占用证据收敛；缺硬件时明确阻塞，不重复QEMU启动、不调用芯片、不绕过MFi、不发安装包。最终一次SD实车验收，保持NO INSTALL。本轮仅交接和原始证据核实，未启动新CI。
 
 - R355–357 SUCCESS：wcpd 77/77、wcppaird 41/41 SDK 符号匹配；DIO timer GOT 0x1a7594、ServerCreate 0x15ddbc、Control 0x15df88/0x15dfbc。真实BT/receiver ABI未闭环。
