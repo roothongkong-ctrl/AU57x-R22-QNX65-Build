@@ -33,11 +33,17 @@ int mu_congo_first_tick(MuCongoFirstStart*s,uint64_t now,int(*authorized)(void*)
  int auth=authorized(ctx);
  if(auth<0||auth>1)return fail(s);
  if(auth!=1){
-  if(s->phase!=1||now>=s->daemon.deadline)return fail(s);
+  /* Pending authorization is only safe before either child starts. */
+  if(s->phase!=1||s->daemon.phase!=1||s->daemon.pair>0||s->daemon.daemon>0||
+     now>=s->daemon.deadline)return fail(s);
   return 0;
  }
  int r=mu_congo_daemon_tick(&s->daemon,now);
  if(r<0)return fail(s);
+ /* The daemon tick can start a child or check listeners. Revalidate the
+  * original authority before publishing or continuing that startup. */
+ if(s->notify.policy.wired_idle(s->notify.policy.opaque)!=1||authorized(ctx)!=1)
+  return fail(s);
  if(!r)return s->phase==1?0:fail(s);
  if(s->phase==1){
   /* Daemon witness remains independently bound to the exact accepted FD;

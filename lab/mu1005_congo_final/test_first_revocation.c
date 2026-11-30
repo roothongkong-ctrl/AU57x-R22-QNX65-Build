@@ -4,7 +4,7 @@
 #include <assert.h>
 #include <string.h>
 static MuBtNotifyBinding published;
-static int auth=1,daemon_result=1,idle=1,withdraw_calls;
+static int auth=1,daemon_result=1,idle=1,withdraw_calls,child_started,revoke_during_tick;
 static int yes(void*p){(void)p;return 1;}
 static int actual_idle(void*p){(void)p;return idle;}
 static int authorized(void*p){(void)p;return auth;}
@@ -13,7 +13,7 @@ static int barrier(void*p,const Inbound*i){(void)p;(void)i;withdraw_calls++;retu
 static int fd_ok(void*p,int fd){(void)p;return fd==17;}
 static void leave(void*p){(void)p;}
 int mu_congo_daemon_begin(MuCongoDaemonStart*s,const MuCongoDaemonConfig*c,uint64_t n){(void)c;s->deadline=n+90000;s->phase=1;return 0;}
-int mu_congo_daemon_tick(MuCongoDaemonStart*s,uint64_t n){(void)s;(void)n;return daemon_result;}
+int mu_congo_daemon_tick(MuCongoDaemonStart*s,uint64_t n){(void)n;if(child_started){s->phase=2;s->pair=42;}if(revoke_during_tick)auth=0;return daemon_result;}
 int mu_congo_daemon_reap(MuCongoDaemonStart*s){(void)s;return 0;}
 int mu_congo_direct_begin(CongoDirectStart*s,const MuBtNotifyBinding*n,const MuBtQueuePulseBinding*q,int(*l)(void*,uint32_t),void*p,unsigned t){(void)s;(void)q;(void)l;(void)p;(void)t;published=*n;return 0;}
 int mu_direct_bt_poll(MuDirectBtStart*s,int(*a)(void*),void*p){(void)s;(void)a;(void)p;return 1;}
@@ -41,5 +41,23 @@ int main(void){
  memset(&s,0,sizeof s);auth=0;
  assert(mu_congo_first_begin(&s,&c,&n,&q,10,100)==0);
  assert(mu_congo_first_tick(&s,90100,authorized,0)==-1);
+ /* Before any child starts, authorization can legitimately be pending. */
+ memset(&s,0,sizeof s);auth=0;daemon_result=0;
+ assert(mu_congo_first_begin(&s,&c,&n,&q,10,100)==0);
+ assert(mu_congo_first_tick(&s,101,authorized,0)==0);
+ /* After pair spawn, losing authority must immediately revoke admission. */
+ auth=1;child_started=1;
+ assert(mu_congo_first_tick(&s,102,authorized,0)==0);
+ assert(s.daemon.pair==42&&s.daemon.phase==2);
+ auth=0;
+ assert(mu_congo_first_tick(&s,103,authorized,0)==-1);
+ assert(s.admission==2u);
+ auth=1;
+ assert(mu_congo_first_tick(&s,104,authorized,0)==-1);
+ /* Authority can also disappear inside the daemon step before publication. */
+ memset(&s,0,sizeof s);auth=1;daemon_result=1;child_started=1;revoke_during_tick=1;
+ assert(mu_congo_first_begin(&s,&c,&n,&q,10,100)==0);
+ assert(mu_congo_first_tick(&s,101,authorized,0)==-1);
+ assert(s.admission==2u&&s.bt.start.worker.running==0);
  return 0;
 }
