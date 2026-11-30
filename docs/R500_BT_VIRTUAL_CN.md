@@ -1,0 +1,2 @@
+# R500 原厂蓝牙服务虚函数入口
+R499 run46501261699 已成功，产物15418401809 SHA256 58b3e3a906d3e765b8605a9ad6fe76feccebbb119ed41174eddfddded572f006。实读报告：25个transport和1个receiver同名候选，只有6条有直接DT_NEEDED匹配；蓝牙没有同名直接导入/导出边。bluetooth 提供 BluetoothSmartphoneIntegration service，dio_manager/carlife/gal 含对应 proxy/reply vtable，btstack 有 SDP/StartService job vtable。不能将这些对象同名当作实际 IPC 接通。R500 仅提取 app70，不重复 stage2/EFS，四路并行分析实际 vtable 槽、重定位及 ARM 入口分支，匿名函数只取有界候选，定位下一处待接入口。无实际运行绑定、MFi或装车验证，不修改原厂、不发布固件文件。
