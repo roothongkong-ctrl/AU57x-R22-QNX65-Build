@@ -20,7 +20,12 @@ int mu_direct_bt_begin(MuDirectBtStart*s,const MuBtNotifyBinding*n,const MuBtQue
 }
 int mu_direct_bt_poll(MuDirectBtStart*s,int(*authorized)(void*),void*ctx){
  if(!s||!authorized||!s->worker.running)return -1;
- if(s->phase==2)return 1; /* queued, not phone connection */
+ if(s->phase==2){
+  /* Queue publication is historical. Keep retirement phase intact so
+   * the original owner barrier is still mandatory after revocation. */
+  return authorized(ctx)==1&&
+   s->notify.policy.wired_idle(s->notify.policy.opaque)==1?1:-1;
+ }
  if(s->phase!=1)return -1;
  int r=authorized(ctx);
  if(r<0||r>1||s->notify.policy.wired_idle(s->notify.policy.opaque)!=1||!s->remaining){s->phase=3;return -1;}
