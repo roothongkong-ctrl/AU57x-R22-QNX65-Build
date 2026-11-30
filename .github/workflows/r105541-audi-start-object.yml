@@ -1,0 +1,103 @@
+name: R541 Audi startup object provenance and shutdown pairing (read-only)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105541-audi-start-object.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+jobs:
+  startup-caller:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context=r541/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+      - uses: ./.github/actions/mu1005-oem-elf
+        id: oem
+        with:
+          require-cache: 'true'
+          github-token: ${{ github.token }}
+      - name: Trace prioritized original startup dispatch and matching stop context
+        env:
+          OEM: ${{ steps.oem.outputs.root }}
+        run: |
+          set -euo pipefail
+          python3 -m venv /tmp/r538
+          /tmp/r538/bin/pip install -q capstone==5.0.3 pyelftools==0.31
+          mkdir -p evidence
+          /tmp/r538/bin/python - "$OEM" <<'PY'
+          import sys,struct,json
+          from pathlib import Path
+          sys.path.insert(0,"lab/mu1005_first_link_matrix")
+          from probe import Binary,load
+          from capstone import Cs,CS_ARCH_ARM,CS_MODE_ARM
+          from capstone.arm import ARM_OP_REG,ARM_OP_MEM,ARM_REG_PC
+          b=Binary(load(Path(sys.argv[1]).resolve(),"btstack"))
+          md=Cs(CS_ARCH_ARM,CS_MODE_ARM);md.detail=True
+          assert b.word(0x2be500)==0x11e9b0
+          assert b.word(0x11ec98)==0xe5c531b0
+          assert b.word(0x125968)==0xeb055604
+          assert b.word(0x11de34)==0xeb0574d1
+          # R540 found 98 generic slot-zero call candidates. The first
+          # lies in the same original region as a known direct service stop.
+          # Analyze original object selection/index and dispatch context,
+          # without claiming the same object or inventing a lifecycle lease.
+          from probe import prel_branch
+          from capstone import CS_GRP_CALL
+          from capstone.arm import ARM_OP_IMM
+          def window(start,end):
+              rows=[]
+              for p in range(start,end,4):
+                  w=b.word(p)
+                  if w is None:continue
+                  ins=next(md.disasm(w.to_bytes(4,"little"),p,count=1),None)
+                  if ins:rows.append({"address":hex(p),"instruction":ins.mnemonic+" "+ins.op_str,"word":hex(w)})
+              return rows
+          windows={
+              "start_dispatch":window(0x119c40,0x119e10),
+              "direct_stop":window(0x119a60,0x119bb0),
+              "start_method_exit":window(0x11ec60,0x11ecc0),
+              "service_init":window(0x11e9b0,0x11eaa0)
+          }
+          # Exact R540 two-level dispatch sequence and same-object register
+          # cannot by themselves identify a virtual target.
+          for a,w in ((0x119d38,0xe1a0000c),(0x119d3c,0xe59cc000),(0x119d44,0xe59cc000),(0x119d48,0xe12fff3c)):
+              assert b.word(a)==w,hex(a)
+          assert prel_branch(b.word(0x119b0c),0x119b0c)==0x125908
+          # Decode all direct branches into the two known windows, including
+          # surrounding branch entry candidates and their source provenance.
+          incoming=[]
+          for off in range(0,len(b.code)-3,4):
+              a=b.va+off;w=struct.unpack_from("<I",b.code,off)[0]
+              if w&0x0e000000!=0x0a000000 or w>>28==15:continue
+              d=(w&0xffffff)<<2
+              if d&0x2000000:d-=0x4000000
+              t=(a+8+d)&0xffffffff
+              if 0x119a60<=t<0x119bb0 or 0x119c40<=t<0x119e10:
+                  incoming.append({"site":hex(a),"target":hex(t),"kind":"BL" if w&0x1000000 else "B","owner":b.owner(a)})
+          # Original mapped vtable and service object layout; examine
+          # the real slot offsets, not donor addresses.
+          table=b.vtable(0x2be500,72)
+          report={"scope":"PRIORITIZED_ORIGINAL_DISPATCH_CONTEXT_NOT_RUNTIME_PROOF",
+                  "windows":windows,"incoming_edges":incoming,"service_table":table,
+                  "candidate":"0x119d48","known_stop":"0x119b0c",
+                  "candidate_object_proven":False,"runtime_lease_proven":False,"installable":False}
+          Path("evidence/R541.json").write_text(json.dumps(report,indent=2)+"\n")
+          for name,rows in windows.items():
+              for x in rows:print("R541_INSTRUCTION",name,x["address"],x["instruction"])
+          for x in incoming:print("R541_INCOMING",x)
+          print("R541_ORIGINAL_CANDIDATE_AND_STOP_CONTEXT_COMPLETE")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R541-Audi-start-object-evidence
+          path: evidence/
+          if-no-files-found: warn
+      - if: always()
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=${{ job.status == 'success' && 'success' || 'failure' }} -f context=r541/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
