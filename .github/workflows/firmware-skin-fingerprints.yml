@@ -1,100 +1,111 @@
-name: Read-only Audi firmware resource research
+name: Reuse stored Audi firmware for skin fingerprint inventory (NO INSTALL)
 on:
   push:
     branches: [research/firmware-skin-fingerprints]
-    paths: [.github/workflows/firmware-skin-fingerprints.yml]
+    paths: ['.github/workflows/firmware-skin-fingerprints.yml']
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
-  download-and-inventory:
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix:
-        include:
-          - label: K0730
-            filename: MHI2_CN_AUG22_K0730_MU0729_4M0906961EH.7z
-          - label: K1006-2
-            filename: MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+        image: [app70]
     env:
-      FIRMWARE_FILE: ${{ matrix.filename }}
+      GH_TOKEN: ${{ github.token }}
+      IMAGE: ${{ matrix.image }}
     steps:
-      - name: Prepare browser and archive utilities
-        run: |
-          python -m pip install playwright
-          python -m playwright install --with-deps chromium
-          sudo apt-get update -qq
-          sudo apt-get install -y p7zip-full
-      - name: Use the site's ordinary free download button
-        shell: bash
-        run: |
-          mkdir -p report
-          python - <<'PY'
-          from playwright.sync_api import sync_playwright
-          from pathlib import Path
-          import os, re
-          filename=os.environ["FIRMWARE_FILE"]
-          with sync_playwright() as p:
-              browser=p.chromium.launch(headless=True)
-              page=browser.new_page(accept_downloads=True)
-              try:
-                  response=page.goto("https://mibvault.com/files/MHI2%20-%20HARMAN/Firmware/Audi/CN",wait_until="domcontentloaded",timeout=90000)
-                  print("HTTP",response.status,"title",page.title())
-                  page.get_by_text(filename,exact=True).first.wait_for(timeout=45000)
-                  print("Found",filename)
-                  page.screenshot(path="report/before.png")
-                  node=page.get_by_text(filename,exact=True).first
-                  row=node.locator("xpath=ancestor::*[.//*[self::button or self::a][contains(translate(normalize-space(concat(@aria-label,' ',@title,' ',string(.))),'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz'),'download')]][1]")
-                  button=row.get_by_role("button",name=re.compile("download",re.I))
-                  link=row.get_by_role("link",name=re.compile("download",re.I))
-                  action=button.or_(link)
-                  if action.count()!=1:
-                      action=row.locator("button[title*='Download' i], a[title*='Download' i], button[aria-label*='Download' i], a[aria-label*='Download' i]")
-                  if action.count()!=1:
-                      raise RuntimeError("Could not uniquely identify download control for target file")
-                  action.click(timeout=30000)
-                  with page.expect_download(timeout=180000) as dl:
-                      page.get_by_text(re.compile(r"Download now at 50 Mbps",re.I)).first.click(timeout=30000)
-                  download=dl.value
-                  download.save_as("firmware.7z")
-                  print("Downloaded",download.suggested_filename,Path("firmware.7z").stat().st_size)
-              finally:
-                  try:
-                      Path("report/page.txt").write_text(page.locator("body").inner_text(timeout=5000))
-                      page.screenshot(path="report/after.png")
-                  except Exception:
-                      pass
-                  browser.close()
-          PY
-      - name: Inventory and extract only target files
-        shell: bash
-        run: |
-          sha256sum firmware.7z > report/archive.sha256
-          7z l -slt firmware.7z > report/archive-inventory.txt
-          mkdir -p extracted
-          7z x -y -oextracted firmware.7z -r 'content.kzb' 'lsd.sh' 'lsd.jxe' > report/extraction.txt
-          python - <<'PY'
-          import hashlib, pathlib, json
-          targets={"content.kzb","lsd.sh","lsd.jxe"}
-          rows=[]
-          baseline="c5206df5814e48e5f521203ac18cc72ed136afaa06f7fef8f285e64a42a2111e"
-          for f in sorted(pathlib.Path("extracted").rglob("*")):
-              if f.is_file() and not f.is_symlink() and f.name.lower() in targets:
-                  with f.open("rb") as stream:
-                      digest=hashlib.file_digest(stream,"sha256").hexdigest()
-                  rows.append(dict(path=str(f.relative_to("extracted")),size=f.stat().st_size,sha256=digest,match_k1006_2_content_kzb=(digest==baseline if f.name.lower()=="content.kzb" else None)))
-          pathlib.Path("report/resources.json").write_text(json.dumps(rows,indent=2))
-          print(json.dumps(rows,indent=2))
-          if not rows:
-              print("No direct targets: inspect archive inventory for nested images. Compatibility remains unverified.")
-          PY
-      - name: Save research report (no firmware redistribution)
-        if: always()
-        uses: actions/upload-artifact@v4
+      - uses: actions/checkout@v4
         with:
-          name: ${{ matrix.label }}-resource-fingerprint-report
+          ref: 86baa108ec490e0863f49bf15eb7a8b95cbb311d
+          sparse-checkout: tools
+          persist-credentials: false
+      - name: Reuse retained firmware artifact
+        run: |
+          mkdir -p firmware report
+          gh run download 46358199533 --repo "$GITHUB_REPOSITORY" --name Audi-K1006-2-original --dir firmware
+          test -s firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          7z t firmware/*.7z > /dev/null
+      - name: Prepare previously used read-only extraction tools
+        run: |
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv /tmp/extract-venv
+          /tmp/extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+      - name: Extract the selected stock image in runner temporary storage
+        run: |
+          set -euo pipefail
+          src=firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          if [ "$IMAGE" = app70 ]; then
+            python3 tools/mu1005_extract_app70.py "$src" "$RUNNER_TEMP/app70/app.img"
+            /tmp/extract-venv/bin/python extractor/tools/extract_firmware.py --source "$RUNNER_TEMP/app70/app.img" --output "$RUNNER_TEMP/hmi-tree" --variant 70 --qnxmount-root "$PWD/qnxmount" >/dev/null
+          else
+            /tmp/extract-venv/bin/python tools/mu1005_extract_stage2.py "$src" "$RUNNER_TEMP/hmi-tree" --toolkit extractor --qnxmount qnxmount --report "$RUNNER_TEMP/stage2-summary.json"
+          fi
+      - name: Record stock skin resources and dependencies
+        run: |
+          python3 - <<'PY'
+          import pathlib, os, hashlib, json
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"hmi-tree/filesystems"
+          rows=[]
+          for p in sorted(root.rglob("*")):
+              if p.is_symlink() or not p.is_file(): continue
+              rel=p.relative_to(root)
+              if p.name.lower() not in {"content.kzb","lsd.sh","lsd.jxe"} and not ("lsd" in rel.parts and p.suffix.lower() in {".jxe",".jar",".so",".sh",".conf"}): continue
+              with p.open("rb") as f:
+                  sha=hashlib.file_digest(f,"sha256").hexdigest()
+              rows.append(dict(path=str(rel),size=p.stat().st_size,sha256=sha))
+          baseline="c5206df5814e48e5f521203ac18cc72ed136afaa06f7fef8f285e64a42a2111e"
+          report=dict(train="MHI2_CN_AU57x_K1006_2",source_run=46358199533,source_artifact=15349102190,resources=rows,content_kzb_matches_car=any(r["path"].endswith("/content.kzb") and r["size"]==53119874 and r["sha256"]==baseline for r in rows))
+          pathlib.Path("report/stock-fingerprints.json").write_text(json.dumps(report,indent=2))
+          print(json.dumps(report,indent=2))
+          assert report["content_kzb_matches_car"]
+          assert any(r["path"].endswith("/lsd.sh") for r in rows), "No original startup script found"
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: AU57x-K1006-2-stock-skin-fingerprints
           path: report/
-          retention-days: 7
+          retention-days: 14
+          if-no-files-found: error
+  legacy-inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Inspect existing K0384 archive directory only
+        run: |
+          mkdir -p firmware report
+          gh run download 46358088503 --repo "$GITHUB_REPOSITORY" --name Audi-K0384-original --dir firmware
+          src=$(find firmware -type f -iname '*.rar' -print -quit)
+          test -n "$src"
+          7z l -slt "$src" > report/K0384-archive-directory.txt
+          python3 - <<'PY'
+          import pathlib,json,re
+          s=pathlib.Path("report/K0384-archive-directory.txt").read_text(errors="replace")
+          paths=re.findall(r"(?m)^Path = (.*)$",s)
+          targets=[x for x in paths if re.search(r"(content\.kzb|lsd\.sh|lsd\.jxe|app\.img|metainfo2\.txt)$",x,re.I)]
+          result=dict(source_run=46358088503,source_artifact=15349948635,has_3gpcn_layout=any("3GPCN384AU3G" in x for x in paths),encrypted_entries=len(re.findall(r"(?m)^Encrypted = \+$",s)),target_paths=targets,compatibility="not established; directory inspection only")
+          pathlib.Path("report/K0384-summary.json").write_text(json.dumps(result,indent=2))
+          print(json.dumps(result,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: K0384-legacy-directory-report
+          path: report/
+          retention-days: 14
+          if-no-files-found: error
