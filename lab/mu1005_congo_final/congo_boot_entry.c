@@ -9,7 +9,11 @@ static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
 static MuCongoAutoStart startup;
 static MuCongoAutoConfig config;
 static int phase,stop_requested;
-static int stop(void*unused){(void)unused;return __sync_val_compare_and_swap(&stop_requested,0,0);}
+static int stop(void*unused){
+ (void)unused;
+ pthread_mutex_lock(&lock);int requested=stop_requested;pthread_mutex_unlock(&lock);
+ return requested;
+}
 static void *worker(void*unused){
  (void)unused;
  int r=mu_congo_auto_start_run(&startup,&config,stop,NULL);
@@ -18,7 +22,7 @@ static void *worker(void*unused){
 }
 static void boot_arm(void){
  pthread_mutex_lock(&lock);
- if(!phase&&au57x_r92_stock_image_verified()==1)phase=1;
+ if(!phase&&!stop_requested&&au57x_r92_stock_image_verified()==1)phase=1;
  pthread_mutex_unlock(&lock);
 }
 #if defined(__QNXNTO__) && defined(__arm__) && UINTPTR_MAX==UINT32_MAX
@@ -37,7 +41,7 @@ int mu_congo_boot_bind(const MuCongoAutoConfig*c){
  if(!c||!c->daemon||!c->notify||!c->queue||!c->digest||!c->authorized||
  !c->retired||!c->released)return -1;
  pthread_mutex_lock(&lock);
- if(phase!=1){int r=!phase?1:-1;pthread_mutex_unlock(&lock);return r;}
+ if(stop_requested||phase!=1){int r=!stop_requested&&!phase?1:-1;pthread_mutex_unlock(&lock);return r;}
  pthread_attr_t a;
  if(pthread_attr_init(&a)!=0){phase=-1;pthread_mutex_unlock(&lock);return -1;}
  if(pthread_attr_setdetachstate(&a,PTHREAD_CREATE_DETACHED)!=0){
@@ -50,7 +54,14 @@ int mu_congo_boot_bind(const MuCongoAutoConfig*c){
  pthread_mutex_unlock(&lock);
  return rc?-1:0;
 }
-void mu_congo_boot_request_stop(void){__sync_lock_test_and_set(&stop_requested,1);}
+void mu_congo_boot_request_stop(void){
+ pthread_mutex_lock(&lock);
+ stop_requested=1;
+ /* A stop before owner publication cancels the pending startup; never
+  * start a worker later using stale bindings. Running worker retires itself. */
+ if(phase==0||phase==1)phase=3;
+ pthread_mutex_unlock(&lock);
+}
 int mu_congo_boot_status(void){
  pthread_mutex_lock(&lock);int r=phase;pthread_mutex_unlock(&lock);return r;
 }
