@@ -1,0 +1,136 @@
+name: NAS 3.723 R80 parallel native drive A B (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/nas723-drive-parallel-r80.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        image: [app70]
+        route: [A, B]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMAGE: ${{ matrix.image }}
+      ROUTE: ${{ matrix.route }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 86baa108ec490e0863f49bf15eb7a8b95cbb311d
+          sparse-checkout: tools
+          persist-credentials: false
+      - name: Reuse retained firmware artifact
+        run: |
+          mkdir -p firmware report
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          test -s firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          7z t firmware/*.7z > /dev/null
+      - name: Prepare previously used read-only extraction tools
+        run: |
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv /tmp/extract-venv
+          /tmp/extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+          git clone --depth 1 https://github.com/tfourj/MIB2-Patcher.git jxe-tools
+      - name: Extract the selected stock image in runner temporary storage
+        run: |
+          set -euo pipefail
+          src=firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          if [ "$IMAGE" = app70 ]; then
+            python3 tools/mu1005_extract_app70.py "$src" "$RUNNER_TEMP/app70/app.img"
+            /tmp/extract-venv/bin/python extractor/tools/extract_firmware.py --source "$RUNNER_TEMP/app70/app.img" --output "$RUNNER_TEMP/hmi-tree" --variant 70 --qnxmount-root "$PWD/qnxmount" >/dev/null
+          else
+            /tmp/extract-venv/bin/python tools/mu1005_extract_stage2.py "$src" "$RUNNER_TEMP/hmi-tree" --toolkit extractor --qnxmount qnxmount --report "$RUNNER_TEMP/stage2-summary.json"
+          fi
+      - name: Evaluate independent native texture route or cloned model route
+        run: |
+          set -euo pipefail
+          git init upstream
+          git -C upstream remote add origin https://github.com/Toprr/audi-a6-a7-c7-mib2-high-diy-info-database-carplay-cockpit-overlay-vehicle-data-3d-car-model-kzb-mods.git
+          git -C upstream fetch --depth 1 origin 9585ea88907411958a58ebb01e89b3c452abc73c
+          git -C upstream checkout --detach FETCH_HEAD
+          KZB=$(find "$RUNNER_TEMP/hmi-tree/filesystems" -name content.kzb -type f -print -quit)
+          export KZB
+          python3 upstream/tools/kzb/kzb_dir.py "$KZB" "$RUNNER_TEMP/kzb-dir.json"
+          python3 - <<'PY'
+          import os,json,pathlib,struct,re,collections,hashlib,sys
+          sys.path.insert(0,'upstream/tools/kzb')
+          import kzbmesh
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])
+          d=pathlib.Path(os.environ['KZB']).read_bytes()
+          assert hashlib.sha256(d).hexdigest()=='c5206df5814e48e5f521203ac18cc72ed136afaa06f7fef8f285e64a42a2111e'
+          inventory=json.loads((root/'kzb-dir.json').read_text());ix={i+1:e for i,e in enumerate(inventory['files'])}
+          ordered=sorted(ix.values(),key=lambda e:e['off']);bounds={a['off']:b['off'] for a,b in zip(ordered,ordered[1:])};bounds[ordered[-1]['off']]=len(d)
+          def blob(e):
+              o=e['off'];n=struct.unpack_from('<I',d,o)[0];end=o+4+n+e['size'];assert n<=65536 and end<=bounds[o];return d[o:end]
+          def payload(e):
+              b=blob(e);return b[4+struct.unpack_from('<I',b)[0]:]
+          def aligned_refs(p,ids):
+              return [(q,struct.unpack_from('<I',p,q)[0]) for q in range(0,len(p)-3,4) if struct.unpack_from('<I',p,q)[0] in ids]
+          target=re.compile(r'^/Scenes/AU571(?:_S)?_PA_CharismaView_(?:Left|Right)sided/Root Node/CarLocator/CarMenuBackground$')
+          node_refs=collections.defaultdict(list);mesh_mats=collections.defaultdict(list);errors=[]
+          for i,e in ix.items():
+              if e['type']==120:
+                  try:p=payload(e);j=struct.unpack_from('<I',p,len(p)-4)[0]
+                  except Exception:continue
+                  if j in ix and ix[j]['type']==500:node_refs[j].append(e['path'])
+              elif e['type']==500:
+                  try:
+                      b=blob(e);v=kzbmesh.parse_auto(b,e['off']);assert kzbmesh.build(v,v['ref'])==b
+                      for sub in v['subs']:mesh_mats[sub['mat']].append(i)
+                  except Exception as ex:errors.append(dict(index=i,path=e['path'],error=str(ex)))
+          route=os.environ['ROUTE']
+          if route=='A':
+              p=payload(ix[456]);assert struct.unpack_from('<I',p,88)[0]==5517
+              t=payload(ix[5517]);images=aligned_refs(t,{i for i,e in ix.items() if e['type']==10})
+              materials=[]
+              for i,e in ix.items():
+                  if e['type']!=ix[456]['type']:continue
+                  try:r=aligned_refs(payload(e),{5517})
+                  except Exception:continue
+                  if r:materials.append(dict(index=i,path=e['path'],fields=r,meshes=mesh_mats[i]))
+              consumers=node_refs[580];drive=[x for x in consumers if target.match(x)]
+              assert len(drive)==4
+              exclusive=len(consumers)==4 and all(target.match(x) for x in consumers)
+              result=dict(route=route,target_nodes=drive,other_mesh_consumers=[x for x in consumers if not target.match(x)],material_456_meshes=mesh_mats[456],texture_5517_candidate_images=[dict(offset=q,index=i,path=ix[i]['path'],size=ix[i]['size']) for q,i in images],material_texture_candidate_consumers=materials,exclusive=exclusive,decision='No direct replacement when shared by other scenes; no resource writes.')
+              print('R80_A_DIRECT_EXCLUSIVE',exclusive,'other_scene_count',len(consumers)-len(drive))
+          else:
+              # Evaluate possible same-directory-slot clone without expanding the directory.
+              # A zero observed node reference is not proof of an unused resource.
+              orig=ix[580];m=blob(orig);v=kzbmesh.parse_auto(m,orig['off']);assert kzbmesh.build(v,v['ref'])==m
+              slack=ordered[0]['off']-inventory['dir_end']
+              # New mesh/material/texture/image directory entries each require >=20 bytes.
+              min_new_entries=4*20
+              mesh_donors=[]
+              for i,e in ix.items():
+                  if e['type']!=500 or i==580 or node_refs[i]:continue
+                  try:
+                      raw=blob(e);v2=kzbmesh.parse_auto(raw,e['off'])
+                      if kzbmesh.build(v2,v2['ref'])!=raw or len(raw)!=len(m):continue
+                      mesh_donors.append(dict(index=i,path=e['path'],blob_bytes=len(raw),observed_node_uses=len(node_refs[i])))
+                  except Exception:continue
+              result=dict(route=route,directory_slack=slack,minimum_new_directory_bytes=min_new_entries,can_append_four_entries_without_relocation=slack>=min_new_entries,observed_mesh_698_consumers=node_refs[698],equal_size_unreferenced_mesh_candidates=mesh_donors,mesh_parse_error_count=len(errors),decision='No clone accepted without verified directory capacity and isolated resource references. No writes.')
+              print('R80_B_CLONE_CAPACITY',slack,min_new_entries,'donor_candidates',len(mesh_donors))
+          pathlib.Path('report/r80-'+route+'.json').write_text(json.dumps(result,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nas723-r80-drive-${{ matrix.route }}
+          path: report/
+          if-no-files-found: error
+          retention-days: 14
