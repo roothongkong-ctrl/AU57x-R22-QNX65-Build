@@ -1,0 +1,30 @@
+name: Import K0384 firmware
+on:
+  push:
+    branches: [firmware-k0384-import]
+    paths: ['.github/workflows/import-k0384.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Download original archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p firmware
+          curl --fail --location --retry 3 --connect-timeout 20 --max-time 2100 --output firmware/K0384.rar 'https://ccnnai.duckdns.org:1232/share/%E5%A5%A5%E8%BF%AA%E5%9B%BA%E4%BB%B6K0384.rar'
+          python3 -c 'from pathlib import Path; p=Path("firmware/K0384.rar"); f=p.open("rb"); assert f.read(7)==bytes.fromhex("526172211a0700") or (f.seek(0)==0 and f.read(8)==bytes.fromhex("526172211a070100")), "Not a RAR archive"'
+          sha256sum firmware/K0384.rar > firmware/K0384.sha256
+          ls -lh firmware
+      - name: Store original archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: Audi-K0384-original
+          path: firmware/
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
