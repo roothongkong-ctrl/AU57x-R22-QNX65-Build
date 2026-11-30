@@ -118,6 +118,22 @@ int main(void){
  assert(cp_auth_receive(&auth,x,6)==CP_AUTH_OWNER&&auth.stage==CP_AUTH_FAILED);
  assert((unsigned)transmits==before);auth_control_ok=1;revoke_during_cert=0;
  assert(!cp_auth_live(&auth));puts("PASS authentication control lease revoked during provider call: no send");
+ /* A direct caller must not revive the borrowed credential provider after
+  * observing owner loss, even if the external predicate later becomes true. */
+ cp_stock_mfi_invalidate(&stock);
+ assert(cp_stock_mfi_bind(&stock,lib,&o,7,3)==CP_STOCK_OK);
+ int calls=cert_calls;
+ owner_ok=0;n=999;
+ assert(cp_stock_mfi_cert(&stock,buf,sizeof buf,&n)==CP_STOCK_OWNER&&n==0);
+ owner_ok=1;
+ assert(!cp_stock_mfi_live(&stock)&&cert_calls==calls);
+ assert(cp_stock_mfi_bind(&stock,lib,&o,7,3)==CP_STOCK_OK);
+ calls=sign_calls;wired_idle=0;n=999;
+ uint8_t ch[20]={0};
+ assert(cp_stock_mfi_sign(&stock,ch,sizeof ch,buf,sizeof buf,&n)==CP_STOCK_OWNER&&n==0);
+ wired_idle=1;
+ assert(!cp_stock_mfi_live(&stock)&&sign_calls==calls);
+ puts("R473_REVOKED_BORROWED_MFI_BINDING_NOT_REVIVED");
  cp_stock_mfi_invalidate(&stock);dlclose(lib);
  puts("AU57X_R41_STOCK_MFI_IAP2_CSM_HOST_PASS");return 0;
 }

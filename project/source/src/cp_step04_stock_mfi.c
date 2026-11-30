@@ -64,7 +64,7 @@ int cp_stock_mfi_cert(struct cp_stock_mfi *s,uint8_t *dst,size_t cap,size_t *n){
  uint8_t *owned=NULL;size_t size=0;int r;
  if(n)*n=0;
  if(!s||!dst||!n||!s->copy_certificate)return CP_STOCK_INVALID;
- if(!cp_stock_mfi_live(s))return CP_STOCK_OWNER;
+ if(!cp_stock_mfi_live(s)){cp_stock_mfi_invalidate(s);return CP_STOCK_OWNER;}
  r=s->copy_certificate(&owned,&size);
  return finish_oem(s,r,owned,size,dst,cap,CP_STOCK_CERT_MAX,n);
 }
@@ -74,7 +74,7 @@ int cp_stock_mfi_sign(struct cp_stock_mfi *s,const uint8_t *challenge,size_t len
  if(n)*n=0;
  if(!s||!dst||!n||!challenge||len!=CP_STOCK_CHALLENGE||
     !s->create_signature)return CP_STOCK_INVALID;
- if(!cp_stock_mfi_live(s))return CP_STOCK_OWNER;
+ if(!cp_stock_mfi_live(s)){cp_stock_mfi_invalidate(s);return CP_STOCK_OWNER;}
  r=s->create_signature(challenge,len,&owned,&size);
  return finish_oem(s,r,owned,size,dst,cap,CP_STOCK_SIGNATURE_MAX,n);
 }
