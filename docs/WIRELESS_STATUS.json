@@ -58,8 +58,8 @@
   ],
   "first_connection": "manual",
   "history_preserved": true,
-  "latest_review": "R476 fix actual R475 compile error; same three-way test, no standalone rerun",
-  "next_action": "Read joint markers: bridge connection, original transport init, both directional original callback bytes and phone protocol. If original init remains blocked by absent hardware, do not pretend full integrated success or keep rerunning identical guest.",
+  "latest_review": "R477 correct exact boot path and preflight before expensive archive extraction",
+  "next_action": "Check preflight and actual three-way runtime. Do not treat preparation as interface connected; no original firmware uploaded to new public caches.",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
     "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
@@ -341,8 +341,14 @@
       "original_and_phone_inputs": "PASS"
     },
     "r476": {
+      "run": 46479211782,
+      "job": 142061624162,
+      "status": "ALL_ARM_BUILD_PASS_BOOT_TRANSFORM_FAILED",
+      "reason": "MKIFS_PATH exact anchor omitted $T/lib; no joint runtime yet"
+    },
+    "r477": {
       "status": "SUBMITTED",
-      "scope": "include real open prototype before local fixed-source macro; use function-like macro only for diagnostic calls, no change to OEM or auth"
+      "scope": "fix actual pinned script anchor, early complete transformation syntax preflight and early adapter compilation; original files kept runner-local, no public OEM cache"
     }
   }
 }

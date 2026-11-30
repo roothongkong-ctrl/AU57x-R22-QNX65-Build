@@ -36,6 +36,49 @@ jobs:
           test "$(git -C harman rev-parse HEAD)" = e3161d169ee4354852958d6277d592f4957945eb
           p=harman/docs/research/mhi2-native-wireless-2026-10/prototype/probe/transport-btstream
           python3 lab/mu1005_harman_fix/patch.py "$p/ipod_transport_btstream.c" stage/fixed.c
+      - name: Fetch locked public QNX boot environment and QEMU
+        run: |
+          set -euxo pipefail
+          git init toolchain
+          git -C toolchain remote add origin https://github.com/luka-dev/qnx65-armv7-toolchain.git
+          git -C toolchain fetch --depth 1 origin baa45224f18ae6b13c2e9c77c6663bb8181eb6a1
+          git -C toolchain checkout --detach FETCH_HEAD
+          test "$(git -C toolchain rev-parse HEAD)" = baa45224f18ae6b13c2e9c77c6663bb8181eb6a1
+          for f in startup-virt libstartup.a devc-serdebug u-boot.bin; do test -s "toolchain/tests/qemu/$f"; done
+          if ! command -v qemu-system-arm >/dev/null; then
+            test -f /etc/apt/sources.list.d/ubuntu.sources
+            aptopts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+            sudo apt-get "${aptopts[@]}" update -qq
+            sudo apt-get "${aptopts[@]}" install -y -qq qemu-system-arm
+          fi
+          mkdir -p qnx-runtime-evidence
+          qemu-system-arm --version | tee qnx-runtime-evidence/qemu-version.log
+          sha256sum toolchain/tests/qemu/{startup-virt,libstartup.a,devc-serdebug,u-boot.bin} toolchain/tests/qemu-run.sh | tee qnx-runtime-evidence/boot-inputs.sha256
+      - name: Preflight all boot transformations BEFORE firmware download
+        run: |
+          set -euxo pipefail
+          mkdir -p "$RUNNER_TEMP/r477-fixture"
+          fixture="$RUNNER_TEMP/r477-fixture"
+          touch "$fixture/mm-ipod" "$fixture/ipod-drvr-iap2.so" "$fixture/ipod-transport-usbdevice.so" "$fixture/ipod-acp-i2c.so" "$fixture/ipod-transport-btstream.so" "$fixture/r475-bridge" "$fixture/phone-qemu-probe"
+          printf '%s\n' '/usr/lib/ipod-drvr-iap2.so ipod-drvr-iap2.so' > "$fixture/plugin_aliases.txt"
+          printf '%s\n' '/usr/lib/ipod-acp-i2c.so' > "$RUNNER_TEMP/r477-acp-aliases.txt"
+          cp toolchain/tests/qemu-run.sh toolchain/tests/qemu-r477-preflight.sh
+          python3 lab/mu1005_original_ipod/prepare_ifs.py toolchain/tests/qemu-r477-preflight.sh "$fixture"
+          python3 lab/mu1005_harman_loader/alias.py toolchain/tests/qemu-r477-preflight.sh
+          python3 lab/mu1005_harman_acp/alias.py toolchain/tests/qemu-r477-preflight.sh "$RUNNER_TEMP/r477-acp-aliases.txt"
+          python3 lab/mu1005_joint_r475/prepare.py toolchain/tests/qemu-r477-preflight.sh
+          sh -n toolchain/tests/qemu-r477-preflight.sh
+          python3 lab/mu1005_joint_r475/preflight.py toolchain/tests/qemu-r477-preflight.sh
+          echo R477_BOOT_TRANSFORMS_PREFLIGHT_PASS
+      - name: Compile bridge and transport BEFORE firmware download
+        run: |
+          set -euxo pipefail
+          docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 bash -ec '
+            p=harman/docs/research/mhi2-native-wireless-2026-10/prototype/probe/transport-btstream
+            cc=arm-unknown-nto-qnx6.5.0eabi-gcc
+            "$cc" -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -fPIC -shared -Wl,--no-undefined -I"$p" -Istage lab/mu1005_joint_r475/transport.c -lsocket -lc -o stage/ipod-transport-btstream.so
+            "$cc" -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -O2 -Iproject/source/src lab/mu1005_joint_r475/bridge.c project/source/src/cp_bt_bridge.c -lsocket -lc -o stage/r475-bridge
+          '
       - name: Obtain retained archive from existing NAS task (no second NAS request)
         run: |
           set -euo pipefail
@@ -90,32 +133,12 @@ jobs:
           mkdir -p qnx-runtime-evidence
           python3 lab/mu1005_original_ipod/stage.py "${RUNNER_TEMP}/combined" "$RUNNER_TEMP/oem-launch-private" qnx-runtime-evidence/staged.json
           cp "$RUNNER_TEMP/oem-launch-private/profile.h" lab/mu1005_joint_r475/profile.h
-      - name: Fetch locked public QNX boot environment and QEMU
-        run: |
-          set -euxo pipefail
-          git init toolchain
-          git -C toolchain remote add origin https://github.com/luka-dev/qnx65-armv7-toolchain.git
-          git -C toolchain fetch --depth 1 origin baa45224f18ae6b13c2e9c77c6663bb8181eb6a1
-          git -C toolchain checkout --detach FETCH_HEAD
-          test "$(git -C toolchain rev-parse HEAD)" = baa45224f18ae6b13c2e9c77c6663bb8181eb6a1
-          for f in startup-virt libstartup.a devc-serdebug u-boot.bin; do test -s "toolchain/tests/qemu/$f"; done
-          if ! command -v qemu-system-arm >/dev/null; then
-            test -f /etc/apt/sources.list.d/ubuntu.sources
-            aptopts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
-            sudo apt-get "${aptopts[@]}" update -qq
-            sudo apt-get "${aptopts[@]}" install -y -qq qemu-system-arm
-          fi
-          qemu-system-arm --version | tee qnx-runtime-evidence/qemu-version.log
-          sha256sum toolchain/tests/qemu/{startup-virt,libstartup.a,devc-serdebug,u-boot.bin} toolchain/tests/qemu-run.sh | tee qnx-runtime-evidence/boot-inputs.sha256
-      - name: Build joint bridge, diagnostic transport and supervisor
+      - name: Stage exact ACP and compile original-specific supervisor
         run: |
           set -euxo pipefail
           python3 lab/mu1005_harman_acp/stage.py "$RUNNER_TEMP/combined" "$RUNNER_TEMP/oem-launch-private" evidence/acp.json stage/acp-aliases.txt
           docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 bash -ec '
-            p=harman/docs/research/mhi2-native-wireless-2026-10/prototype/probe/transport-btstream
             cc=arm-unknown-nto-qnx6.5.0eabi-gcc
-            "$cc" -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -fPIC -shared -Wl,--no-undefined -I"$p" -Istage lab/mu1005_joint_r475/transport.c -lsocket -lc -o stage/ipod-transport-btstream.so
-            "$cc" -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -O2 -Iproject/source/src lab/mu1005_joint_r475/bridge.c project/source/src/cp_bt_bridge.c -lsocket -lc -o stage/r475-bridge
             "$cc" -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -O2 lab/mu1005_joint_r475/supervisor.c -lc -o stage/r475-supervisor
           '
           cp stage/ipod-transport-btstream.so stage/r475-bridge phone-artifact/out/phone-qemu-probe "$RUNNER_TEMP/oem-launch-private/"
@@ -129,6 +152,7 @@ jobs:
           python3 lab/mu1005_harman_acp/alias.py toolchain/tests/qemu-run.sh stage/acp-aliases.txt
           python3 lab/mu1005_joint_r475/prepare.py toolchain/tests/qemu-run.sh
           sh -n toolchain/tests/qemu-run.sh
+          python3 lab/mu1005_joint_r475/preflight.py toolchain/tests/qemu-run.sh
           rc=0
           QEMU_KEEP_LOG="$RUNNER_TEMP/r475-serial.log" QEMU_TIMEOUT=145 QEMU_RUN_SECS=95 sh toolchain/tests/qemu-run.sh "$PWD/stage/r475-supervisor" 8.5 > "$RUNNER_TEMP/r475-private.log" 2>&1 || rc=$?
           echo "RUNNER_RC=$rc" > evidence/runner.txt
