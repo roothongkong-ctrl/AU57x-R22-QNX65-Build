@@ -59,7 +59,7 @@
   "first_connection": "manual",
   "history_preserved": true,
   "latest_review": "R477 correct exact boot path and preflight before expensive archive extraction",
-  "next_action": "Check preflight and actual three-way runtime. Do not treat preparation as interface connected; no original firmware uploaded to new public caches.",
+  "next_action": "Read actual R477 joint runtime and R478 fast new bridge boundary tests; fix demonstrated problems, no redundant OEM extraction.",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
     "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
@@ -347,8 +347,13 @@
       "reason": "MKIFS_PATH exact anchor omitted $T/lib; no joint runtime yet"
     },
     "r477": {
+      "run": 46480124792,
+      "job": 142064867917,
+      "status": "PREFLIGHT_BUILD_STAGE_PASS_JOINT_RUNTIME_RUNNING"
+    },
+    "r478": {
       "status": "SUBMITTED",
-      "scope": "fix actual pinned script anchor, early complete transformation syntax preflight and early adapter compilation; original files kept runner-local, no public OEM cache"
+      "scope": "three independent new bridge boundary tests without firmware or QNX; R477 uninterrupted"
     }
   }
 }

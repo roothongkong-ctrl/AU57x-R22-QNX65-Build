@@ -1,0 +1,34 @@
+name: R478 independent new joint bridge regression without firmware (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105478-joint-bridge-fast.yml','lab/mu1005_joint_bridge_fast/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bridge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        case: [fragmented, stale, idle]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile actual new joint bridge, no original firmware
+        run: |
+          set -euxo pipefail
+          gcc -std=c99 -O2 -Wall -Wextra -Werror -Iproject/source/src lab/mu1005_joint_r475/bridge.c project/source/src/cp_bt_bridge.c -o /tmp/r478-bridge
+      - name: Exercise independent TCP boundary
+        env:
+          CASE: ${{ matrix.case }}
+        run: |
+          set -euo pipefail
+          python3 lab/mu1005_joint_bridge_fast/check.py /tmp/r478-bridge "$CASE"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R478-bridge-${{ matrix.case }}-NO-INSTALL
+          path: bridge.log
