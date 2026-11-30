@@ -1,0 +1,33 @@
+name: R521 reuse successful Tomasz wireless core
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105521-tomasz-core.yml','lab/mu1005_tomasz_core/stage.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  exact-upstream-core:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-oem-elf
+        id: firmware
+        with:
+          github-token: ${{ github.token }}
+          require-cache: 'true'
+      - name: Stage exact released wireless binaries only
+        env:
+          OEM_ROOT: ${{ steps.firmware.outputs.root }}
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 2 --max-time 120 'https://github.com/tomasz-twardzicki/MHI2-Carplay-Maps/releases/download/MU1367-v1.6.1/CarPlay_Maps_VC_MU1367_791_v1.6.1.zip' -o "$RUNNER_TEMP/tomasz.zip"
+          python3 lab/mu1005_tomasz_core/stage.py "$RUNNER_TEMP/tomasz.zip" "$OEM_ROOT" "$RUNNER_TEMP/tomasz-core"
+          mkdir evidence
+          cp "$RUNNER_TEMP/tomasz-core/CORE.json" evidence/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R521-upstream-core-manifest
+          path: evidence/CORE.json

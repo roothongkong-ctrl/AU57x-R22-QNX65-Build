@@ -1,0 +1,2 @@
+# R521 主方案切换
+采用 Tomasz MU1367 v1.6.1 实车成功的固定运行版本，来源 https://github.com/tomasz-twardzicki/MHI2-Carplay-Maps/releases/tag/MU1367-v1.6.1 。它继承 omonob 固定提交 76ed060794b2f5ded1d5fb148b7c99980bcd4045 。本车和其 FACTORY.json 的原厂 libairplay.so SHA256 均为 193a4fd9101ec2aa05e7159cfa307b96500810d379ca74a194f172adc13a46b5 。成功版本的 wcp_receiver 与 R441 的实际供体文件相同，保留原字节。新增直接从正式发布 ZIP 提取无线核心的可重复构建入口，校验正式包和每个源文件，不重写无线协议。禁止整包安装、复制仪表/JAR/原厂配置、跳过授权校验或 USB 安全机制。暂未适配 libbtwcp 的 MU1005 原厂蓝牙入口；接收器同一散列不代表所有依赖兼容。发布源二进制只在构建临时目录中使用，不重新发布。
