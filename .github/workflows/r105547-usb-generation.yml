@@ -1,0 +1,50 @@
+name: R547 USB peer generation regression (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105547-usb-generation.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  statuses: write
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        mode: [host-regression, qnx-object]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - if: matrix.mode == 'qnx-object'
+        uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - if: matrix.mode == 'host-regression'
+        run: |
+          set -euo pipefail
+          gcc -std=gnu99 -Wall -Wextra -Werror -Iproject/source/src -Iproject/source/legacy_mu1005/bluetooth -Ilab/mu1005_paired_start lab/mu1005_usb_exit/{usb_exit_watch,test_generation}.c lab/mu1005_paired_start/paired_start.c project/source/src/cp_wcp_autoconnect.c -o /tmp/r547
+          /tmp/r547
+      - if: matrix.mode == 'qnx-object'
+        run: |
+          docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 bash -ec '
+            C=arm-unknown-nto-qnx6.5.0eabi-gcc
+            R=arm-unknown-nto-qnx6.5.0eabi-readelf
+            "$C" -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -fPIC -Iproject/source/src -Iproject/source/legacy_mu1005/bluetooth -Ilab/mu1005_paired_start -c lab/mu1005_usb_exit/usb_exit_watch.c -o /tmp/r547.o
+            "$R" -h -sW /tmp/r547.o > /tmp/r547.symbols
+            grep "Machine:.*ARM" /tmp/r547.symbols
+            grep -w mu_paired_start_usb_ended_for_generation /tmp/r547.symbols
+            echo R547_QNX_USB_GENERATION_OBJECT_PASS
+          '
+  finish:
+    if: always()
+    needs: [check]
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          state=failure
+          if test "${{ needs.check.result }}" = success; then state=success; fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f "state=$state" -f context=r547/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
