@@ -160,6 +160,25 @@ int mu_bt_native_eir_buffer_matches(const uint8_t*b){
   (uintptr_t)b==(uintptr_t)(res.owner.services_address+0x31cu)&&
   ir5_discovery_ready(&res.bridge)==1;
 }
+int mu_bt_native_link_identity(uint32_t g,uint32_t*out){
+ if(!out)return 0;
+ *out=0;
+ InboundR5*b=&res.bridge;
+ if(!g||!ready(&res)||!b->initialized||b->dead||!b->had_link||
+    !b->native_link||!b->authorized||b->service.state!=IN_LINK||
+    b->service.uncertain_mask||b->ipc.failed||b->rf.failed||
+    !b->rf.connected||b->rf.generation!=g||!b->native_association||
+    memcmp(b->peer,b->rf.peer,6))return 0;
+ uint32_t a=b->native_association;
+ if(!mu38_registry_association(addr(&b->service.rf),a,res.owner.read_live,res.owner.opaque))return 0;
+ /* The original accepted security callback already proved this bond.
+  * An independent live authorization callback, if configured, must
+  * continue to agree. No repeat scan of stored bond records per packet. */
+ if(res.owner.paired_authorized&&res.owner.paired_authorized(res.owner.opaque,a,b->peer)!=1)return 0;
+ if(!cert(&res)||b->native_association!=a||!b->native_link||
+    !b->rf.connected||b->rf.generation!=g)return 0;
+ *out=a;return 1;
+}
 int mu_bt_native_tick(void){return ready(&res)&&res.bridge.initialized?ir5_tick(&res.bridge):-1;}
 int mu_bt_native_withdraw(int (*barrier)(void*,const Inbound*),void *p){
  if(!cert(&res)||!res.bridge.initialized||!barrier)return -1;
@@ -188,6 +207,7 @@ int mu_bt_native_attach_wire(const MuBtOwner*o,int fd,int(*witness)(void*,int),I
 int mu_bt_native_discovery_ready(void){return 0;}
 int mu_bt_native_eir_buffer_matches(const uint8_t*b){(void)b;return 0;}
 int mu_bt_native_refresh_eir(void){return -1;}
+int mu_bt_native_link_identity(uint32_t g,uint32_t*out){(void)g;if(out)*out=0;return 0;}
 int mu_bt_native_tick(void){return -1;}
 int mu_bt_native_withdraw(int (*barrier)(void*,const Inbound*),void *p){(void)barrier;(void)p;return -1;}
 int mu_bt_native_reclaim(int (*barrier)(void*,const Inbound*),void *p){(void)barrier;(void)p;return -1;}

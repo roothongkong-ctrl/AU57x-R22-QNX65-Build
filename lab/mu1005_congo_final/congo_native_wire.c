@@ -29,7 +29,7 @@ static int direct_daemon(void*v,int fd){
  CongoDirectStart*s=v;return s->original.daemon_verified(s->original.daemon_context,fd);
 }
 static int direct_link(void*v,uint32_t g){
- CongoDirectStart*s=v;return s->link_proof(s->link_context,g);
+ CongoDirectStart*s=v;return s->link_proof?s->link_proof(s->link_context,g):1;
 }
 /* Same exact FD witness is usable during supervisor staging and owner
  * adoption; owner-thread verification is separately enforced on adoption. */
@@ -38,7 +38,7 @@ static int direct_wire_daemon(void*v,int fd){
 }
 int mu_congo_direct_begin(CongoDirectStart*s,const MuBtNotifyBinding*n,
  const MuBtQueuePulseBinding*q,int(*link_proof)(void*,uint32_t),void*ctx,unsigned ticks){
- if(!s||s->start.phase||s->wire.initialized||!n||!q||!link_proof||
+ if(!s||s->start.phase||s->wire.initialized||!n||!q||
     n->wire_attach||n->ack_daemon_verified||!n->daemon_verified||
     !n->policy.safe_dispatch||!n->policy.wired_idle||!n->owner.owner_ready||
     !n->proof.on_original_iap2_owner)return -1;

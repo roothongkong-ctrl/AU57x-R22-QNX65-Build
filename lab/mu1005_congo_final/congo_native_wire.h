@@ -20,7 +20,8 @@ typedef struct {
 static inline int cnw_owner(void*v){CongoNativeWire*w=v;return w->owner_live(w->proof);}
 static inline int cnw_idle(void*v){CongoNativeWire*w=v;return w->wired_idle(w->proof);}
 static inline int cnw_link(void*v,uint32_t acl,uint32_t conn,uint32_t gen){
- CongoNativeWire*w=v;return acl==gen&&conn==gen&&w->link_live(w->proof,gen)==1;
+ CongoNativeWire*w=v;uint32_t actual=0;
+ return conn==gen&&mu_bt_native_link_identity(gen,&actual)==1&&actual==acl&&w->link_live(w->proof,gen)==1;
 }
 static inline int cnw_fd(void*v,int fd){CongoNativeWire*w=v;return w->fd==fd&&w->daemon_fd(w->proof,fd)==1;}
 static inline int congo_native_witness(void*v,int fd){
@@ -41,13 +42,13 @@ static inline int congo_native_wire_step(void*v,AuIpcStream*i,int fd){
   if(poll(&p,1,0)<0&&errno!=EINTR)return -1;
   if(p.revents&(POLLERR|POLLHUP|POLLNVAL))return -1;
   if(!i->rf->connected)return i->rf->generation?-1:0;
-  uint32_t g=i->rf->generation;
-  if(!g||w->link_live(w->proof,g)!=1)return -1;
+  uint32_t g=i->rf->generation,association=0;
+  if(!g||mu_bt_native_link_identity(g,&association)!=1||!association||w->link_live(w->proof,g)!=1)return -1;
   w->fd=fd;
   /* Use the real native inbound event as the bind witness. Do not invoke
    * congo_owner_init's outbound open path or fabricate a paired ACL. */
   w->owner.ops.ctx=w;w->owner.ops.on_owner=cnw_owner;w->owner.ops.wired_idle=cnw_idle;
-  w->owner.ops.link_matches=cnw_link;w->owner.connect.generation=g;
+  w->owner.ops.link_matches=cnw_link;w->owner.connect.generation=association;
   if(congo_bridge_init(&w->owner.data,i,g,g)||
      congo_socket_init(&w->socket,&w->owner,fd,cnw_fd,w))return -1;
   w->initialized=1;
@@ -56,7 +57,8 @@ static inline int congo_native_wire_step(void*v,AuIpcStream*i,int fd){
  return congo_socket_step(&w->socket)<0?-1:0;
 }
 /* Caller retains this storage until certified native and queue retirement.
- * Reuse the existing worker and original AO startup; no new native hook. */
+ * Reuse the existing worker and original AO startup; no new native hook.
+ * Optional link_proof is supplemental; actual native association is required. */
 typedef struct {
  MuDirectBtStart start;
  CongoNativeWire wire;
