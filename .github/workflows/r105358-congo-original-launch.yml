@@ -1,4 +1,4 @@
-name: R105.405 original wcpd actual dynamic-load closure (NO INSTALL)
+name: R105.407 original wireless services with pinned target stage1 and libc (NO INSTALL)
 on:
   push:
     branches: [mu1005-si-cprx-real-review]
@@ -15,7 +15,8 @@ jobs:
         include:
           - daemon: wcpd
             port: 57342
-          # Pair service is paused until the four real NVIDIA providers are recovered.
+          - daemon: wcppaird
+            port: 57343
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -51,6 +52,7 @@ jobs:
           python3 original-tools/tools/mu1005_extract_app70.py "$archive" "$RUNNER_TEMP/app70/app.img"
           /tmp/extract-venv/bin/python extractor/tools/extract_firmware.py --source "$RUNNER_TEMP/app70/app.img" --output "$RUNNER_TEMP/original/app70" --variant 70 --qnxmount-root "$PWD/qnxmount" > /tmp/app-summary.json
           /tmp/extract-venv/bin/python tools/mu1005_extract_stage2.py "$archive" "$RUNNER_TEMP/original/stage2" --toolkit extractor --qnxmount qnxmount --report /tmp/stage2-summary.json
+          /tmp/extract-venv/bin/python lab/mu1005_congo_final/recover_stage1.py "$archive" "$RUNNER_TEMP/original" extractor
       - name: Recover unchanged original executable
         run: |
           set -euxo pipefail
@@ -80,6 +82,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: R105405-${{ matrix.daemon }}-original-diagnostics-NO-INSTALL
+          name: R105407-${{ matrix.daemon }}-original-diagnostics-NO-INSTALL
           path: evidence/
           if-no-files-found: warn

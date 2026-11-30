@@ -53,4 +53,10 @@ if sdk:
     one(a,prefix+'\n'+a[:-1]+' '+' '.join(sdk)+'"')
     a='seen=" libc.so.3 libm.so.2 libsocket.so.3 '+' '.join(libs)+' "'
     one(a,a[:-1]+' '.join(sdk)+' "')
+# Only disposable guest libc, genuine original stack-protection implementation.
+assert stage.with_name(stage.name+"-oem-libc").is_file()
+one('cp "$BIN" "$WORK/$NAME"', 'cp "$BIN" "$WORK/$NAME"\ncp "$QNX_CONGO_STAGE-oem-libc" "$WORK/oem-libc.so.3"')
+one('export MKIFS_PATH=/w:$T/boot/sys:$T/bin:$T/sbin:$T/lib:$T/usr/lib',
+    'cp /w/oem-libc.so.3 /w/libc.so.3\nexport MKIFS_PATH=/w:$T/boot/sys:$T/bin:$T/sbin:$T/lib:$T/usr/lib')
+one('libc.so.3\nlibm.so.2','[+raw +page_align perms=0555] libc.so.3\nlibm.so.2')
 p.write_text(s)

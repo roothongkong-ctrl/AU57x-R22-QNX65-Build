@@ -42,6 +42,12 @@ if stockroot.is_dir():
         if not q.is_relative_to(root) or not 0<q.stat().st_size<12000000:continue
         with q.open("rb") as fp:
             if elf(fp.read(20)):stock[f.name].append(q)
+# Original target libc only in disposable guest, never replace vehicle files.
+libc_sha="23c9fd7e190bb13ccb23314b5f67697f29ce52ff0e483f487c33c473e6aea418"
+libc=[q for q in stock.get("libc.so.3",[]) if sha(q.read_bytes())==libc_sha]
+assert libc,"R406 original libc not recovered"
+out.with_name(out.name+"-oem-libc").write_bytes(libc[0].read_bytes())
+print("R406_ORIGINAL_LIBC",libc_sha)
 todo=[daemon,"libwcpshim.so","libcpp-ne.so.5"]  # R404 actual dlopen error, original donor runtime
 if daemon=="wcppaird":todo.append("libairplay.so")
 seen=set();missing={};sdk_required=set()
@@ -53,6 +59,9 @@ while todo:
     d=None;origin=None
     for area in order:
         if (area,n) in donor:d=donor[area,n];origin="donor/"+area;break
+    if n=="libc.so.3":
+        todo.extend(needed(libc[0].read_bytes()))
+        continue
     if d is None and n in sdk:
         print("SDK_PROVIDER",n);sdk_required.add(n);continue
     if d is None:
