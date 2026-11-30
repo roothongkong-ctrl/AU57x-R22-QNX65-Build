@@ -1,0 +1,45 @@
+name: R450 SD receiver-only manual vehicle experiment
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105450-sd-receiver-trial.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - name: Build one manual receiver-only SD package
+        run: |
+          set -euxo pipefail
+          mkdir -p sd/mod/r450 output
+          git init donor
+          git -C donor remote add origin https://github.com/omonob/VW-MHI2-Wireless-Carplay-Maps
+          git -C donor fetch --depth 1 origin aec37f5b1c87a0d961d16fe4328ac3638d0a833e
+          git -C donor checkout --detach FETCH_HEAD
+          root=donor/standalone/SD_ROOT/carplay/payload/wireless/profiles/AID12.3
+          cp "$root/wcp_receiver" "$root/libomonob-wireless-maps.so" sd/mod/r450/
+          (cd sd/mod/r450 && sha256sum -c <<'EOF'
+          f195665b0e9fb8a592618e64b7201ddfc536a9b082c6dd35db214b99d5e01de1  wcp_receiver
+          b40e381e0d8b9c56b55b797570fcafe8861b2f026b3125feb9efeceeadfa1fa7  libomonob-wireless-maps.so
+          EOF
+          )
+          docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 arm-unknown-nto-qnx6.5.0eabi-gcc -std=gnu99 -D_QNX_SOURCE -O2 -Wall -Wextra -Werror -Itools/review_txn lab/mu1005_sd_r450/receiver_trial.c tools/review_txn/sha256.c -lsocket -o sd/mod/r450/receiver-trial
+          readelf -h sd/mod/r450/receiver-trial | grep -E 'Machine:.*ARM'
+          cp lab/mu1005_sd_r450/custom.sh sd/mod/
+          cp lab/mu1005_sd_r450/README_CN.txt sd/
+          sh -n sd/mod/custom.sh
+          (cd sd && zip -q -r ../output/R450-SD.zip mod README_CN.txt)
+          unzip -t output/R450-SD.zip
+          sha256sum output/R450-SD.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R450-SD-receiver-only
+          path: output/R450-SD.zip
+          if-no-files-found: error
