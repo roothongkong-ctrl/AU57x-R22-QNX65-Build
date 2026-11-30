@@ -136,3 +136,9 @@
 - R53 run 46349115078 两个任务成功（app70 job 141618276771：6484个文件、127个匹配路径；stage2 job 141618276967：423个文件）。从实际报告确认 ButtonWidget3D.render 未调用任何位图绘制方法，WizardWidget3D.render 调用标签、选择框、提示相关方法，IEngine3DWizard 提供 initializeWizard/updateFunctionState/setFocusedFunction，但未发现自定义图标纹理接口；普通 ButtonWidget.getCurrentImage 路线不能直接套用。原生引擎资源位置与格式仍待确认，不能视为图标修复完成。
 - app70 实际报告存在 mainGroups9AsiaCnASI.wlc、charisma5_MIBHigh3D 等系列布局（具体运行时选择尚未确定），资源统计包含 kzb、3ds、scs、esd 等格式。本地实际验证 R52 icons_design.zip 的九个身份、正常/选中、48/96两种尺寸共36张 RGBA PNG，尺寸和透明角、ZIP CRC通过，未接入车机。
 - R54 提交 bdcb60bb64d63f4e091a86d0f032aa687e57973b，单独检查 app70 场景容器头和目标布局结构，不重编QNX，不上传原厂二进制，不修改车辆控制代码。尚未获得运行结果；没有新安装包，仍按一次性验收目标。
+
+## 19. R54 结果与 R55 功能编号绑定
+- R54 run 46350859535/job 141623810224 成功。实际报告列出36份目标布局，mainGroups9AsiaCnASI.wlc 为543字节、charisma5_MIBHigh3D.wlc 为403字节，均以 AC ED 00 05 开头（Java序列化流），不是可直接编辑的XML。eso/content.kzb 为53119874字节，头为 .KZB；发现该容器不等于已确认它保存当前主菜单图标，未修改或重新打包该容器。
+- 实际 R53 反汇编摘要显示 WizardWidgetD4.initLayoutProperties 使用 getButtonPositions/getIconScaleFactors 并设置原厂按钮坐标与缩放；WizardWidget3D 有 getButtonCenterX/getButtonY、focus 及标签绘制逻辑。可评估只读复用这些数据的独立装饰绘制；不能认为普通 ButtonWidget.render 已在3D页面调用。
+- R55 从实际 mainGroupsWizard 反汇编确认九个 function ID：1003 car、1004 telephone、1005 connect、1007 navigation、1008 media、1009 radio、1010 sound、1011 assistance、1012 phone_interface。1002/1006/1013/1014/1015 和未知ID不接管。新增 MenuIconStateR55.java 与 TestMenuIconStateR55.java，仅独立身份、可见/启用/焦点到实际PNG文件的映射，尚未连接绘制或修改目标JAR。实际 javac --release 8 / java -Xverify:all 运行输出 R55_IDENTITY_ASSET_PASS cases=46080 stock=8；同时检查禁用状态不接管。测试仅证明映射及资源匹配，不是车机显示验证，也不证明所有布局组合存在于原车。
+- 下一步必须完成独立绘制接口和图标资源装载，不能以更多静态扫描代替实际渲染候选。车辆仍保留原厂控制、模型、警告；R50 车辆透明装饰审查候选未实车验证。仍无统一可安装新版，不要求用户分批上车。
