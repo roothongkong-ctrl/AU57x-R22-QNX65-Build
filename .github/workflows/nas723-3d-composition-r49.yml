@@ -1,0 +1,101 @@
+name: NAS 3.723 R49 menu and drive select native composition review (NO INSTALL) (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/nas723-3d-composition-r49.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        image: [stage2]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 86baa108ec490e0863f49bf15eb7a8b95cbb311d
+          sparse-checkout: tools
+          persist-credentials: false
+      - name: Reuse retained firmware artifact
+        run: |
+          mkdir -p firmware report
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          test -s firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          7z t firmware/*.7z > /dev/null
+      - name: Prepare previously used read-only extraction tools
+        run: |
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv /tmp/extract-venv
+          /tmp/extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+          git clone --depth 1 https://github.com/tfourj/MIB2-Patcher.git jxe-tools
+      - name: Extract the selected stock image in runner temporary storage
+        run: |
+          set -euo pipefail
+          src=firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          if [ "$IMAGE" = app70 ]; then
+            python3 tools/mu1005_extract_app70.py "$src" "$RUNNER_TEMP/app70/app.img"
+            /tmp/extract-venv/bin/python extractor/tools/extract_firmware.py --source "$RUNNER_TEMP/app70/app.img" --output "$RUNNER_TEMP/hmi-tree" --variant 70 --qnxmount-root "$PWD/qnxmount" >/dev/null
+          else
+            /tmp/extract-venv/bin/python tools/mu1005_extract_stage2.py "$src" "$RUNNER_TEMP/hmi-tree" --toolkit extractor --qnxmount qnxmount --report "$RUNNER_TEMP/stage2-summary.json"
+          fi
+      - name: Identify native 3D background and icon composition interfaces
+        run: |
+          set -euo pipefail
+          git init converter
+          git -C converter remote add origin https://github.com/luka-dev/jxe2jar.git
+          git -C converter fetch --depth 1 origin 9eeb45bbf14bf8afe3452c7be96a4d1f0206a286
+          git -C converter checkout --detach FETCH_HEAD
+          JXE=$(find "$RUNNER_TEMP/hmi-tree/filesystems" -type f -name lsd.jxe -print -quit)
+          test "$(sha256sum "$JXE" | cut -d' ' -f1)" = a5979e98eb765c942f8b2e2beca36c74ad4b4db31a08c1bf64e4b4f1da3d2787
+          python3 converter/src/jxe2jar.py "$JXE" "$RUNNER_TEMP/stock.jar" >/dev/null
+          python3 - <<'PY'
+          import os,re,zipfile,subprocess,concurrent.futures,pathlib,json
+          jar=os.environ['RUNNER_TEMP']+'/stock.jar'
+          with zipfile.ZipFile(jar) as z:
+              names=[n[:-6].replace('/','.') for n in z.namelist() if n.endswith('.class')]
+          selected=[n for n in names if n.rsplit('.',1)[-1] in {'ScreenWidget3D','ButtonWidget3D','WizardWidget3D','IEngine3D','IDisplayManager','DecoratorWidget','ScreenWidget','RedrawContext','AbstractWidget','HWGManager','HMITerminalImpl','ChoiceImageWidget'} or ('integration3d' in n and re.search(r'(Background|Texture|Engine3D|Layer|Compos)',n))]
+          assert any(n.endswith('.ScreenWidget3D') for n in selected)
+          assert any(n.endswith('.ButtonWidget3D') for n in selected)
+          def read(n):
+              p=subprocess.run(['javap','-classpath',jar,'-p','-c','-s',n],capture_output=True,text=True,check=True,timeout=60)
+              rows=[]
+              for line in p.stdout.splitlines():
+                  v=line.strip()
+                  if re.search(r'background|texture|opacity|alpha|layer|compos|bitmap|render|paint|depth|blend|scene|model|visibility',v,re.I):
+                      if re.match(r'(public|private|protected|static|final|abstract)\b',v) and '(' in v:
+                          rows.append(v)
+                      elif '// Method ' in v or '// InterfaceMethod ' in v:
+                          rows.append(v.split('// ',1)[1])
+              return n,sorted(set(rows))
+          with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+              report=dict(ex.map(read,selected))
+          pathlib.Path('report/interface-summary.json').write_text(json.dumps(report,indent=2))
+          for n,v in report.items():
+              print('R49_INTERFACE',n,len(v))
+              for x in v:
+                  if re.search(r'background|texture|opacity|alpha|layer|compos|blend',x,re.I):print(x)
+          print('R49_STATIC_ONLY_NO_RENDER_NO_INSTALL')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nas723-r49-3d-composition-review
+          path: report/
+          if-no-files-found: error
+          retention-days: 14
