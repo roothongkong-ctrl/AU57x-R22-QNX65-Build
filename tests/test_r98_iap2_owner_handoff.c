@@ -12,7 +12,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-typedef struct {int original,thread,service,owner,transport,profile,attach,withdraw,tick;int got_fd;unsigned calls;unsigned transport_checks;int revoke_after_check;int revoke_in_tick;} Fixture;
+typedef struct {int original,thread,service,owner,transport,profile,attach,withdraw,tick;int got_fd;unsigned calls;unsigned transport_checks;int revoke_after_check;int revoke_in_tick;int revoke_in_attach;} Fixture;
 static int yes_original(void*p){return ((Fixture*)p)->original;}
 static int yes_thread(void*p){return ((Fixture*)p)->thread;}
 static int yes_service(void*p){return ((Fixture*)p)->service;}
@@ -45,7 +45,7 @@ static int fake_attach(void*p,const MuBtOwner*owner,int fd){Fixture*f=p;struct s
  assert(owner->rf_arg3_snapshot_valid==1u && owner->rf_arg3_snapshot==(owner->iap2_profile_proven?5u:4u));
  assert(getpeername(fd,(struct sockaddr*)&sa,&n)==0);
  assert(sa.sin_addr.s_addr==htonl(INADDR_LOOPBACK));assert(fcntl(fd,F_GETFD)&FD_CLOEXEC);
- f->got_fd=fd;f->calls++;return f->attach;
+ f->got_fd=fd;f->calls++;if(f->revoke_in_attach)f->transport=0;return f->attach;
 }
 static int fake_tick(void*p){Fixture*f=p;f->calls++;if(f->revoke_in_tick)f->transport=0;return f->tick;}
 static int fake_withdraw(void*p,int(*barrier)(void*,const Inbound*),void*v){Fixture*f=p;
@@ -97,6 +97,18 @@ static void adopt_cases(void){
  puts("PASS pinned MU1005 stock initial four-credit trial selection");
  assert(au98_withdraw(&h,barrier,&ok)==0&&h.fd==-1);close(peer);close(l);
  puts("PASS prepared daemon fd adoption: no blocking connect and exact attestation");
+ /* A completed attach is not publishable if the lease disappears inside it. */
+ Au98Handoff lost={0};f.revoke_in_attach=1;f.transport=1;o.iap2_profile_proven=yes_profile;
+ l=server(&port);fd=socket(AF_INET,SOCK_STREAM,0);assert(fd>=0);
+ a.sin_port=htons((uint16_t)port);assert(!connect(fd,(struct sockaddr*)&a,sizeof a));
+ peer=accept(l,NULL,NULL);assert(peer>=0);
+ assert(!fcntl(fd,F_SETFL,fcntl(fd,F_GETFL,0)|O_NONBLOCK));assert(!fcntl(fd,F_SETFD,FD_CLOEXEC));
+ v=(Witness){fd,1,0,0};
+ assert(au98_adopt(&lost,&k,&o,fd,port,witness,&v)==-2);
+ assert(lost.state==AU98_DRAINING&&lost.fd==fd&&lost.generations==1);
+ assert(au98_tick(&lost)==-1);f.transport=1;
+ assert(au98_tick(&lost)==-1&&au98_withdraw(&lost,barrier,&ok)==0);
+ close(peer);close(l);puts("PASS attach-time revocation transfers FD into cleanup-only state");
 }
 typedef struct {int safe,wired,reclaim;unsigned port;Au98Hooks k;MuBtOwner o;Witness v;} DriveFixture;
 static int safe_step(void*p){return ((DriveFixture*)p)->safe;}

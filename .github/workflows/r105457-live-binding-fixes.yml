@@ -1,0 +1,21 @@
+name: R457 parallel Bluetooth and MFi integration lifecycle fixes (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105457-live-binding-fixes.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bluetooth-attach-revocation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash ci/host_r98_iap2_handoff.sh
+  mfi-control-owner-revocation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash ci/host_step04_stock_mfi.sh

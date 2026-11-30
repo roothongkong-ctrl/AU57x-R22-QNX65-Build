@@ -7,12 +7,13 @@
 #include <string.h>
 static int owner_ok=1,stock_ok=1,control_ok=1,wired_idle=1,peer_ok=0;
 static int cert_calls=0,sign_calls=0,releases=0,transmits=0,tx_ok=0;
+static int auth_control_ok=1,revoke_during_cert=0;
 static uint8_t sent[1400];static size_t sent_n;
 static uint32_t sent_token;static unsigned sent_id;
 int APSMFiPlatform_CopyCertificate(uint8_t **b,size_t *n){
  ++cert_calls;*b=malloc(12);if(!*b)return -1;
  for(int i=0;i<12;i++)(*b)[i]=(uint8_t)(0x30+i);
- *n=12;return 0;
+ *n=12;if(revoke_during_cert)auth_control_ok=0;return 0;
 }
 int APSMFiPlatform_CreateSignature(const uint8_t *v,size_t size,uint8_t **b,size_t *n){
  ++sign_calls;if(size!=20)return -1;
@@ -23,6 +24,7 @@ int APSMFiPlatform_CreateSignature(const uint8_t *v,size_t size,uint8_t **b,size
 static int has_owner(void *p,uint32_t e,uint32_t g){(void)p;return owner_ok&&e==7&&g==3;}
 static int has_stock(void *p){(void)p;return stock_ok;}
 static int has_session(void *p,uint32_t e,uint32_t g){(void)p;return control_ok&&e==7&&g==3;}
+static int auth_session(void *p,uint32_t e,uint32_t g){return auth_control_ok&&has_session(p,e,g);}
 static int no_wired(void *p){(void)p;return wired_idle;}
 static void release(void *p,void *q){(void)p;++releases;free(q);}
 static int send_frame(void *p,uint32_t e,uint32_t g,const uint8_t *b,size_t n,uint32_t token){
@@ -44,7 +46,7 @@ static void msg(uint8_t *b,unsigned id){
 }
 int main(void){
  const struct cp_stock_owner o={0,has_owner,has_stock,has_session,no_wired,release};
- const struct cp_auth_owner a={0,has_session,no_wired,send_frame,tx_confirmed,peer_confirmed};
+ const struct cp_auth_owner a={0,auth_session,no_wired,send_frame,tx_confirmed,peer_confirmed};
  struct cp_stock_mfi stock;struct cp_step04_auth auth;
  uint8_t buf[1280];size_t n=0;uint8_t x[40]={0};
  void *lib=dlopen(NULL,RTLD_NOW);assert(lib);
@@ -108,6 +110,14 @@ int main(void){
  wired_idle=1;assert(!cp_auth_live(&auth)); /* cannot revive stale auth */
  assert(cp_step04_dispatch(&auth,&wl,&p,req,sizeof req)==CP_WL_NOT_READY);
  assert(sign_calls==1&&releases>=4&&transmits==3);
+ /* Separate control-owner revocation inside genuine-provider call boundary:
+  * no stale certificate may be submitted to the control transport. */
+ unsigned before=(unsigned)transmits;
+ assert(cp_auth_init(&auth,&stock,&a,7,3)==CP_AUTH_OK);
+ revoke_during_cert=1;msg(x,0xAA00);
+ assert(cp_auth_receive(&auth,x,6)==CP_AUTH_OWNER&&auth.stage==CP_AUTH_FAILED);
+ assert((unsigned)transmits==before);auth_control_ok=1;revoke_during_cert=0;
+ assert(!cp_auth_live(&auth));puts("PASS authentication control lease revoked during provider call: no send");
  cp_stock_mfi_invalidate(&stock);dlclose(lib);
  puts("AU57X_R41_STOCK_MFI_IAP2_CSM_HOST_PASS");return 0;
 }

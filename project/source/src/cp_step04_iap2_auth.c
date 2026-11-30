@@ -39,6 +39,9 @@ static int submit(struct cp_step04_auth *a,uint16_t id,const uint8_t *data,
                   size_t n,enum cp_auth_stage next){
  uint8_t frame[CSM_LIMIT];size_t total=n+10u;
  uint32_t token;
+ /* OEM certificate/signature calls can take time; recheck the distinct
+  * authenticated control-owner lease before exposing the response. */
+ if(!authentic(a))return fail(a,CP_AUTH_OWNER);
  if(n>CSM_LIMIT-10||total>65535)return fail(a,CP_AUTH_BAD);
  if(a->sequence==UINT32_MAX)return fail(a,CP_AUTH_BAD);
  token=++a->sequence;
@@ -50,6 +53,7 @@ static int submit(struct cp_step04_auth *a,uint16_t id,const uint8_t *data,
   wipe(frame,total);return fail(a,CP_AUTH_OEM);
  }
  wipe(frame,total);
+ if(!authentic(a))return fail(a,CP_AUTH_OWNER);
  a->tx_token=token;a->tx_id=id;a->stage=next;
  return CP_AUTH_TX_PENDING;
 }
@@ -86,7 +90,7 @@ int cp_auth_receive(struct cp_step04_auth *a,const uint8_t *frame,size_t len){
  }
  if(id==AA05){
   if(a->stage!=CP_AUTH_AWAIT_PEER||len!=6||
-     a->owner.peer_auth_succeeded(a->owner.opaque,a->epoch,a->bt_generation)!=1)
+     a->owner.peer_auth_succeeded(a->owner.opaque,a->epoch,a->bt_generation)!=1||!authentic(a))
       return fail(a,CP_AUTH_OWNER);
   a->stage=CP_AUTH_SUCCEEDED;return CP_AUTH_OK;
  }
@@ -98,7 +102,7 @@ int cp_auth_tx_confirm(struct cp_step04_auth *a,uint32_t token){
   return CP_AUTH_ORDER;
  if(!authentic(a))return fail(a,CP_AUTH_OWNER);
  if(a->owner.tx_committed(a->owner.opaque,a->epoch,a->bt_generation,
-                          token,a->tx_id)!=1)return fail(a,CP_AUTH_OWNER);
+                          token,a->tx_id)!=1||!authentic(a))return fail(a,CP_AUTH_OWNER);
  a->tx_token=0;a->tx_id=0;
  a->stage=a->stage==CP_AUTH_CERT_PENDING?
   CP_AUTH_AWAIT_CHALLENGE:CP_AUTH_AWAIT_PEER;

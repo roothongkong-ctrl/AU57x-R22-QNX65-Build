@@ -10,7 +10,7 @@
   "deployment_status": "NO_GO",
   "safe_to_flash": false,
   "vehicle_wireless_verified": false,
-  "remaining": 4,
+  "remaining": 3,
   "max_cloud_parallel": 20,
   "steps": [
     {
@@ -21,7 +21,8 @@
       "runs": [
         46452054536,
         46452874971
-      ]
+      ],
+      "latest_change": "实际蓝牙挂接期间独立授权撤销时，保留已挂接对象并进入仅退出状态"
     },
     {
       "id": 2,
@@ -30,7 +31,8 @@
       "blocker": "真实原厂 libairplay 句柄所属进程/会话及有线优先的认证租约；静态 APSMFiSAP_Exchange 调用图不等于 iAP2 认证接通",
       "runs": [
         46456037163
-      ]
+      ],
+      "latest_change": "原厂认证调用结束后重新验证独立控制会话权限，防止旧会话发送认证响应"
     },
     {
       "id": 3,
@@ -44,13 +46,6 @@
         46437399411,
         46446236477
       ]
-    },
-    {
-      "id": 4,
-      "name": "实车首次连接及恢复验收",
-      "status": "PENDING",
-      "blocker": "完整首连测试包待整合；无线会话、画面声音触控及恢复待停车验证",
-      "runs": []
     }
   ],
   "routes": [
@@ -60,8 +55,8 @@
   ],
   "first_connection": "manual",
   "history_preserved": true,
-  "latest_review": "R456 existing startup reuse; consolidate into integration; no vehicle code change",
-  "next_action": "取得 MU1005 适配组件或受控同版本台架的真实运行接口证据；不重跑同类静态或无硬件测试",
+  "latest_review": "R457 two actual lifecycle changes; focused parallel CI pending; OEM runtime binding remains blocked",
+  "next_action": "验证本次两项源码变更；真实原厂运行时调用方仍须取得新证据，不把主机测试当接口接通",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
     "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
@@ -139,5 +134,12 @@
       46438578115
     ],
     "note": "Congo/LuKa 同类启动协议；现有 DiPlay-derived encoder 复用。不同接收器身份字段不可盲用。"
+  },
+  "customer_vehicle_test": {
+    "id": 4,
+    "name": "实车首次连接及恢复验收",
+    "status": "PENDING",
+    "blocker": "完整首连测试包待整合；无线会话、画面声音触控及恢复待停车验证",
+    "runs": []
   }
 }

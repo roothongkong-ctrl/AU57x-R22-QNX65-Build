@@ -192,7 +192,13 @@ static int adopt_common(Au98Handoff*s,const Au98Hooks*h,const MuBtOwner*o,
  s->state=AU98_POISONED;s->fd=fd;s->hooks=*h;s->native_owner=*o;
  s->native_owner.rf_arg3_snapshot=arg;s->native_owner.rf_arg3_snapshot_valid=1u;
  if((ack?ack(&s->native_owner,fd,verified,ctx):h->attach(h->opaque,&s->native_owner,fd))!=0)return -2;
- ++s->generations;s->state=AU98_PUBLISHED;return 0;
+ /* Attach succeeded: the FD and SDK storage belong to this generation.
+  * If its independent owner/transport/daemon witness was revoked during
+  * attach, transfer ownership but allow only certified withdrawal. */
+ ++s->generations;
+ if(!oem_ok(s)||s->native_owner.transport_ready(s->native_owner.opaque)!=1||
+    !socket_ready(fd,port)||verified(ctx,fd)!=1){s->state=AU98_DRAINING;return -2;}
+ s->state=AU98_PUBLISHED;return 0;
 }
 int au98_adopt(Au98Handoff*s,const Au98Hooks*h,const MuBtOwner*o,int fd,unsigned port,int(*verified)(void*,int),void*ctx){
  return adopt_common(s,h,o,fd,port,verified,ctx,NULL);
