@@ -2,7 +2,7 @@ name: NAS 3.723 R57 parallel icon, drive background and recovery review (NO INST
 on:
   push:
     branches: [mu1005-si-cprx-real-review]
-    paths: ['.github/workflows/nas723-kzb-upstream-r56.yml']
+    paths: ['.github/workflows/nas723-parallel-r57.yml']
   workflow_dispatch:
 permissions:
   contents: read
