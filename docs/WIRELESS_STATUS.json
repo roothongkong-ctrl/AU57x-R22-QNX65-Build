@@ -58,8 +58,8 @@
   ],
   "first_connection": "manual",
   "history_preserved": true,
-  "latest_review": "R469 add missing original logger and preserve classified startup diagnosis; R468 build/dlopen passed, stock init unproven",
-  "next_action": "Read R469 actual startup diagnosis, fix only new actionable issue; if no actionable evidence, stop this QNX retry rather than invent hardware. No new user uploads or extra vehicle tests requested.",
+  "latest_review": "R471 actual upstream candidate lifecycle fixes and exact OEM ACP staging; not install",
+  "next_action": "Check the three new jobs; do not claim hardware authentication or capability compatibility. If ACP unavailable or physical hardware prevents further init, stop repeating guest runs.",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
     "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
@@ -82,10 +82,30 @@
         "stock_child_exit": 0,
         "scope": "original driver startup exited before observed transport init; no root cause log retained"
       },
-      "r469": "SUBMITTED_PENDING",
+      "r469": {
+        "run": 46471919878,
+        "job": 142035756367,
+        "status": "ORIGINAL_LOG_MISSING_LIBRARY_CLASS_ONLY",
+        "log_bytes": 81,
+        "artifact": 15402474783,
+        "stock_init": false
+      },
       "r470": {
+        "run": 46472833750,
+        "jobs": [
+          142039000420,
+          142039000873
+        ],
+        "status": "BIDIRECTIONAL_PTY_PASS_TWO_DEFECTS_CONFIRMED",
+        "caps_success_without_output": true,
+        "reinit_leaks_fd": true
+      },
+      "r471": {
         "status": "SUBMITTED",
-        "scope": "two independent real 32-bit host PTY I/O and observable lifecycle/capability behavior of unchanged upstream plugin; no physical BT, no OEM call, no production modifications"
+        "lanes": [
+          "exact original ACP dynamic module staging and named error classification",
+          "serialized transport close and capability error behavior, independent real PTY I/O"
+        ]
       }
     }
   },
