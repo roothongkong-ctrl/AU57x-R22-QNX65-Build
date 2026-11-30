@@ -1,0 +1,45 @@
+name: NAS 3.723 R67 resume space delta only (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/nas723-resume-space-r67.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  delta:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fdd89c65da43dd0f06c627c38e0804fcf55ec2fa
+          sparse-checkout: lab/nas723_delta
+          persist-credentials: false
+      - name: Only test new resume space gate
+        run: |
+          set -eu
+          sh -n lab/nas723_delta/kzb_transaction_r67.sh
+          D=$(mktemp -d)
+          APP="$D/app"; PKG="$D/pkg"; MODE=add
+          mkdir -p "$APP/eso" "$PKG/kzb"
+          touch "$PKG/kzb/manifest" "$PKG/kzb/KzbR64.jar"
+          . lab/nas723_delta/kzb_transaction_r67.sh
+          regular(){ [ -f "$1" ] && [ ! -L "$1" ]; }
+          absent(){ [ ! -e "$1" ] && [ ! -L "$1" ]; }
+          ms27_size(){ echo 53119874; }
+          kzb_hash(){ regular "$1" && cat "$1"; }
+          kzb_java(){ [ "$1" = KzbVerifyBackupR64 ] && [ -f "$3/complete" ]; }
+          kzb_space(){ return 1; }
+          echo "$KZB_BASE" > "$KZB_LIVE"
+          mkdir "$KZB_BACK"; touch "$KZB_BACK/complete"
+          if kzb_preflight; then exit 1; fi
+          echo "$KZB_NEW" > "$KZB_TEMP"
+          kzb_preflight
+          echo R67_VERIFIED_STAGE_RESUME_LOW_SPACE_OK
+          echo "$KZB_BASE" > "$KZB_TEMP"
+          if kzb_preflight; then exit 1; fi
+          echo invalid > "$KZB_TEMP"
+          if kzb_preflight; then exit 1; fi
+          echo R67_NO_SPACE_AND_UNKNOWN_STAGE_REFUSED
+          echo 'Only new resume gate tested; all prior R61-R66 results reused.'
