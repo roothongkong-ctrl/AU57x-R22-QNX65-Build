@@ -1,0 +1,79 @@
+name: R105.413 parallel original kernel candidates and contiguous instruction probe (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105413-parallel.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  cpu-instruction:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - name: Execute exact NEON instruction class in isolated SDK guest
+        run: |
+          set -euxo pipefail
+          mkdir evidence
+          git init toolchain
+          git -C toolchain remote add origin https://github.com/luka-dev/qnx65-armv7-toolchain
+          git -C toolchain fetch --depth 1 origin baa45224f18ae6b13c2e9c77c6663bb8181eb6a1
+          git -C toolchain checkout --detach FETCH_HEAD
+          command -v qemu-system-arm || { sudo apt-get update -qq; sudo apt-get install -y -qq qemu-system-arm; }
+          docker run --rm -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 arm-unknown-nto-qnx6.5.0eabi-gcc -std=gnu99 -D_QNX_SOURCE -O2 -marm -march=armv7-a -mfpu=neon -mfloat-abi=softfp lab/mu1005_congo_final/neon_contiguous.c -o neon-probe
+          docker run --rm -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 arm-unknown-nto-qnx6.5.0eabi-objdump -d neon-probe | tee evidence/instructions.txt
+          cp toolchain/tests/qemu-run.sh toolchain/tests/qemu-neon.sh
+          python3 lab/mu1005_congo_final/neon_probe_guest.py toolchain/tests/qemu-neon.sh
+          QNX_CONGO_BOOT_DRIVER="$PWD/lab/mu1005_congo_final/original_daemon_boot.py" QEMU_KEEP_LOG="$PWD/evidence/qemu.log" bash toolchain/tests/qemu-neon.sh "$PWD/neon-probe" 8.5 | tee evidence/result.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R105413-contiguous-NO-INSTALL
+          path: evidence/
+  original-kernel-inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - name: Reuse archived app70 and stage2 original firmware
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          mkdir firmware original-tools evidence
+          mkdir -p "$RUNNER_TEMP/original"
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          archive="$PWD/firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z"
+          echo "6946216d1f87f073aefc873a4252b9b952d261e3b9fd2fedf403d26ea2f2db94  $archive" | sha256sum -c -
+          git fetch --depth 1 origin 713fddea9bb11acfdb1df7eff02ca645011ad6d6
+          git archive FETCH_HEAD tools/mu1005_extract_app70.py | tar -x -C original-tools
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv /tmp/extract-venv
+          /tmp/extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+          /tmp/extract-venv/bin/python tools/mu1005_extract_stage2.py "$archive" "$RUNNER_TEMP/original/stage2" --toolkit extractor --qnxmount qnxmount --report /tmp/stage2-summary.json
+          /tmp/extract-venv/bin/python lab/mu1005_congo_final/recover_stage1.py "$archive" "$RUNNER_TEMP/original" extractor
+      - name: Identify exact original microkernel and loader candidates
+        run: |
+          set -euxo pipefail
+          python3 lab/mu1005_congo_final/kernel_inventory.py "$RUNNER_TEMP/original" > evidence/original-kernel.json
+          cat evidence/original-kernel.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R105413-original-kernel-inventory-NO-INSTALL
+          path: evidence/
