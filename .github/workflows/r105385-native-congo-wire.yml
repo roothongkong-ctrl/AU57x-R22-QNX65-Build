@@ -2,7 +2,17 @@ name: R105.385 native inbound transport opt-in (NO INSTALL)
 on:
   push:
     branches: [mu1005-si-cprx-real-review]
-    paths: ['.github/workflows/r105385-native-congo-wire.yml','lab/mu1005_congo_final/congo_native_wire*','project/source/legacy_mu1005/bluetooth/inbound_r5.*','project/source/legacy_mu1005/bluetooth/native_binding.*']
+    paths:
+      - '.github/workflows/r105385-native-congo-wire.yml'
+      - 'lab/mu1005_congo_final/congo_native_wire*'
+      - 'project/source/legacy_mu1005/bluetooth/inbound_r5.*'
+      - 'project/source/legacy_mu1005/bluetooth/native_binding.*'
+      - 'project/source/legacy_mu1005/bluetooth/bt_iap2_owner_handoff.*'
+      - 'project/source/legacy_mu1005/bluetooth/bt_notify_bridge.*'
+      - 'project/source/legacy_mu1005/bluetooth/bt_route_gate.c'
+      - 'tests/test_r105_owner_nonblocking_gate.py'
+      - 'tests/test_r105246_graft_admission.c'
+      - 'lab/mu1005_route4_5/test_direct_bt_start.c'
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,6 +27,16 @@ jobs:
           l=lab/mu1005_route4_5
           cc -std=gnu99 -Wall -Wextra -Werror -O2 -ffunction-sections -fdata-sections -Wl,--gc-sections -I"$b" -I"$l" "$l"/{direct_bt_start,test_direct_bt_start}.c "$b"/{bt_socket_worker,bt_iap2_owner_handoff,bt_notify_bridge}.c -pthread -o /tmp/direct-bt
           /tmp/direct-bt
+  admission-and-owner-safety:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -euxo pipefail
+          b=project/source/legacy_mu1005/bluetooth
+          cc -std=c99 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -g -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I"$b" tests/test_r105246_graft_admission.c "$b"/bt_iap2_owner_handoff.c "$b"/bt_route_gate.c "$b"/rf_arg_experiment.c -o /tmp/graft-admission
+          /tmp/graft-admission
+          python3 tests/test_r105_owner_nonblocking_gate.py
   native-runtime:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

@@ -2,7 +2,8 @@ name: R105.246 remove factory-service dependency from mature graft (NO INSTALL)
 on:
   push:
     branches: [mu1005-si-cprx-real-review]
-    paths: ['.github/workflows/r105246-graft-admission.yml','project/source/legacy_mu1005/bluetooth/bt_iap2_owner_handoff.*','project/source/legacy_mu1005/bluetooth/bt_notify_bridge.c','project/source/legacy_mu1005/bluetooth/bt_route_gate.c','tests/test_r105246_graft_admission.c']
+    paths: ['.github/workflows/r105246-graft-admission.yml']
+    # Admission and native link are covered in R385; manual full legacy run remains available.
   workflow_dispatch:
 permissions:
   contents: read

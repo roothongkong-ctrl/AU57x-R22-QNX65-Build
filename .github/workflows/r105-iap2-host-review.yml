@@ -9,8 +9,6 @@ on:
       - 'integration/r103_iap2_bridge/**'
       - 'integration/mu1005_si_native/inner_iap2/**'
       - 'ci/host_r103_*.sh'
-      - 'project/source/legacy_mu1005/bluetooth/bt_iap2_owner_handoff.*'
-      - 'tests/test_r105_owner_nonblocking_gate.py'
       - 'tests/test_r105_step01_plugin_abi_layout.py'
       - 'tests/test_r105_step02_driver_static_audit.py'
       - 'docs/R105_STEP02_DRIVER_STATIC_AUDIT.json'

@@ -2,7 +2,8 @@ name: R105.354 preserve first direct receiver TCP while admission pending (NO IN
 on:
   push:
     branches: [mu1005-si-cprx-real-review]
-    paths: ['.github/workflows/r105354-direct-admission.yml','project/source/legacy_mu1005/bluetooth/bt_notify_bridge.*','project/source/legacy_mu1005/bluetooth/bt_iap2_owner_handoff.*','lab/mu1005_route4_5/test_direct_bt_start.c']
+    paths: ['.github/workflows/r105354-direct-admission.yml']
+    # Routine source changes are tested in the focused R385 workflow.
   workflow_dispatch:
 permissions:
   contents: read
