@@ -1,28 +1,29 @@
-/* 匆匆那年 | R62 host/staging review only. Never edits the source file. */
+/* 匆匆那年 | R63 host/staging review only. Never edits the source file. */
 import java.io.*;
 public final class KzbStageR63 {
     static final long SIZE=53119874L;
     static final String BASE="c5206df5814e48e5f521203ac18cc72ed136afaa06f7fef8f285e64a42a2111e";
+    static final String MODIFIED="6c3bfe5710aa0d056f7580ea320f2fc8d7ec9d38b27e5b7c8a06da5bb7d75404";
     static void require(boolean ok,String msg) throws IOException { if(!ok) throw new IOException(msg); }
     static String digest(byte[] b){return LegacySha256R63.digest(b);}
     static String digestFile(File f)throws Exception{return LegacySha256R63.digestFile(f);}
     static byte[] read(File f,int n)throws Exception {
-        require(f.isFile()&&f.length()==n&&f.getCanonicalFile().equals(f.getAbsoluteFile()),"unsafe slot");
+        require(f.isFile()&&f.length()==n&&f.getCanonicalPath().equals(f.getAbsolutePath()),"unsafe slot");
         byte[] b=new byte[n];DataInputStream in=new DataInputStream(new FileInputStream(f));
         try{in.readFully(b);require(in.read()==-1,"extra slot data");}finally{in.close();}return b;
     }
     public static void main(String[] args)throws Exception{
         require(args.length==4,"source destination manifest slots");
         File src=new File(args[0]),dst=new File(args[1]),manifest=new File(args[2]),slots=new File(args[3]);
-        require(src.isFile()&&src.length()==SIZE&&src.getCanonicalFile().equals(src.getAbsoluteFile()),"source path/size");
-        require(!dst.exists()&&dst.getCanonicalFile().equals(dst.getAbsoluteFile())&&!src.equals(dst),"destination must be new");
+        require(src.isFile()&&src.length()==SIZE&&src.getCanonicalPath().equals(src.getAbsolutePath()),"source path/size");
+        require(!dst.exists()&&dst.getCanonicalPath().equals(dst.getAbsolutePath())&&!src.equals(dst),"destination must be new");
         require(dst.getParentFile().isDirectory(),"destination directory");
         require(manifest.isFile()&&manifest.length()<8192,"manifest length");
         require(BASE.equals(digestFile(src)),"unknown original");
         long[] offsets=new long[18];byte[][] data=new byte[18][];String expected;
         BufferedReader br=new BufferedReader(new FileReader(manifest));RandomAccessFile orig=new RandomAccessFile(src,"r");
         try{
-            expected=br.readLine();require(expected!=null&&expected.length()==64,"target hash");
+            expected=br.readLine();require(MODIFIED.equals(expected),"target hash");
             long end=0;
             for(int i=0;i<18;i++){
                 String line=br.readLine();require(line!=null,"missing slot");
