@@ -1,0 +1,138 @@
+name: R527 isolated QNX donor receiver version and target profile (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105527-donor-loader.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+jobs:
+  track:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context=r527/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" -f "description=Run $GITHUB_RUN_ID"
+  receiver-loader:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - uses: actions/download-artifact@v4
+        with:
+          name: R526-donor-startup-evidence
+          run-id: 46530460088
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Stage exact receiver and companion libraries only
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p r527/{private,evidence}
+          curl --fail --location --retry 2 --max-time 120 'https://github.com/tomasz-twardzicki/MHI2-Carplay-Maps/releases/download/MU1367-v1.6.1/CarPlay_Maps_VC_MU1367_791_v1.6.1.zip' -o "$RUNNER_TEMP/donor.zip"
+          echo "38279833ed495a057f4a513d568c5cf94a9f8d335a38773ebb580d09dcee47c1  $RUNNER_TEMP/donor.zip" | sha256sum -c -
+          python3 - <<'PY'
+          import hashlib,json,os,zipfile
+          from pathlib import Path
+          p="Custom/carplay_mu1367_wireless_native/payload/"
+          expected={"wcp_receiver":"f195665b0e9fb8a592618e64b7201ddfc536a9b082c6dd35db214b99d5e01de1",
+          "libv75-transport.so":"46a46b9bf2b60cba84c6d9ebeaac39ed56db8abe3b761a5d3c71f75458abbf3b",
+          "libomonob-wireless-maps.so":"b40e381e0d8b9c56b55b797570fcafe8861b2f026b3125feb9efeceeadfa1fa7"}
+          prior={x["path"]:x["sha256"] for x in json.load(open("baseline/R526.json"))["records"] if x["kind"]=="elf"}
+          with zipfile.ZipFile(Path(os.environ["RUNNER_TEMP"])/"donor.zip") as z:
+              for n,h in expected.items():
+                  b=z.read(p+n)
+                  assert prior[p+n]==h==hashlib.sha256(b).hexdigest(),n
+                  f=Path("r527/private")/n;f.write_bytes(b);f.chmod(0o755)
+          PY
+          readelf -h -dW -sW r527/private/libomonob-wireless-maps.so > r527/evidence/companion-elf.txt
+          grep -w v75gen r527/evidence/companion-elf.txt
+      - name: QNX isolated version-only smoke, no vehicle devices or network
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-arm
+          git init -q "$RUNNER_TEMP/toolchain"
+          git -C "$RUNNER_TEMP/toolchain" remote add origin https://github.com/luka-dev/qnx65-armv7-toolchain.git
+          git -C "$RUNNER_TEMP/toolchain" fetch --depth 1 origin baa45224f18ae6b13c2e9c77c6663bb8181eb6a1
+          git -C "$RUNNER_TEMP/toolchain" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/toolchain" rev-parse HEAD)" = baa45224f18ae6b13c2e9c77c6663bb8181eb6a1
+          python3 - "$RUNNER_TEMP/toolchain/tests/qemu-run.sh" <<'PY'
+          from pathlib import Path
+          import sys
+          p=Path(sys.argv[1]);s=p.read_text()
+          def once(a,b):
+              global s
+              assert s.count(a)==1,a
+              s=s.replace(a,b,1)
+          once('cp "$BIN" "$WORK/$NAME"\n','cp "$BIN" "$WORK/$NAME"\ncp "$DONOR_DIR/libv75-transport.so" "$DONOR_DIR/libomonob-wireless-maps.so" "$WORK/"\n')
+          once('    $NAME\n    display_msg "@@QNXRUN-END@@"','    LD_PRELOAD=/proc/boot/libv75-transport.so:/proc/boot/libomonob-wireless-maps.so /proc/boot/$NAME --version\n    display_msg "@@QNXRUN-END@@"')
+          once('devc-serdebug\n$NAME\nEOF','devc-serdebug\n[data=copy] $NAME\n[data=copy] libv75-transport.so\n[data=copy] libomonob-wireless-maps.so\nEOF')
+          once('-display none -serial stdio','-nic none -display none -serial stdio')
+          p.with_name("r527-version.sh").write_text(s)
+          PY
+          DONOR_DIR="$PWD/r527/private" QEMU_KEEP_LOG="$PWD/r527/evidence/qnx-boot.log" QEMU_RUN_SECS=15 QEMU_TIMEOUT=60 bash "$RUNNER_TEMP/toolchain/tests/r527-version.sh" "$PWD/r527/private/wcp_receiver" 8.5 2>&1 | tee r527/evidence/receiver-version.log
+          grep -Eiq '0\.4\.0-touch|AirPlay SDK.*320\.17' r527/evidence/receiver-version.log
+          echo 'R527_VERSION_LOAD_PASS_SDK_ONLY_NO_INSTALL'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R527-isolated-loader-evidence
+          path: r527/evidence/
+          if-no-files-found: warn
+  target-profile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-oem-elf
+        id: firmware
+        with:
+          github-token: ${{ github.token }}
+          require-cache: 'true'
+      - name: Compare target Bluetooth binary with donor-supported factory identity
+        env:
+          OEM_ROOT: ${{ steps.firmware.outputs.root }}
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python3 - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          r=Path(os.environ["OEM_ROOT"])
+          donor={"btstack":"dd80ce8f6d95589cc4db6674150a595b8412d132e2d9e689fbfe9f72e5789251",
+                 "connectionmanager":"61069e02053104e93f06ee81b26ade79ac0bd1c50907b930ed3b6441a6e533d1",
+                 "smartphone_integrator":"a566f3bebfd76b87ef8ffb83ddcfb3d97201e05a2a0ac5693f6dc1bf827a6623",
+                 "dio_manager":"ead570d45071bb4dafe4a4667003bb9f82a72f58178f30dc86a08f11ce62a3ae"}
+          rows={}
+          for n,h in donor.items():
+              rows[n]=[]
+              for p in r.rglob(n):
+                  if not p.is_file():continue
+                  d=hashlib.sha256(p.read_bytes()).hexdigest()
+                  rows[n].append({"path":p.relative_to(r).as_posix(),"sha256":d,"donor_exact_match":d==h})
+              print(n,"candidates",len(rows[n]),"exact_donor",sum(x["donor_exact_match"] for x in rows[n]))
+          Path("evidence/target-profile.json").write_text(json.dumps({"rows":rows,"native_hook_verified":False,"installable":False},indent=2)+"\n")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R527-target-profile
+          path: evidence/
+  finish:
+    if: always()
+    needs: [track, receiver-loader, target-profile]
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          state=failure
+          if test "${{ needs.receiver-loader.result }}" = success && test "${{ needs.target-profile.result }}" = success; then state=success; fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f "state=$state" -f context=r527/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" -f "description=Isolated evidence only; run $GITHUB_RUN_ID"
