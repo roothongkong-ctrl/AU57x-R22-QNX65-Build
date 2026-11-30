@@ -216,3 +216,8 @@
 ## 35. R70-A 用户选定方案A黑金商务夜景壁纸
 - 从用户选定的实际方案A概念图裁去标题和边框，按各功能焦点裁剪并适配800×480 RGBA：28999音乐（汽车+声波）、29001系统（商务夜景留白）、29002收音机（广播波纹）、29003驾驶模式（无车辆展厅，保留原厂模型）。未生成不同构图，不修改九个图标及JAR或安装逻辑。
 - 实际本地生成 /mnt/data/r70_a/mh.zip 2040050 bytes SHA256 da7c3a6157e06bc675d68dac4e43e5f1483aa1915c4aefd3d4de0ce2a92882bb；hf.zip与R69逐字节相同 SHA256 36185b057a71b1f0b11606f5fb5e661547f385eec350615b113086d2a91bf5cf。ZIP CRC、4图尺寸色型及POSIX cksum、manifest与恢复配对通过 R70_A_DELTA_PASS；与R69仅四PNG、rotation.manifest、README、metainfo显示版本变更，旧SWDL marker及程序原样保留。主菜单25%和驾驶模式10%候选叠加效果仍需实车确认。本轮不重测已通过程序或云端固件。预览 /mnt/data/r70_a/preview.jpg 为实际背景原图拼图，不是车机渲染。
+
+## 36. R70-A 实车日志与R71-A元数据修正
+- 用户上传 result(20261130-060754).txt、final_trace(20261130-060754).txt、rotation_diagnostics(3).txt。真实车机 firmware/J9/旧校验均通过，R63_BACKUP_OK、R64_BACKUP_VERIFIED、R63_STAGE_OK，随后 R64 file metadata mismatch; no write、ERROR: KZB prepare、update_run returned 1。已安装receipt仍是旧JAR 196907；本次停止在正式KZB提交与普通资产事务之前。实车J9新helper及紧凑备份/暂存已实际成功，未证明新界面渲染。原厂/暂存具体权限、UID/GID未记录，不能断言具体哪一字段不同。
+- R71-A仅修复KZB临时文件权限匹配：不再固定chmod644，严格解析原厂ls -ln普通权限及数字UID/GID，必要时仅对已验完整目标哈希的暂存文件chown，再chmod原权限并逐项复核，提交前再比对；若解析、所有者或权限不能匹配则安全拒绝。新增日志输出原厂和暂存实际元数据。保留R69恢复保护和R67已验证暂存续装逻辑，不删除实车已有备份/暂存。Linux专项测试7种权限(444,555,640,644,664,755,775)及不同UID/GID通过，特殊权限拒绝；未验证QNX实际chown可用性及具体ls输出。
+- 实际生成 /mnt/data/r71_fix/mh.zip 2040750 bytes SHA256 725ae4a18ff6b841b8116941817c03e9e56d23d377acebf9b23b9748f2cf77ad；hf.zip 48440 bytes SHA256 5fe0dd4f3e6e7a3ae491038bad650c6095e1d9584d2c13bcc14ad600d9cdc844。两ZIP CRC及配对通过；相对R70-A只变更kzb_transaction_r67.sh、transaction.sh版本输出、metainfo2显示版本、README。JAR、4张方案A壁纸、18个图标、Java校验工具、事务核心及SWDL入口不变，不重跑旧测试。安装需停车稳定供电，使用干净SD卡，保留匹配恢复包，失败保留日志不要强制写入。未验证R71-A真实车机元数据匹配及最终显示。
