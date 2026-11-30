@@ -1,0 +1,143 @@
+name: NAS 3.723 R62 stage tool and independent drive safety review (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/nas723-stage-r62.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        image: [app70]
+        task: [drive]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMAGE: ${{ matrix.image }}
+      TASK: ${{ matrix.task }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 86baa108ec490e0863f49bf15eb7a8b95cbb311d
+          sparse-checkout: tools
+          persist-credentials: false
+      - name: Reuse retained firmware artifact
+        run: |
+          mkdir -p firmware report
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          test -s firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          7z t firmware/*.7z > /dev/null
+      - name: Prepare previously used read-only extraction tools
+        run: |
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv /tmp/extract-venv
+          /tmp/extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+          git clone --depth 1 https://github.com/tfourj/MIB2-Patcher.git jxe-tools
+      - name: Extract the selected stock image in runner temporary storage
+        run: |
+          set -euo pipefail
+          src=firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          if [ "$IMAGE" = app70 ]; then
+            python3 tools/mu1005_extract_app70.py "$src" "$RUNNER_TEMP/app70/app.img"
+            /tmp/extract-venv/bin/python extractor/tools/extract_firmware.py --source "$RUNNER_TEMP/app70/app.img" --output "$RUNNER_TEMP/hmi-tree" --variant 70 --qnxmount-root "$PWD/qnxmount" >/dev/null
+          else
+            /tmp/extract-venv/bin/python tools/mu1005_extract_stage2.py "$src" "$RUNNER_TEMP/hmi-tree" --toolkit extractor --qnxmount qnxmount --report "$RUNNER_TEMP/stage2-summary.json"
+          fi
+      - name: Exercise stage-only Java helper with actual firmware and replacement slots
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/slots62" "$RUNNER_TEMP/stage62"
+          gh run download 46355953112 --repo "$GITHUB_REPOSITORY" --name nas723-r61-icon-merge --dir "$RUNNER_TEMP/slots62"
+          KZB=$(find "$RUNNER_TEMP/hmi-tree/filesystems" -name content.kzb -type f -print -quit)
+          export KZB
+          gh api "repos/$GITHUB_REPOSITORY/contents/lab/nas723_delta/KzbStageR62.java?ref=8bd25b2f73813815280cf5eda633b5120c006278" --jq .content | base64 -d > "$RUNNER_TEMP/stage62/KzbStageR62.java"
+          javac --release 8 -d "$RUNNER_TEMP/stage62" "$RUNNER_TEMP/stage62/KzbStageR62.java"
+          javap -verbose -classpath "$RUNNER_TEMP/stage62" KzbStageR62 > report/java-abi.txt
+          python3 - <<'PY'
+          import json,pathlib,os,hashlib,struct
+          r=pathlib.Path(os.environ['RUNNER_TEMP'])
+          j=json.loads((r/'slots62/result.json').read_text())
+          assert j['roundtrip_exact'] and j['candidate_sha256']=='6c3bfe5710aa0d056f7580ea320f2fc8d7ec9d38b27e5b7c8a06da5bb7d75404'
+          rows=sorted(j['ranges'],key=lambda x:x['offset']);assert len(rows)==18
+          lines=[j['candidate_sha256']]+['%d %d %s %s %s.slot'%(x['offset'],x['length'],x['old_sha256'],x['new_sha256'],pathlib.Path(x['path']).name) for x in rows]
+          (r/'stage62/manifest').write_text('\n'.join(lines)+'\n')
+          # The helper is written against legacy APIs, but this host build is not a J9 compatibility claim.
+          PY
+          cp "$KZB" "$RUNNER_TEMP/stage62/original.kzb"
+          cd "$RUNNER_TEMP/stage62"
+          java -Xverify:all -cp . KzbStageR62 "$PWD/original.kzb" "$PWD/staged.kzb" "$PWD/manifest" "$RUNNER_TEMP/slots62"
+          test "$(sha256sum staged.kzb | cut -d' ' -f1)" = 6c3bfe5710aa0d056f7580ea320f2fc8d7ec9d38b27e5b7c8a06da5bb7d75404
+          test "$(sha256sum original.kzb | cut -d' ' -f1)" = c5206df5814e48e5f521203ac18cc72ed136afaa06f7fef8f285e64a42a2111e
+          if java -cp . KzbStageR62 "$PWD/original.kzb" "$PWD/staged.kzb" "$PWD/manifest" "$RUNNER_TEMP/slots62"; then exit 1; fi
+          if java -cp . KzbStageR62 "$PWD/staged.kzb" "$PWD/wrong.kzb" "$PWD/manifest" "$RUNNER_TEMP/slots62"; then exit 1; fi
+          test ! -e wrong.kzb
+          cp -r "$RUNNER_TEMP/slots62" "$PWD/badslots"
+          python3 - <<'PY'
+          import pathlib
+          p=next(pathlib.Path('badslots').glob('*.slot'));b=bytearray(p.read_bytes());b[-1]^=1;p.write_bytes(b)
+          PY
+          if java -cp . KzbStageR62 "$PWD/original.kzb" "$PWD/bad.kzb" "$PWD/manifest" "$PWD/badslots"; then exit 1; fi
+          test ! -e bad.kzb
+          cp original.kzb backup.kzb
+          mv staged.kzb live.kzb
+          cp backup.kzb restore.tmp
+          mv restore.tmp live.kzb
+          cmp original.kzb live.kzb
+          echo R62_STAGE_HOST_PASS
+          echo R62_FOREIGN_AND_CORRUPT_REFUSED
+          echo R62_ATOMIC_RESTORE_HOST_PASS
+          echo 'Host proof only; device J9, free-space, mount and cross-component rollback remain.' > "$GITHUB_WORKSPACE/report/result.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nas723-r62-stage-review
+          path: report/
+          if-no-files-found: error
+          retention-days: 14
+  drive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Reuse completed scene dependency report and validate independent overlay scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p report prior
+          gh run download 46355044067 --repo "$GITHUB_REPOSITORY" --name nas723-r60-final-resource-review --dir prior
+          python3 - <<'PY'
+          import json,pathlib
+          j=json.loads(pathlib.Path('prior/result.json').read_text())
+          assert len(j['drive'])==1
+          m=j['drive'][0]
+          assert m['mesh_index']==580 and len(m['scene_uses'])==19
+          # Shared asset edits are forbidden. Use an independent decorative layer only.
+          # Conservative optical contrast test for black/white text on a dark background
+          # with a 10% overlay; analytical bounds, not proof of the original renderer.
+          def lin(x): return x/12.92 if x<=.04045 else ((x+.055)/1.055)**2.4
+          def contrast(a,b):return (max(lin(a),lin(b))+.05)/(min(lin(a),lin(b))+.05)
+          worst=min(contrast(.85,.9*b+.1*x) for b in (0,.1,.2,.3) for x in (0,1))
+          assert worst>4.0
+          pathlib.Path('report/drive-policy.json').write_text(json.dumps({'shared_mesh':580,'shared_scene_count':19,'shared_asset_changes':0,'proposed_overlay_opacity':.1,'contrast_bound_assumptions':'white 0.85, dark backgrounds 0..0.3, alpha 0.1, simulated sRGB blend; no actual Kanzi proof','minimum_model_contrast':worst,'status':'independent overlay candidate only, preserve stock until real visibility verified'},indent=2))
+          print('R62_DRIVE_SHARED_ASSET_PROTECTED',len(m['scene_uses']),'MODEL_CONTRAST',worst)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nas723-r62-drive-policy
+          path: report/
+          if-no-files-found: error
+          retention-days: 14
