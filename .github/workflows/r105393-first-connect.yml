@@ -1,0 +1,94 @@
+name: R105.393 parallel three-route first-connect evidence (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105393-first-connect.yml','lab/mu1005_congo_final/first_connect_route_probe.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  stock-iap-endpoint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Recover exact original MU1005 app70
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          mkdir firmware original-tools evidence
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          archive="$PWD/firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z"
+          echo "6946216d1f87f073aefc873a4252b9b952d261e3b9fd2fedf403d26ea2f2db94  $archive" | sha256sum -c -
+          git fetch --depth 1 origin 713fddea9bb11acfdb1df7eff02ca645011ad6d6
+          git archive FETCH_HEAD tools/mu1005_extract_app70.py | tar -x -C original-tools
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv /tmp/extract-venv
+          /tmp/extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+          python3 original-tools/tools/mu1005_extract_app70.py "$archive" "$RUNNER_TEMP/app70/app.img"
+          /tmp/extract-venv/bin/python extractor/tools/extract_firmware.py --source "$RUNNER_TEMP/app70/app.img" --output "$RUNNER_TEMP/original" --variant 70 --qnxmount-root "$PWD/qnxmount" > /tmp/app-summary.json
+
+      - name: Locate exact stock Bluetooth IAP RPC and receiver interface candidates
+        run: |
+          set -eux
+          python3 lab/mu1005_congo_final/first_connect_route_probe.py "$RUNNER_TEMP/original" | tee evidence/stock-iap-endpoint.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R105393-STOCK-ENDPOINT-NO-INSTALL
+          path: evidence/stock-iap-endpoint.json
+  new-donor:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read exact new upstream receiver and AU57x port contracts
+        run: |
+          set -eux
+          mkdir donor nar evidence
+          git -C donor init
+          git -C donor fetch --depth 1 https://github.com/tomasz-twardzicki/MHI2-Carplay-Maps fda1104067d1ed653a194c50c222ba3fecde375f
+          git -C donor checkout --detach FETCH_HEAD
+          git -C nar init
+          git -C nar fetch --depth 1 https://github.com/tehfalcon-vw/mhi2-nar-carplay-maps 7280de409c58eafbd1190995a5e9699e84a98e9c
+          git -C nar checkout --detach FETCH_HEAD
+          python3 - <<'PY' | tee evidence/donor.json
+          import json,re,pathlib
+          p=pathlib.Path("donor/MU1367/wireless-native/v161")
+          s=(p/"src/native/wireless_receiver_exec.c").read_text()
+          prov=json.loads((p/"PROVENANCE.json").read_text())
+          n=json.loads(pathlib.Path("nar/profiles/audi-au57x-us-k3341-1-mu1426.json").read_text())
+          print(json.dumps({"upstream_commit":prov["upstream_commit"],"receiver_dependencies":re.findall(r'wcp_hash_matches\(([^\n]+)',s),"nar_profile":n,"same_firmware":False,"installable":False},indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R105393-NEW-DONOR-NO-INSTALL
+          path: evidence/donor.json
+  integrated-route:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble review-only current route components without recompilation
+        run: |
+          set -eux
+          mkdir -p review/bt review/dio review/stock
+          gh run download 46329892337 --repo "$GITHUB_REPOSITORY" --name R105385-NATIVE-CONGO-WIRE-ARM-NO-INSTALL --dir review/bt
+          gh run download 46331417175 --repo "$GITHUB_REPOSITORY" --name R105392-DIO-EARLY-ARM-NO-INSTALL --dir review/dio
+          gh run download 46132705687 --repo "$GITHUB_REPOSITORY" --name R105303-stock-unified-DIO-ARM-NO-INSTALL --dir review/stock
+          printf '%s\n' 'REVIEW ONLY - NO INSTALL' 'Missing: actual original supervisor/owner/FD and endpoint proofs, hardware authentication, recovery validation.' 'Do not mix historical stock pipeline with newer 2.4-only policy.' > review/STATUS.txt
+          (cd review && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R105393-INTEGRATED-REVIEW-NO-INSTALL
+          path: review/
