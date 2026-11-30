@@ -1,0 +1,59 @@
+name: R540 six independent Audi startup owner localization jobs
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105540-audi-parallel-owner.yml','lab/mu1005_tomasz_core/r540_owner_scan.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+jobs:
+  track:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context=r540/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+  owner-scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        lane: [bt-start-virtual, bt-stop-virtual, bt-owner-dispatch, bt-app-start-command, si-session-callback, dio-receiver-lifecycle]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-oem-elf
+        id: oem
+        with:
+          require-cache: 'true'
+          github-token: ${{ github.token }}
+      - name: Independently analyze exact original owner boundary
+        env:
+          OEM: ${{ steps.oem.outputs.root }}
+          LANE: ${{ matrix.lane }}
+        run: |
+          set -euo pipefail
+          python3 -m venv /tmp/r540
+          /tmp/r540/bin/pip install -q capstone==5.0.3 pyelftools==0.31
+          mkdir -p evidence
+          /tmp/r540/bin/python lab/mu1005_tomasz_core/r540_owner_scan.py "$LANE" "$OEM" "evidence/$LANE.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R540-${{ matrix.lane }}-evidence
+          path: evidence/
+          if-no-files-found: warn
+  finish:
+    if: always()
+    needs: [track,owner-scan]
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          state=failure
+          if test "${{ needs.owner-scan.result }}" = success; then state=success; fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f "state=$state" -f context=r540/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" -f "description=Static localization only, not startup connection"
