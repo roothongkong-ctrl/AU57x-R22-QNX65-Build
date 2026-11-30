@@ -1,0 +1,33 @@
+name: R512 automatic startup failure cleanup
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105512-startup-cleanup.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  startup-host:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          b=lab/mu1005_route4_5
+          gcc -std=c99 -Wall -Wextra -Werror "$b/r512_bad_ready.c" -o /tmp/r512-child
+          gcc -std=c99 -Wall -Wextra -Werror -I"$b" "$b/daemon_supervisor.c" "$b/test_r512_failed_start.c" -o /tmp/r512-test
+          timeout 10 /tmp/r512-test /tmp/r512-child
+  qnx-arm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - run: |
+          docker run --rm -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 bash -ec '
+            b=lab/mu1005_route4_5
+            C=arm-unknown-nto-qnx6.5.0eabi-gcc
+            "$C" -std=gnu99 -D_QNX_SOURCE -O2 -Wall -Wextra -Werror -c "$b/daemon_supervisor.c" -o /tmp/r512.o
+            arm-unknown-nto-qnx6.5.0eabi-readelf -h /tmp/r512.o | grep -E "Machine:.*ARM"
+          '

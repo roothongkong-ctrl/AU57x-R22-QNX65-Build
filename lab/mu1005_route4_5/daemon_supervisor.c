@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <spawn.h>
+#include <signal.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
@@ -24,7 +25,8 @@ static int exact(MuDaemonSupervisor*s,int fd){
  st.st_dev==s->identity.st_dev&&st.st_ino==s->identity.st_ino&&addr(fd,0,&a)&&addr(fd,1,&b)&&same(&a,&s->local)&&same(&b,&s->peer);
 }
 static int child_live(MuDaemonSupervisor*s){
- int status;pid_t got=waitpid(s->pid,&status,WNOHANG);
+ int status;pid_t got;
+ do{got=waitpid(s->pid,&status,WNOHANG);}while(got<0&&errno==EINTR);
  if(got==0)return 1;
  if(got==s->pid||(got<0&&errno==ECHILD))s->reaped=1;
  return 0;
@@ -103,6 +105,26 @@ static pid_t launch(const char*path,int accepted,char*const env[]){
  return r?-1:pid;
 #endif
 }
+/* Worker-only cleanup of an unpublished, direct child. Never signal
+ * an OEM process, an offered descriptor's child, or an already reaped PID.
+ * The supervisor is the sole waitpid owner. Keep PID on uncertain reap. */
+static void abort_unpublished(MuDaemonSupervisor*s){
+ struct timespec pause={0,20000000L};
+ if(!s||s->transferred||s->pid<=0)return;
+ int rc=mu_daemon_supervisor_close(s);
+ if(rc!=1||s->reaped)return;
+ if(kill(s->pid,SIGTERM)!=0&&errno!=ESRCH)return;
+ for(unsigned i=0;i<50;i++){
+  if(!child_live(s))return;
+  (void)nanosleep(&pause,NULL);
+ }
+ if(s->reaped||!child_live(s))return;
+ if(kill(s->pid,SIGKILL)!=0&&errno!=ESRCH)return;
+ for(unsigned i=0;i<50;i++){
+  if(!child_live(s))return;
+  (void)nanosleep(&pause,NULL);
+ }
+}
 int mu_daemon_supervisor_start(MuDaemonSupervisor*s,const char*path,char*const env[],int(*verify)(void*,const char*),void*ctx){
  int l=-1,c=-1,a=-1,fl,one=1,err=0;pid_t pid=-1;
  struct sockaddr_in bindaddr={0},local,remote,al,ar; socklen_t n=sizeof err;
@@ -132,7 +154,7 @@ int mu_daemon_supervisor_start(MuDaemonSupervisor*s,const char*path,char*const e
  close(a);s->fd=c;s->pid=pid;s->local=local;s->peer=remote;s->active=1;
  if(ready_mode(env)==1&&await_ready(s)!=0){
   /* No ownership transfer on failure. Retain PID until certified reap. */
-  (void)mu_daemon_supervisor_close(s);return -1;
+  abort_unpublished(s);return -1;
  }
  return 0;
 bad:
