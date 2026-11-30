@@ -2,7 +2,8 @@ name: R105.395 original daemon supervisor startup (NO INSTALL)
 on:
   push:
     branches: [mu1005-si-cprx-real-review]
-    paths: ['.github/workflows/r105395-congo-daemon-start.yml','lab/mu1005_congo_final/congo_daemon_start.*']
+    paths: ['.github/workflows/r105395-congo-daemon-start.yml']
+    # Startup source now covered by R396 integrated build.
   workflow_dispatch:
 permissions:
   contents: read

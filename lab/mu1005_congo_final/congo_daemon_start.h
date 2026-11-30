@@ -9,8 +9,11 @@ typedef struct {
  const char *root,*libraries,*pairdir,*gate,*dio_up,*btmac;
  char *const *base_env;
  void *ctx;
- int (*admit)(void*,const char*,const char*,const char*);
+ /* Also pin the exact child exec helper in the protected root. */
+ int (*admit)(void*,const char*,const char*,const char*,const char*);
  int (*auth_device_owned)(void*);
+ /* Verify exact child executable AND listener ownership; a helper PID
+  * before exec or an unrelated TCP listener is not readiness. */
  int (*listener_owned)(void*,pid_t,unsigned);
 } MuCongoDaemonConfig;
 typedef struct {

@@ -42,19 +42,20 @@ static int config_ok(const MuCongoDaemonConfig*c){
  return 1;
 }
 static int authority(const MuCongoDaemonConfig*c){
- char pair[240],daemon[240],nv[240],cwd[240];
+ char pair[240],daemon[240],nv[240],helper[240];
  if(!config_ok(c)||!make(pair,sizeof pair,"%s/wcppaird",c->root,0,0)||
     !make(daemon,sizeof daemon,"%s/wcpd",c->root,0,0)||
     !make(nv,sizeof nv,"%s/nv/libairplay.so",c->root,0,0)||
-    !getcwd(cwd,sizeof cwd)||strcmp(cwd,c->root))return 0;
+    !make(helper,sizeof helper,"%s/mu1005-congo-exec",c->root,0,0))return 0;
  /* admit verifies exact donor executable+auth module hashes, real wired
   * priority, exclusive supervisor, paths, libraries and DIO callback. */
- return c->admit(c->ctx,pair,daemon,nv)==1;
+ return c->admit(c->ctx,pair,daemon,nv,helper)==1;
 }
 static pid_t child_start(const MuCongoDaemonConfig*c,int pair){
- char path[240],libs[900],dir[240],nv[240],gate[240],dio[240],mac[64];
- char *env[112],*av[]={path,NULL};unsigned n=0;
+ char helper[240],path[240],libs[900],dir[240],nv[240],gate[240],dio[240],mac[64];
+ char *env[112],*av[]={helper,(char*)c->root,path,NULL};unsigned n=0;
  if(!authority(c)||c->auth_device_owned(c->ctx)!=1||
+    !make(helper,sizeof helper,"%s/mu1005-congo-exec",c->root,0,0)||
     !make(path,sizeof path,pair?"%s/wcppaird":"%s/wcpd",c->root,0,0)||
     !make(libs,sizeof libs,pair?"LD_LIBRARY_PATH=%s/nv:%s:%s":"LD_LIBRARY_PATH=%s:%s",c->root,pair?c->root:c->libraries,pair?c->libraries:0)||
     !make(dir,sizeof dir,"WCP_PAIRDIR=%s",c->pairdir,0,0)||
@@ -69,7 +70,7 @@ static pid_t child_start(const MuCongoDaemonConfig*c,int pair){
  env[n]=0;
 #if defined(__QNXNTO__)
  int map[]={0,1,2};
- return spawn(path,3,map,NULL,av,env);
+ return spawn(helper,3,map,NULL,av,env);
 #else
  (void)av;(void)env;return -1; /* never run donor on host */
 #endif
