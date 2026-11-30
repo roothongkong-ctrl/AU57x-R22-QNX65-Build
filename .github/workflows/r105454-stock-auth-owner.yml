@@ -1,0 +1,65 @@
+name: R454 exact OEM AirPlay authentication caller and lifecycle review (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105454-stock-auth-owner.yml','lab/mu1005_decompile_r454/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  original-auth-caller:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Download official pinned open-source Ghidra
+        run: |
+          set -euxo pipefail
+          curl --fail --location --retry 3 -o /tmp/ghidra.zip https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_11.4.3_build/ghidra_11.4.3_PUBLIC_20251203.zip
+          echo 'b22a8baebb14339f19903c54363ba7e01781930cc43ab430539aabce0d58547a  /tmp/ghidra.zip' | sha256sum -c -
+          unzip -q /tmp/ghidra.zip -d /tmp/ghidra
+          headless=$(find /tmp/ghidra -name analyzeHeadless -type f)
+          test -x "$headless"
+          echo "GHIDRA_HEADLESS=$headless" >> "$GITHUB_ENV"
+      - name: Reuse archived app70 and stage2 original firmware
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          mkdir firmware original-tools evidence
+          mkdir -p "$RUNNER_TEMP/original"
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          archive="$PWD/firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z"
+          echo "6946216d1f87f073aefc873a4252b9b952d261e3b9fd2fedf403d26ea2f2db94  $archive" | sha256sum -c -
+          git fetch --depth 1 origin 713fddea9bb11acfdb1df7eff02ca645011ad6d6
+          git archive FETCH_HEAD tools/mu1005_extract_app70.py | tar -x -C original-tools
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv /tmp/extract-venv
+          /tmp/extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+          python3 original-tools/tools/mu1005_extract_app70.py "$archive" "$RUNNER_TEMP/app70/app.img"
+          /tmp/extract-venv/bin/python extractor/tools/extract_firmware.py --source "$RUNNER_TEMP/app70/app.img" --output "$RUNNER_TEMP/original/app70" --variant 70 --qnxmount-root "$PWD/qnxmount" > /tmp/app-summary.json
+      - name: Trace exact stock authentication entry callers and lifecycle (static only)
+        run: |
+          set -euxo pipefail
+          mkdir /tmp/project
+          target=$(python3 -c 'import hashlib,sys; from pathlib import Path; a=[p for p in Path(sys.argv[1]).rglob("libairplay.so") if p.is_file() and hashlib.sha256(p.read_bytes()).hexdigest()=="193a4fd9101ec2aa05e7159cfa307b96500810d379ca74a194f172adc13a46b5"]; assert a,a; print(a[0])' "$RUNNER_TEMP/original/app70")
+          "$GHIDRA_HEADLESS" /tmp/project stockauth -import "$target" -analysisTimeoutPerFile 540 -scriptPath "$PWD/lab/mu1005_decompile_r454" -postScript R454AuthCallers.java "$PWD/evidence/auth-callers.txt" -deleteProject
+          cat evidence/auth-callers.txt
+          grep -Fx 'CERT_AND_SIGN_FOUND=true' evidence/auth-callers.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R454-stock-auth-caller-review-NO-INSTALL
+          path: evidence/
