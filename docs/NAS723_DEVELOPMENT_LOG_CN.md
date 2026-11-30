@@ -157,3 +157,9 @@
 ## 23. R57 首次运行失败及边界修正
 - run 46352725492 三个任务均已实际运行但失败。icons 0/16；drive、recovery 均报 ValueError: missing IEND；之前排队不是最终状态。核对上游固定提交 tools/carlook/stage1b_menu_icon.py，原厂PNG条目应从 off+4 开始读取 size 字节，而R57误将4字节前缀包含在size中，导致读取末尾少4字节。此为根据源码和实际错误定位的共同候选根因，修复后尚待运行确认。
 - 提交661a199d189110e72d58621d726d91b31747a79a：统一按上游读取跨度修正三个任务，附加下一条目边界保护，保留PNG CRC、等长与非目标字节检查；drive逐资源报告异常并提前保存诊断。最新运行状态 [{"id":46353296684,"status":"queued","conclusion":null,"url":"https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46353296684"},{"id":46352725492,"status":"completed","conclusion":"failure","url":"https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46352725492"}]。没有修改实际车机，没有新安装包。
+
+## 24. R57修复后结果及R58/R59增量任务
+- run46353296684：recovery job141631501555 success（主机字节恢复证明，非实车事务）；drive job141631501404 success（256张PNG、2345场景/材质/纹理候选，image_errors=0）；icons job141631501602 14/16 等长替换成功，两个失败目标 media_enabled、nav_enabled 在R56实际报告为RGB，其余要求RGBA导致断言。共同PNG截断问题已实际修复。
+- R58提交072d0b93a2af880468cf5d74586cfb6674aa2dc0，单独处理两个RGB原尺寸/原色型/原透明色键及MWOnline.png、MWOnlineHighlight.png两张候选，输出角像素和原格式供审查，不能将RGB实底效果或connect映射提前视为已批准。前14张不重测。
+- R57 drive报告定位AU571_PA_CharismaView_Leftsided及Rightsided的CarLocator/CarMenuBackground节点，以及Carmenue_Background等材质/纹理。R59提交58696e8f22167b7b1c1af14892079fe958512919只分析这些已确认存在的节点与引用候选，不改原厂模型/驾驶控制/警告；对齐整数匹配不能代替语义验证。
+- 上游 docs/06 已核对：其安装模式要求原厂/改后指纹、备份、空间、临时文件校验和同文件系统原子替换、恢复只读挂载。须把这些适配到已有事务，不套用欧洲版固件或跳过签名校验，不覆盖仪表投屏。KZB新安装事务尚未完成。当前真实运行 [{"id":46353915955,"status":"in_progress","conclusion":null,"url":"https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46353915955"},{"id":46353782954,"status":"in_progress","conclusion":null,"url":"https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46353782954"}]。没有发新包。
