@@ -226,3 +226,8 @@
 - 实车 result(20261130-061745).txt：原KZB 777 uid/gid0，暂存644，匹配后777，R71_METADATA_MATCH_OK、R64_KZB_COMMITTED、R32_CORE_OK、MUSICSKIN_OK；final_trace returned 0。安装/J9/KZB写入实车验收通过，不再重复。
 - 用户实车照片 IMG_0631/IMG_0630：主菜单9个文字正常而图标不可见；驾驶模式新展厅背景已生效，原厂3D车辆不可见。R50的25%/10%效果未达到预期，不能认为KZB图标替换或3D模型绘制已视觉验收。原厂控制逻辑不动。其他页面不因本次问题修改。
 - 已复用R53 render-routes确认独立3D引擎绘制图标/车辆，Java DecoratorWidget 独立2D composite。R72 workflow 3d8207549e6443a2307f0d2f9d66738301849b50 并行检查目标原厂compositor的透明度/层级关键调用及KZB原生背景引用、共用范围，禁止共享模型及材质盲改。只处理新实车问题，不重测旧安装、图标等长或旧壁纸。运行 [{"id":46365866412,"status":"in_progress","conclusion":null,"url":"https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46365866412"}]。未生成新车机包，先确认绘制路径，必要时仅取消两个遮挡背景以保留原厂显示。
+
+## 38. R72实际完成与R73原生背景专项
+- R72 run46365866412 两job均成功。实际下载15352681856 compositor和15352397608 native报告。DecoratorWidget.initializeDefaultComposite调用Composite.setOpacity，AbstractWidget.setOpacity记录opacity；ScreenWidget3D.paint独立调用IEngine3D.startRendering，render走2D父层及topbar。真实R71照片覆盖仍存在，故不再猜测调整opacity/depth，不能以Java调用证明跨渲染层透明效果。R72 KZB报告确认中国版MainWizard2D*_cn_9材质引用各纹理，Car_Menue_Texture与Carmenue_Background绑定；部分图标资源（特别online等）是否实际对应已替换PNG仍需精确核对。
+- 实际从R71-A mh.zip提取229124字节JAR，用ASM只将NasMenuBackgroundR50.add及NasCarDecorationR48.add改为return。/tmp/r72actual/r72-fallback-NO-INSTALL.jar 228966 bytes，CRC及major46检查通过，14类中其余12类逐字节相同，javap确认两个方法只有return。原厂菜单/驾驶模式预计不再受这两张图遮挡，尚未实车验证；仅备用审查JAR，未生成安装包，保留已有壁纸及KZB图标资源，不能承诺保留这两个新背景。
+- R73提交c08d4d09400f6f8f7a7a10a8be90be244c17d442，专查MainWizard实际节点至mesh/material及驾驶模式独立背景/纹理绑定和共用范围，不盲改共用模型、驾驶控制或安装器。实际运行 [{"id":46366513549,"status":"in_progress","conclusion":null,"url":"https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46366513549"}]。R71实车安装认证不重复；仅两个显示缺陷待解决。
