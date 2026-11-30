@@ -1,4 +1,4 @@
-name: R459 real upstream synthetic phone to AU57x control service (HOST ONLY)
+name: R461 independent phone final ACK lifecycle (HOST ONLY)
 on:
   push:
     branches: [mu1005-si-cprx-real-review]
@@ -30,29 +30,29 @@ jobs:
           cc -std=c99 -O1 -g -Wall -Wextra -Werror -rdynamic -I"$SRC" -I"$BT" lab/mu1005_phone_interop/control_host.c "$SRC"/{cp_wcp_r45_remote,cp_wcp_autoconnect,cp_step04_socket_io,cp_step04_tcp_bridge,cp_step04_session,cp_step04_link,cp_step04_iap2_auth,cp_step04_stock_mfi,cp_wireless,cp_oem_boundary,cp_csm,cp_event}.c "$BT/mu1005_rf_ingress.c" -ldl -o /tmp/au57x-control-host
       - name: Cross implementation TCP iAP2 handshake and isolated fixture auth
         env:
+          MHI2Q_PHONE_QEMU_HOLD_MEDIA: '1'
           MHI2Q_PHONE_QEMU_AUTH_FIRST: ${{ matrix.auth_first }}
         run: |
           set -euxo pipefail
+          sudo install -d -m 0700 -o "$(id -u)" -g "$(id -g)" /dev/shmem
           stdbuf -oL -eL /tmp/au57x-control-host > evidence/control.log 2>&1 &
           server=$!
-          python3 lab/mu1005_phone_interop/stub_stop.py evidence/control.log > evidence/stub.log 2>&1 &
-          helper=$!
-          trap 'kill "$server" "$helper" 2>/dev/null || true' EXIT
+          trap 'kill "$server" 2>/dev/null || true' EXIT
           set +e
           timeout 75 "$RUNNER_TEMP/luka-target/debug/phone-qemu-probe" > evidence/phone.log 2>&1
           phone_rc=$?
           wait "$server"; server_rc=$?
-          wait "$helper"; helper_rc=$?
           set -e
-          cat evidence/control.log evidence/phone.log evidence/stub.log
+          cat evidence/control.log evidence/phone.log
           test "$phone_rc" = 0
           test "$server_rc" = 0
-          test "$helper_rc" = 0
           grep -F 'AU57X_LUKA_HOST_INTEROP_PASS_TEST_ONLY' evidence/control.log
           grep -F '[phone-qemu] CarPlayStartSession=1' evidence/phone.log
+          grep -F 'AU57X_TEST_START_4301_ACKED' evidence/control.log
+          grep -F '[phone-qemu] media owner ended RFCOMM generation=1' evidence/phone.log
           grep -F '[phone-qemu] full daemon path=1' evidence/phone.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: R459-au57x-phone-interop-auth-first-${{ matrix.auth_first }}
+          name: R461-au57x-phone-interop-auth-first-${{ matrix.auth_first }}
           path: evidence/
