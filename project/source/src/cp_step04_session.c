@@ -219,7 +219,7 @@ int cp_s4_authenticated(struct cp_step04_session *s){
 }
 int cp_s4_bind_identity(struct cp_step04_session *s,
                         const struct cp_identification *id){
- if(!s||!id||s->identity||!s->epoch||
+ if(!s||!id||s->identity||!s->epoch||!id->wireless_ssid||!id->wireless_ssid[0]||
     s->link.phase!=CP_LK_IDLE)return CP_LK_BAD;
  if(s->wireless_bound&&s->wireless.session&&
     (!s->wireless.session->wifi.ssid||
@@ -232,6 +232,9 @@ int cp_s4_bind_wireless(struct cp_step04_session *s,const struct cp_session *con
                                      struct cp_oem_assertions *),void *ctx){
  if(!s||!config||!prove||s->wireless_bound||
     !s->epoch||s->link.phase!=CP_LK_IDLE)return CP_LK_BAD;
+ if(!config->wifi.ssid||!config->wifi.ssid[0]||
+    (s->identity&&(!s->identity->wireless_ssid||
+     strcmp(config->wifi.ssid,s->identity->wireless_ssid)!=0)))return CP_LK_BAD;
  cp_wireless_init(&s->wireless,config,cp_s4_wireless_send,s);
  s->wireless_proof=prove;s->wireless_ctx=ctx;s->wireless_bound=1;
  return CP_LK_OK;

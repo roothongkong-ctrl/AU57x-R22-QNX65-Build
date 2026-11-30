@@ -1,0 +1,46 @@
+name: R508 real connection identity compatibility fixes (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105508-identity-fix.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  integrated-host:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test corrected identity and complete existing iAP2 control path
+        run: |
+          set -euxo pipefail
+          s=project/source/src
+          b=project/source/legacy_mu1005/bluetooth
+          gcc -std=c99 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie -I"$s" -I"$b" tests/test_step04_session.c "$s"/{cp_step04_session,cp_step04_link,cp_step04_stock_mfi,cp_step04_iap2_auth,cp_wireless,cp_oem_boundary,cp_event,cp_csm}.c "$b/mu1005_rf_ingress.c" -rdynamic -ldl -o /tmp/r508
+          /tmp/r508
+  qnx-arm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - name: Build corrected native connection library
+        run: |
+          set -euxo pipefail
+          mkdir -p output
+          docker run --rm -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 bash -ec '
+            C=arm-unknown-nto-qnx6.5.0eabi-gcc
+            R=arm-unknown-nto-qnx6.5.0eabi-readelf
+            s=project/source/src
+            b=project/source/legacy_mu1005/bluetooth
+            "$C" -std=gnu99 -D_QNX_SOURCE -DCP_FIRST_CONNECT_LOG=1 -O2 -Wall -Wextra -Werror -fPIC -shared -Wl,--no-undefined -Wl,--hash-style=sysv -I"$s" -I"$b" "$s"/{cp_step04_session,cp_step04_link,cp_step04_stock_mfi,cp_step04_iap2_auth,cp_wireless,cp_oem_boundary,cp_event,cp_csm,cp_step04_tcp_bridge,cp_step04_socket_io,cp_wcp_autoconnect,cp_wcp_r45_remote}.c "$b/mu1005_rf_ingress.c" -lsocket -lc -o output/libmu1005_connection_REVIEW_ONLY.so
+            "$R" -h -dW -sW output/*.so > output/elf.txt
+            grep -E "Machine:.*ARM" output/elf.txt
+          '
+          printf '%s\n' 'Review only: no actual native owner binding. Not an SD installer.' > output/NO_INSTALL.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R508-ARM-CONNECTION-NO-INSTALL
+          path: output/

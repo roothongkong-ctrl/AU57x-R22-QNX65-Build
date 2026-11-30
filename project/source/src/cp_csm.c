@@ -92,10 +92,26 @@ int cp_encode_wifi_5703(const struct cp_wifi *wifi,
     return w.error;
 }
 static int nonempty(const char *s){return s&&s[0];}
+/* LuKa's native iOS test found that advertising Identification exchange
+ * messages as application capabilities causes identification rejection.
+ * Keep protocol handlers; omit only these four handshake messages. */
+static int identification_handshake(uint16_t id){
+ return id==0x1d00||id==0x1d01||id==0x1d02||id==0x1d03;
+}
+static size_t app_ids(const uint16_t *ids,size_t count,uint16_t out[128]){
+ size_t n=0;
+ for(size_t i=0;i<count;i++){
+  if(identification_handshake(ids[i]))continue;
+  size_t j=0;while(j<n&&out[j]!=ids[i])j++;
+  if(j==n)out[n++]=ids[i];
+ }
+ return n;
+}
 int cp_encode_identification_1d01(const struct cp_identification *id,
                                   uint8_t *out,size_t cap,size_t *written){
  struct writer w={out,0,cap,0};
- size_t group;
+ size_t group,send_count,recv_count;
+ uint16_t send_ids[128],recv_ids[128];
  if(written)*written=0;
  if(!id||!out||!written||cap<6||
     !nonempty(id->name)||!nonempty(id->model)||!nonempty(id->manufacturer)||
@@ -105,6 +121,9 @@ int cp_encode_identification_1d01(const struct cp_identification *id,
     !id->accessory_message_count||!id->phone_message_count||
     id->accessory_message_count>128||id->phone_message_count>128)
      return CP_BAD_ARGS;
+ send_count=app_ids(id->accessory_messages,id->accessory_message_count,send_ids);
+ recv_count=app_ids(id->phone_messages,id->phone_message_count,recv_ids);
+ if(!send_count||!recv_count)return CP_BAD_ARGS;
  frame_start(&w,0x1d01);
  param_string(&w,0,id->name);
  param_string(&w,1,id->model);
@@ -112,8 +131,8 @@ int cp_encode_identification_1d01(const struct cp_identification *id,
  param_string(&w,3,id->serial);
  param_string(&w,4,id->firmware);
  param_string(&w,5,id->hardware);
- param_ids(&w,6,id->accessory_messages,id->accessory_message_count);
- param_ids(&w,7,id->phone_messages,id->phone_message_count);
+ param_ids(&w,6,send_ids,send_count);
+ param_ids(&w,7,recv_ids,recv_count);
  param_u8(&w,8,0); /* No external power supply */
  param_u16(&w,9,0);
  param_string(&w,12,"en");

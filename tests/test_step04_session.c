@@ -104,6 +104,27 @@ int main(void){
   .bluetooth_mac6=bt_addr,.accessory_messages=sent_ids,
   .phone_messages=recv_ids,.accessory_message_count=4,.phone_message_count=5
  };
+ /* Verify real encoder removes only handshake entries and duplicates. */
+ {
+  uint8_t clean[1024],dirty[1024];size_t cn=0,dn=0;
+  const uint16_t send[]={0x1d01,0xaa01,0xaa03,0x5703,0x4301,0xaa01};
+  const uint16_t recv[]={0x1d00,0x1d02,0x1d03,0xaa00,0xaa02,0xaa05,0x5702,0x4300};
+  struct cp_identification mixed=identity;
+  mixed.accessory_messages=send;mixed.accessory_message_count=6;
+  mixed.phone_messages=recv;mixed.phone_message_count=8;
+  assert(cp_encode_identification_1d01(&identity,clean,sizeof clean,&cn)==CP_OK);
+  assert(cp_encode_identification_1d01(&mixed,dirty,sizeof dirty,&dn)==CP_OK);
+  assert(cn==dn&&!memcmp(clean,dirty,cn));
+  mixed=identity;mixed.wireless_ssid=NULL;
+  assert(cp_s4_bind_identity(&s,&mixed)==CP_LK_BAD);
+  struct cp_step04_session reverse={0};struct cp_session wrong=config;
+  wrong.wifi.ssid="different";
+  assert(cp_s4_init(&reverse,&stock,7,&ext)==CP_LK_OK);
+  assert(cp_s4_bind_identity(&reverse,&identity)==CP_LK_OK);
+  assert(cp_s4_bind_wireless(&reverse,&wrong,live_wireless_proof,NULL)==CP_LK_BAD);
+  assert(cp_s4_bind_wireless(&reverse,&config,live_wireless_proof,NULL)==CP_LK_OK);
+  puts("R508_IDENTIFICATION_AND_SSID_ORDER_PASS");
+ }
  assert(cp_s4_bind_identity(&s,&identity)==CP_LK_OK);
  au_rf_init(&rf,send_native,NULL);
  assert(au_rf_connected(&rf,mac)==0);
