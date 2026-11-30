@@ -6,6 +6,8 @@
 状态：**研发中 / NO INSTALL / 无线首连未验收**
 
 ## 新对话先读：R447 接续卡（覆盖下方历史任务及旧进度）
+- 新上游实查（2026-11-30）：tomasz-twardzicki/MHI2-Carplay-Maps 11月24日 MU1367-v1.6.7-e，tree 6a4e60a2a7d62d1a4720cd7c81f956f54bc0b532，恢复 v1.6.5-e-test2 runtime，v1.6.6-e 因卡死等问题撤回。实际源码 v165-test2/src/runtime/btstack_wrap.sh 仍使用 /mnt/ota/libbtwcp.so，libcpmap-bt-session.so 仅额外guard；v165-test2/src/native/bt_session_guard.c 明确固定 donor 调用位置、GOT槽与 MU1367 libc 布局，非可移植原厂蓝牙实现。未找到 libbtwcp 源码或 MU1005 适配；不移植这个guard、不改校验、不动仪表。记录最新有实车参考但不同版本不兼容；不重复检查该tag。此次没有新增代码或CI，未解决第1/2项；真正需要上游MU1005适配或实际同型号台架。USB转换器可作为独立方案，不冒充纯软件完成。
+
 - R447 run46425472839/job141871183570 实际 SUCCESS，artifact15381390833（28796 bytes，未过期）包含 libmu1005_omonob_control_REVIEW_ONLY.so、ELF导出检查、SHA、NO_INSTALL，已完成QNX6.5 ARM链接。R385 native BT runtime已有独立产物；R447不能当成已绑定原厂事件线程。复核实际 native_binding.h、BT_QUEUE_BOOTSTRAP_CN、BT_NOTIFY_BINDING_CN：仍无真实 BluetoothServices this、真实 libcomm load bias/owner lease、接收端原厂MFi句柄归属及回收提供者。不要重复编译、空跑模拟、硬填回调或改 donor 指纹；当前没有能安全执行的首连SD安装包。优先取得 MU1005 适配源码/组件或受控同版本台架运行时访问，才能进行实际接线。用户只要求首连，不把画面/声音/自动重连云端完整验收当作前置。固定六项仍未全部完成，本轮仅确认目标产物及同步记录，无新运行代码/新CI。原厂有线和仪表不动。
 
 - R447 run46425472839/job141871183570 实际 SUCCESS：目标 QNX ARM 控制共享库链接、导出检查、产物上传均通过。artifact15381390833，28796 bytes，未过期，名称 R105447-QNX-ARM-CONTROL-NO-INSTALL。现有R385蓝牙库和R447控制库都只是研究模块；缺 MU1005 原厂btstack运行时owner入口、授权MFi调用及独立安全退出，不能将其他固件闭源蓝牙库强装。此次确认产物并记录，不重跑编译或模拟，不新增版本。下一步需要原作者适配MU1005/提供可移植蓝牙接口，或可控目标台架实际运行并验证已有原厂入口；用户已提供蓝牙、热点、认证设备节点等观察，勿重复索取。可准备给作者的精确兼容性请求（未经用户确认不公开发帖）。仍6项未完成，3/4实车验证为主。尚无可安全执行的SD无线测试包。
