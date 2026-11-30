@@ -6,6 +6,8 @@
 状态：**研发中 / NO INSTALL / 无线首连未验收**
 
 ## 新对话先读：R442 接续卡（覆盖下方历史任务及旧进度）
+- R442 run46412709466/job141827433141 SUCCESS，已核对实际日志：RAMDISK_WRITABLE、ORIGINAL_LAUNCHER_EXEC、原版 wcp_receiver 0.4.0-touch srcvers320.17、AirPlay servers started、TCP5000 listening、Bonjour注册、等待 pair-setup/pair-verify、ORIGINAL_LAUNCHER_ALIVE NO_PHONE_NO_MFI；本次8秒观察未见SIGSEGV。实际另有配对身份读取/创建 err=-6747 kWriteErr、加入多播组 errno249，guest WCP_DATA=/dev/shmem（不支持子目录，可能导致身份写入错误，具体未证），无实体网卡/芯片/手机。runner rc1 是外层退出状态行缺失，非原版接收器退出1。原版接收器启动/监听已证，不再重复此测试；不要把监听当作认证或实际会话成功。下一项优先使用真实可写专用数据目录的兼容性及本车蓝牙接入，避免测试身份写入持久原厂目录，不改原厂，不动仪表投屏；此轮只核对日志与同步记录，无运行代码修改，无新CI，无实车包。
+
 
 - R441 run46411910857/job141824712637 观察工作流SUCCESS但实际 ORIGINAL_LAUNCHER_EXIT code=11，不能当成启动成功。旧 R316/317/318 已证明此前同族 launcher exit11 为缺少可写 /ramdisk；R317 run46143270750 flash后端真实可写并通过原 launcher，receiver 随后 ip=0 SIGSEGV，block 后端失败。R441 遗漏此前已知 RAM 前置条件，重复了已知边界，明确记录。R442 只复用已成功 flash RAM 后端，组合 R441 精确 OEM kernel/libc 和 AID12.3 完整原始组件；新增实际 mkdir/rmdir 检查，任意退出、崩溃不计通过。不同于 R317 SDK kernel/790，勿再次重复同组合。未绕过原作者校验、未运行车辆、未生成实车包。真正 MU1005 蓝牙适配仍未完成；若此次原版仍不兼容，不能用反复模拟代替真实适配，应明确停止或转回已验证的其他路线。
 
