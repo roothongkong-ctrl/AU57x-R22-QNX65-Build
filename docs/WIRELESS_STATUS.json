@@ -58,8 +58,8 @@
   ],
   "first_connection": "manual",
   "history_preserved": true,
-  "latest_review": "R479 fix actual 3-second idle disconnect in new joint lab bridge; original runtime separately in progress",
-  "next_action": "Read original R477 and R479 regressions, no claim of OEM connection or physical MFi.",
+  "latest_review": "R480 four fixed bridge regressions pass; original startup ACP/driver boundary remains unbound",
+  "next_action": "Check updated joint run and exact ACP startup evidence. If confirmed physical chip prerequisite, stop same hardware-free original startup reruns. Do not invent auth success or require repeated user files.",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
     "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
@@ -349,7 +349,16 @@
     "r477": {
       "run": 46480124792,
       "job": 142064867917,
-      "status": "PREFLIGHT_BUILD_STAGE_PASS_JOINT_RUNTIME_RUNNING"
+      "status": "ORIGINAL_GUEST_AND_PHONE_BRIDGE_STARTED_ORIGINAL_TRANSPORT_NOT_INITIALIZED",
+      "original_log_categories": {
+        "i2c_acp": 17,
+        "driver": 0,
+        "transport": 0,
+        "library": 0,
+        "symbol": 0,
+        "device_unavailable": 0
+      },
+      "note": "category counts are not exact error cause; original startup ordering R105.020 ACP precedes driver/transport. No physical chip in guest."
     },
     "r478": {
       "run": 46481021787,
@@ -362,8 +371,19 @@
       "cause": "3-second poll timeout incorrectly closes idle test bridge"
     },
     "r479": {
+      "run": 46481293372,
+      "related_joint_run": 46481293377,
+      "status": "FOUR_HOST_TESTS_PASS_UPDATED_JOINT_RUNNING",
+      "jobs": {
+        "idle": 142069009123,
+        "stale": 142069009616,
+        "partial_timeout": 142069009724,
+        "fragmented": 142069015780
+      }
+    },
+    "r480": {
       "status": "SUBMITTED",
-      "scope": "only fix observed idle close; preserve hard 65-second lab limit and incomplete frame receive timeout; four independent tests"
+      "scope": "one targeted exact ACP module startup call evidence check; no QNX boot, no direct chip access or auth bypass"
     }
   }
 }
