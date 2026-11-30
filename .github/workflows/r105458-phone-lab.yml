@@ -1,0 +1,95 @@
+name: R458 independent synthetic CarPlay phone laboratory (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105458-phone-lab.yml','lab/mu1005_phone_lab/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  allplay-fake-phone:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch pinned GPL AllPlay and build upstream unmodified
+        run: |
+          set -euxo pipefail
+          git init allplay
+          git -C allplay fetch --depth 1 https://github.com/UnmetDecade/AllPlay.git 9086b0d52c22e3cde3ff8e80872d9fba4590fb71
+          git -C allplay checkout --detach FETCH_HEAD
+          test "$(git -C allplay rev-parse HEAD)" = 9086b0d52c22e3cde3ff8e80872d9fba4590fb71
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cmake libssl-dev libusb-1.0-0-dev libdbus-1-dev libbluetooth-dev libavahi-client-dev libsdl2-dev libsdl2-ttf-dev libavcodec-dev libavutil-dev libswscale-dev ffmpeg fonts-dejavu-core
+          cmake -S allplay -B allplay/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build allplay/build --target fake_phone allplay_host m3_test --parallel 4
+      - name: Prove simulator works over real local sockets with its own reference receiver
+        run: |
+          set -euxo pipefail
+          mkdir -p evidence /tmp/r458-state /tmp/r458-no-identity
+          allplay/build/m3_test | tee evidence/m3.log
+          ffmpeg -hide_banner -loglevel error -y -f lavfi -i testsrc2=size=800x480:rate=30 -t 3 -c:v libx264 -threads 2 -pix_fmt yuv420p -g 30 -bf 0 -f h264 /tmp/r458.h264
+          SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy stdbuf -oL -eL allplay/build/allplay_host --port 17100 --state-dir /tmp/r458-state --identity /tmp/r458-no-identity --no-avahi --no-audio > evidence/receiver.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 50); do
+            grep -q 'READY' evidence/receiver.log && break
+            kill -0 "$pid"
+            sleep 0.2
+          done
+          grep -q 'READY' evidence/receiver.log
+          timeout 60s allplay/build/fake_phone --host 127.0.0.1 --port 17100 --h264 /tmp/r458.h264 --fps 30 --frames 60 --no-touch | tee evidence/phone.log
+          grep -F 'PV-M4 OK' evidence/phone.log
+          grep -E 'RECORD.*200' evidence/phone.log
+          echo 'ALLPLAY_REFERENCE_RECEIVER_ONLY; NO OEM MFI OR QNX RECEIVER' | tee evidence/scope.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R458-allplay-independent-simulator-logs
+          path: evidence/
+  luka-phone-probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build original synthetic iAP2 phone from fixed upstream revision
+        run: |
+          set -euxo pipefail
+          git init luka
+          git -C luka fetch --depth 1 https://github.com/luka-dev/mib2q-carplay-rgi.git 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          git -C luka checkout --detach FETCH_HEAD
+          test "$(git -C luka rev-parse HEAD)" = 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          mkdir evidence
+          cargo build --offline --locked --manifest-path luka/wireless/daemon/Cargo.toml --features qemu-probe --bin phone-qemu-probe --target-dir "$RUNNER_TEMP/luka-target" 2>&1 | tee evidence/build.log
+          file "$RUNNER_TEMP/luka-target/debug/phone-qemu-probe" | tee evidence/probe.txt
+          sha256sum "$RUNNER_TEMP/luka-target/debug/phone-qemu-probe" >> evidence/probe.txt
+          echo 'HOST TEST PEER BUILT ONLY; NOT CONNECTED TO MU1005; NO AUTH HARDWARE' >> evidence/probe.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R458-luka-phone-build-evidence
+          path: evidence/
+  independent-au57x-wire-codec:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check actual AU57x C encoder output with upstream independent Rust decoder
+        run: |
+          set -euxo pipefail
+          git init luka
+          git -C luka fetch --depth 1 https://github.com/luka-dev/mib2q-carplay-rgi.git 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          git -C luka checkout --detach FETCH_HEAD
+          test "$(git -C luka rev-parse HEAD)" = 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          mkdir evidence
+          cc -std=c99 -Wall -Wextra -Werror -Iproject/source/src lab/mu1005_phone_lab/export_csm.c project/source/src/cp_csm.c -o /tmp/r458-export
+          /tmp/r458-export "$PWD/evidence"
+          mkdir -p luka/wireless/daemon/vendor/iap2-csm/examples
+          cp lab/mu1005_phone_lab/check_csm.rs luka/wireless/daemon/vendor/iap2-csm/examples/au57x_check.rs
+          cargo run --offline --manifest-path luka/wireless/daemon/vendor/iap2-csm/Cargo.toml --example au57x_check -- "$PWD/evidence" | tee evidence/cross-check.log
+          grep -Fx 'AU57X_LUKA_CROSS_CODEC_PASS' evidence/cross-check.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R458-au57x-independent-codec-evidence
+          path: evidence/*.log

@@ -1,0 +1,2 @@
+# R458 独立虚拟手机测试环境
+固定上游 AllPlay 9086b0d52c22e3cde3ff8e80872d9fba4590fb71 与 LuKa 20c94f51c0f0ae88b154c12e4f604643ba23022c，三个独立 GitHub Linux job 并行。AllPlay 原版 fake_phone 通过本机实际 TCP 对自己的原版接收器测试，确认工具本身可用，不代表我们的 QNX 已连接。LuKa 原版 phone-qemu-probe 先编译，尚未连接我们的控制服务。第三路直接调用本工程真实 C 编码器，再用 LuKa 原版 Rust 解码器读 5703/4301，检查字段与端口；不使用真实车主凭据，不生成车机包。不部署软件认证到车辆，不运行真实 MFi；AllPlay 本地模拟媒体不需要硬件认证。下一步需为 MU1005 现有运行时建立兼容、隔离的虚拟手机传输入口；现有 R448 guest 未证明 host 可达，不能假设 TCP 15000 已能从 host 连接；不同 receiver identity 字段语义必须单独验证。vphone 需要特殊 Mac 环境，本轮不创建。R457 两个 job 已成功，实际 OEM owner 仍未解决。三个研发步骤不减。
