@@ -70,9 +70,13 @@ int mu_congo_auto_start_tick(MuCongoAutoStart*s,const MuCongoAutoConfig*c,uint64
 }
 static int millis(uint64_t*out){
  struct timespec t;
- if(clock_gettime(CLOCK_MONOTONIC,&t)||t.tv_sec<0||
-    (uint64_t)t.tv_sec>(UINT64_MAX-999u)/1000u)return -1;
- *out=(uint64_t)t.tv_sec*1000u+(uint64_t)t.tv_nsec/1000000u;return 0;
+ if(clock_gettime(CLOCK_MONOTONIC,&t))return -1;
+ /* QNX 6.5 time_t is unsigned 32-bit; the cast also rejects negative
+  * seconds on signed-time_t hosts without a target-specific comparison. */
+ uint64_t sec=(uint64_t)t.tv_sec;
+ uint64_t ns=(uint64_t)t.tv_nsec;
+ if(sec>(UINT64_MAX-999u)/1000u||ns>=1000000000u)return -1;
+ *out=sec*1000u+ns/1000000u;return 0;
 }
 int mu_congo_auto_start_run(MuCongoAutoStart*s,const MuCongoAutoConfig*c,int(*stop)(void*),void*ctx){
  if(!s||!stop)return -1;
