@@ -6,6 +6,8 @@
 状态：**SOURCE REVIEW ONLY / NO INSTALL / NOT VEHICLE VERIFIED**
 
 ## 最新接续快照（2026-11-30，覆盖旧版下一任务）
+- R421 用户批准三路线并行攻关，实际达成首连且能保留有线和安全恢复者优先采用，不要求其他路线全完成。复核固定LuKa 20c94f51的 hook/wireless/mfi_stock.c，真实转发原厂APSMFiPlatform接口，说明原厂API复用有公开先例；该代码针对MU1316，不直接套MU1005。其独立硬件后端亦已存在，复用现有适配，不重复实现。Congo 223b42f9 docs/README.md作者报告3638/5092真实无线会话及原厂接收器复用，但平台为MHI2Q QC/APQ8064，本车为Tegra，不能直接装。omonob aec37f5b README只报告MU1367 V3.2 SD安装成功，区分完整功能验收；无MU1005兼容证据。三个方向可同时做只读研究、独立软件适配及针对性测试，最多20路；同一实车认证芯片不得被多路线同时访问。真实owner/硬件证据依然不足，未提交新运行代码或启动新CI，不重复无芯片QEMU。NO INSTALL。
+
 - R420 790d107cbf43864867a1aed4041596fc51303095：[三个上游认证路线对照](R105420_UPSTREAM_REAL_MFI_REUSE_CN.md)。已复核固定Congo/LuKa/omonob公开说明及本工程R41、LuKa现有adapt_mfi_sequence.py；原厂API路线优先，原版Congo和LuKa硬件后端保留备选，不绕过MFi。R415仅硬件初始化失败，未到真实手机认证；R419三项软件CI成功，均非实车首连。现仍缺真实owner及硬件授权，未修改运行源码、未开新CI。继续只处理真实接入新增证据，最多20路独立任务，不重跑无芯片guest。NO INSTALL。
 
 - R419（用户确认云端最多20路并行）：实际源码新增启动阶段诊断，保留原厂授权、设备存在与真实监听互相独立的门禁，分别记录设备不可见/授权未取得/原版子进程启动及退出状态/监听丢失/超时原因。只增加诊断，不解决实体MFi硬件授权；未启动车机、未绕过认证。复用现有R396工作流，新增host诊断、现有集成门禁（结构变化）和QNX ARM增量链接共3路，未重复启动QEMU。实际代码提交 a936b8c765d5f801a36af7b17a9b086ef31aa06f，run46372382466，native-first-start completed/success；daemon-diagnostics completed/success；new-admission-gate completed/success。诊断夹具不是真实认证；新字段改变内部结构，仅使用同版完整构建，不能与旧调用者混用。下一步只检查新增ARM结果、失败修复，不重复通过项；真实MFi依赖硬件和owner，未获得。NO INSTALL。
