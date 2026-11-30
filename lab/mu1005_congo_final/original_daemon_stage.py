@@ -5,7 +5,7 @@ archive,out,daemon=pathlib.Path(sys.argv[1]),pathlib.Path(sys.argv[2]),sys.argv[
 pins={"wcpd":"c02192fa89ec193bae4d5b6c5075d6918abf3d7c5a15afc7f43bd5ce5011ac98","wcppaird":"9fba9efeac89dee3357c400a540cb77df7b3c05187691ab02590688cb48ed406"}
 assert daemon in pins
 out.mkdir(exist_ok=False)
-allow={"libesoiap2.so","libcpp-ne.so.5","libnvstubs.so"}
+allow={"libesoiap2.so","libcpp-ne.so.5","libnvstubs.so","libwcpshim.so"}
 nv={"libairplay.so","libnvmedia.so","libnvparser.so","libnvstubs.so","libopus.so","libscreen.so.1"}
 with tarfile.open(archive,"r:gz") as t:
     for m in t:
@@ -23,4 +23,7 @@ with tarfile.open(archive,"r:gz") as t:
 assert hashlib.sha256((out/daemon).read_bytes()).hexdigest()==pins[daemon]
 assert (out/"libesoiap2.so").exists()
 assert (out/"libairplay.so").exists()
+assert (out/"libwcpshim.so").exists(), "Original donor MFi adapter absent; do not fabricate"
+for f in sorted(out.iterdir()):
+    print("ORIGINAL_FILE",f.name,hashlib.sha256(f.read_bytes()).hexdigest())
 print("PINNED_ORIGINAL",daemon,sorted(f.name for f in out.iterdir()))

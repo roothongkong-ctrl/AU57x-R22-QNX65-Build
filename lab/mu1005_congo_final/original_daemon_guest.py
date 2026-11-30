@@ -33,4 +33,14 @@ one("[type=dir] /tmp", "\n".join([
 ]))
 # Preserve manifest if mkifs fails; identify the exact failing line next time.
 one('echo "mkifs failed:" >&2; tail -6 "$WORK/mkifs.log" >&2; exit 1;', 'echo "mkifs failed:" >&2; tail -6 "$WORK/mkifs.log" >&2; nl -ba "$WORK/test.build" >&2; exit 1;')
+# Traverse real DT_NEEDED of every staged donor library, not just daemon.
+# Never replace an upstream/stock library with a fake implementation.
+libs=[f.name for f in sorted(stage.iterdir()) if f.name!=name]
+one('pending="io-pkt-v4-hc ifconfig slogger random '+name+'"',
+    'pending="io-pkt-v4-hc ifconfig slogger random '+name+' '+' '.join(libs)+'"')
+one('seen=" libc.so.3 libm.so.2 libsocket.so.3 "',
+    'seen=" libc.so.3 libm.so.2 libsocket.so.3 '+' '.join(libs)+' "')
+# A real missing target SDK dependency is evidence, not permission to stub it.
+one('cp "$T/lib/$lib" "/w/$lib" 2>/dev/null || cp "$T/usr/lib/$lib" "/w/$lib" || exit 1',
+    'cp "$T/lib/$lib" "/w/$lib" 2>/dev/null || cp "$T/usr/lib/$lib" "/w/$lib" || { echo "DONOR_DEPENDENCY_UNAVAILABLE $exe $lib" >&2; exit 1; }')
 p.write_text(s)
