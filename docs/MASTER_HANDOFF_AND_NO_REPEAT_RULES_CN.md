@@ -6,6 +6,8 @@
 状态：**研发中 / NO INSTALL / 无线首连未验收**
 
 ## 新对话先读：R450 接续卡（覆盖下方历史任务及旧进度）
+- R450 实际打包成功：run46446236477/job141944294492 SUCCESS，artifact15392565618 `R450-SD-receiver-only`（520763字节，未过期），内层 R450-SD.zip SHA256 45f59f621f43cb62b646b469d7a9509b9e335a54ce254d75795785ed6e5e1b4e；原版两文件校验、ARM编译、ZIP完整性均通过。用户停车、关闭所有手机蓝牙WiFi、拔USB，独立SD1根目录mod，绿屏手动Run Custom Script，回传R450-result.txt。实车启动及副作用待验收；不连接手机，不注入BT，不调用MFi，仍6项。此时停止继续云端外围测试，等实车结果。
+
 
 - 用户明确同意仅接收器临时试运行包，先自己停车测试，不接蓝牙/MFi。R450 新 lab/mu1005_sd_r450/receiver_trial.c、custom.sh、README_CN.txt、workflow r105450-sd-receiver-trial.yml：沿用R448已观测的两个原始二进制和RAM路径/15000，pin实际MU1005原厂btstack SHA、要求MMX i2c8节点、临时试绑定TCP15000/UDP7102/7104、原版二进制SHA、8秒存活后只回收直接子进程；不注入OEM、无固件写入、仅手动绿屏脚本，结果只输出白名单状态。所有手机断开、停驶、独立SD，真实副作用未知，完整重启再试。CI构建待结果；非无线首连安装包，不许声称6项减少或手机已接通。R450仅用于收集实车接收器启动证据，用户接受该范围。
 
