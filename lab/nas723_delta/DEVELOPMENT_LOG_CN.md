@@ -106,3 +106,10 @@
 - 从实际 R48A JAR 反汇编确认 mainGroupsWizard 原厂 ButtonWidget3D、WizardWidget3D及资源编号和事件调用保留，新增 NasBackground723.add(29001,500) 为普通装饰层。3D与2D合成遮挡为优先假设，非已证实根因。不得通过全局深度修改影响其他页面。
 - 本地制作 menu-fallback-NO-INSTALL.jar，仅将该主菜单的10字节背景注入替换为空操作，保留原字节偏移；21个其他方法反汇编一致、10个其他类字节一致、ZIP CRC通过。仅作为原厂图标恢复对照候选，未经实车，不作为正式安装包。第一次ASM全类重写导致非目标方法常量池索引变化，改用精确偏移修改后消除差异。
 - R49 提交 d44465bc4366b2733da977279b749b51783f3791，专项检查3D图标/背景合成接口，只输出接口摘要；不重跑QNX基础或已成功页面。先恢复原厂图标可见性，再考虑公开且许可允许的新款图标资源；不得直接套用不同代车机的3D模型，不改旋钮事件、原厂驾驶模式及提示。驾驶模式继续保留原厂，直到独立装饰背景可验证。
+
+## 14. R50 两个3D页面透明装饰候选（2026-11-30）
+- R49 run 46345602432/job 141607040903 成功。实际接口摘要确认 AbstractWidget.setOpacity(float)、Composite.setOpacity(float)、ScreenWidget3D.has3DBackground()、IEngine3D.startBackgroundLoading(int) 等。没有证据表明原厂3D引擎接受任意PNG作为场景纹理；勿盲目替换3D资源或全局改深度。
+- 基于实车R48A实际JAR，R50主菜单仅将 mainGroupsWizard 的一个 NasBackground723.add 调用转到独立 NasMenuBackgroundR50，壁纸控件透明度0.25，沿用29001与深度500。反汇编忽略常量池编号后仅此一处调用变化，另外10个原有类字节一致。主机Java实际helper测试确认主菜单透明度0.25、旧系统设置helper仍为1.0、空值及类型异常保护有效。候选198402字节。
+- R48加密候选已取回、解密，CarScreenBag9.class SHA256与原云端报告一致；R50另对实际R48A CarScreenBag1.charismaMain 新增一次29003/500独立装饰调用，并将已有CarScreenBag9.charismaMain3D的独立helper透明度调整为0.10。CarScreenBag1其他24个方法反汇编一致；其余类无改动。主机Java验证helper的编号、深度、透明度及空值保护通过。
+- 合并审查JAR为229124字节，低于现有V2 262144上限，ZIP CRC通过。实际原厂3D图标/车辆模型、选择及警告可见性尚未证实；普通Java替身不等于真实3D合成。此轮不交付安装包，不声称恢复图标或完成驾驶模式；若不能验证安全显示，保留原厂驾驶模式。后续需一次性针对两个页面做停驶状态验证，必要时先恢复原厂图标。新款白色线条图标仍待资源许可、位置和动态选中状态适配。
+- 本地可复用候选生成器：/tmp/r50/MenuOpacityR50.java、/tmp/r50/CarDecorationR50.java；审查产物 /tmp/r50/combined-NO-INSTALL.jar。该路径是本轮本地环境，不保证跨环境持久。已保存源代码逻辑和证据，禁止重跑旧QNX基础检查。安装恢复流程和四张正式壁纸未改。作者匆匆那年保留。
