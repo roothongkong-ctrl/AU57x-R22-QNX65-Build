@@ -1,0 +1,17 @@
+name: R510 automatic disconnect restoration regression
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105510-auto-stop.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  restore-regression:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -o pipefail
+          bash ci/host_cloud_pipeline.sh 2>&1 | tee /tmp/r510.log
+          grep R510_NORMAL_STOP_AUTOMATIC_RESTORE_PASS /tmp/r510.log

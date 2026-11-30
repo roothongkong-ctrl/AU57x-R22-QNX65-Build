@@ -816,11 +816,18 @@ static int drive_first_connect(struct cp_cloud_pipeline *p,const MuCprxRemoteEnd
    (void)cp_cloud_drive_remote_dio(p,now);
    return p->remote_teardown_confirmed?CP_CLOUD_STOPPED:CP_CLOUD_RETRY;
   }
-  if(p->stopped||p->remote_phase==3)return CP_CLOUD_STOPPED;
+  /* A cable can arrive during a voluntary STOP. Wired preemption must
+   * take priority over waiting for that STOP; never abandon either lease. */
   if(!p->owner.wired_idle||p->owner.wired_idle(p->owner.ctx)!=1){
    (void)cp_cloud_wired_preempt(p);
    return p->remote_wired_pending?CP_CLOUD_RETRY:CP_CLOUD_STOPPED;
   }
+  if(p->remote_phase==3){
+   r=cp_cloud_remote_graceful_end(p,now);
+   if(p->remote_teardown_confirmed)return CP_CLOUD_STOPPED;
+   return r==CP_CLOUD_OK?CP_CLOUD_RETRY:r;
+  }
+  if(p->stopped)return CP_CLOUD_STOPPED;
   r=cp_cloud_drive_remote_dio(p,now);
   if(cp_cloud_remote_video_at(p,now))return CP_CLOUD_OK;
   return r==CP_CLOUD_OK?CP_CLOUD_RETRY:r;

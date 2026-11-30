@@ -1486,15 +1486,20 @@ static void native_remote_owner_cloud_pipeline(void){
  }
  assert(idle);
  int ended=0;
+ /* Request normal STOP once; the same automatic connection loop must
+  * finish restoration even if no UI calls graceful_end again. */
+ assert(cp_cloud_remote_graceful_end(&p,idle_when)==CP_CLOUD_RETRY);
+ assert(p.remote_phase==3);
  for(unsigned i=0;i<50&&!ended;i++){
   uint64_t now=idle_when+i;
-  int r=cp_cloud_remote_graceful_end(&p,now);
-  assert(r==CP_CLOUD_RETRY||r==CP_CLOUD_OK);
+  int r=cp_cloud_drive_first_connect(&p,&e,"wlan0",now);
+  assert(r==CP_CLOUD_RETRY||r==CP_CLOUD_STOPPED);
   int sr=mu_cprx_tick(&rx,now);assert(sr==0||sr==1);
-  r=cp_cloud_remote_graceful_end(&p,now);
-  assert(r==CP_CLOUD_RETRY||r==CP_CLOUD_OK);
-  ended=r==CP_CLOUD_OK;
+  r=cp_cloud_drive_first_connect(&p,&e,"wlan0",now);
+  assert(r==CP_CLOUD_RETRY||r==CP_CLOUD_STOPPED);
+  ended=r==CP_CLOUD_STOPPED;
  }
+ puts("R510_NORMAL_STOP_AUTOMATIC_RESTORE_PASS");
  assert(ended&&rx.backend_released&&p.remote_phase==4&&p.stopped);
  assert(native_stop_calls==1&&!native.initialized);
  assert(!strcmp(current_native_iface,"eth0"));
