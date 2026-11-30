@@ -58,8 +58,8 @@
   ],
   "first_connection": "manual",
   "history_preserved": true,
-  "latest_review": "R467 new Harman source route, four independent jobs; no install",
-  "next_action": "Check R467 actual results. If layout/build matches, evaluate original mm-ipod loader in isolated guest with explicitly test-only endpoint; do not load unqualified provider on vehicle. Do not request previously supplied evidence.",
+  "latest_review": "R468 explicit libc link and real original mm-ipod diagnostic loading, no physical MFi",
+  "next_action": "Verify actual ARM build and original loader call; if no init observed, report original loader blocker. No user files requested.",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
     "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
@@ -68,7 +68,14 @@
     "harman_f": {
       "revision": "e3161d169ee4354852958d6277d592f4957945eb",
       "status": "R467_NEW_ROUTE_EVALUATION_SUBMITTED",
-      "scope": "MU1440 frozen experimental source; MU1005 stored stock loader ABI shares seven callback offsets, not actual compatible runtime; native Bluetooth owner and MFi unproven"
+      "scope": "MU1440 frozen experimental source; MU1005 stored stock loader ABI shares seven callback offsets, not actual compatible runtime; native Bluetooth owner and MFi unproven",
+      "r467": {
+        "run": 46469831393,
+        "host": "THREE_PASS",
+        "arm": "LINK_FAILED_LIBC_MISSING",
+        "abi_compile": "passed before shared link"
+      },
+      "r468": "SUBMITTED_PENDING"
     }
   },
   "next_action_doc": "docs/R455_NATIVE_BINDING_NEXT_CN.md",
