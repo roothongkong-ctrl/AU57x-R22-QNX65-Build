@@ -6,6 +6,8 @@
 状态：**SOURCE REVIEW ONLY / NO INSTALL / NOT VEHICLE VERIFIED**
 
 ## 最新接续快照（2026-11-30，覆盖旧版下一任务）
+- 2026-11-30 新会话接续（R417采集脚本复核，非新增功能）：实际车辆无SSH，只有SD与绿屏/MIB入口，覆盖旧文档SSH可用假设。已直接复核R415 run46365280228两份原始job日志：wcppaird 141669436601 SUCCESS且57343实际监听（明确NO_PHONE_NO_MFI）；wcpd 141669436297 FAILURE，MFi coprocessor init failed、进程退出1，未监听57342。云端缺物理MFi，不能推断车辆芯片故障。历史实车配置指出/dev/i2c8，真实节点当前占用与可用性仍未确认。已复核既有R417 custom脚本只读查询、SD报告及finalScript为独立SWDL Launcher入口，不是R417运行结果；未找到R417_RESULT.txt，禁止推定已执行或已认证。用户要求暂不再提供车机资料，优先复用已有固件/日志，下一任务为原厂合法认证入口与真实进程占用证据收敛；缺硬件时明确阻塞，不重复QEMU启动、不调用芯片、不绕过MFi、不发安装包。最终一次SD实车验收，保持NO INSTALL。本轮仅交接和原始证据核实，未启动新CI。
+
 - R355–357 SUCCESS：wcpd 77/77、wcppaird 41/41 SDK 符号匹配；DIO timer GOT 0x1a7594、ServerCreate 0x15ddbc、Control 0x15df88/0x15dfbc。真实BT/receiver ABI未闭环。
 - R359 QNX实际启动，两个原版daemon exit=1，无listener；R360原作者等待/dev/i2c8，云端缺真实MFi硬件，退出确切原因未证实。R361–363保留原版认证模块，不硬写别名、不绕过MFi。R364启动规划测试通过，R303 owner待接入。
 - R365蓝牙USB接管取消未发布TCP测试、R354/R246及综合回归均SUCCESS。R369修复旧R351链接和旧ARM库，run46296016840两项SUCCESS。
