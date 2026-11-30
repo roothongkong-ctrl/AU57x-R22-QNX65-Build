@@ -173,3 +173,8 @@
 - R60 run46355044067/job141637078002 成功：16张RGBA合并候选非目标字节不变；两个RGB原资源保持。实际下载报告确认驾驶模式4个AU571/S节点指向mesh580 /Mesh Data/pCylinder1，材质456 /Materials/TexturedMulti/Carmenue_Background；共19个场景使用该mesh（18个不同车型/左右舵CharismaView及EnergyFlowView_RSe）。因此不直接修改共享mesh/材质，避免影响能量流等非目标页。此前R50独立低透明度装饰仍为未验证候选，不宣称驾驶模式背景已接入。
 - 本地从实际R57/R58/R60报告及R52原创图标资源生成18个等长PNG槽；媒体普通状态改深灰线条配原白色底、导航普通状态改白线配近似原灰色渐变，保留RGB色型、尺寸；媒体65×66/13037字节，导航80×50/12151字节。18项PNG编码、解码像素、字节长度及偏移不重叠检查通过。RGB不具透明度，仍需真实车机显示验收，非已证明无矩形底。
 - R61提交ae5e9ae14caffb7f688084e32e39598721c27dc8，复用已通过的16张RGBA候选和修正后RGB设计，使用固定中国版原厂SHA256与每槽原始SHA256验证，18槽合并、非目标字节一致、逐槽还原后完整原始SHA256验证，仅输出原创替换槽和元数据。运行状态 [{"id":46355953112,"status":"in_progress","conclusion":null,"url":"https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46355953112"}]。未完成真实QNX安装事务，未交付可安装包，保持原车模型、提示和其他已成功功能不动。
+
+## 27. R61完整合并及R62并行任务（2026-11-30）
+- R61 run46355953112/job141639963929 success，真实18个PNG槽等长合并且逐槽恢复原始文件字节完全一致；输出原创替换槽及结果清单。候选SHA256 6c3bfe5710aa0d056f7580ea320f2fc8d7ec9d38b27e5b7c8a06da5bb7d75404，原始 c5206df5814e48e5f521203ac18cc72ed136afaa06f7fef8f285e64a42a2111e。下载artifact15348522239核对18槽。实际渲染及主菜单遮挡未证实。
+- R62新增KzbStageR62.java（8bd25b2f73813815280cf5eda633b5120c006278），只读原厂文件，核验固定原始SHA256、每槽边界与前后SHA256，在全新独立临时文件中合并，检查最终SHA256；错误不替换源文件。不是实际QNX安装器，J9 SHA256 provider/旧字节码兼容、空间、挂载、全包事务回退仍需处理。R62 workflow a02c59486d1a1162a1a5e28775dd6cd272046d6a，run46356462317，两个独立任务并行：stage job141641593049正在取固件；drive job141641593229通过共享材质保护与10%叠加的条件性对比度模型检查，不等于真实Kanzi显示验证。保留原厂警告、模式控制及共享mesh580；没有生成可安装包。
+- 本轮本地复核实际R52 JAR和R50 combined：仅CarScreenBag1改变，新增CarScreenBag9和NasCarDecorationR48，其他原类字节一致，JAR 229124字节、CRC通过；无需重做既有helper测试。驱动显示待实车验收；用户要求一次性测试，不再单独发中间安装包。
