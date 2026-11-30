@@ -1,4 +1,4 @@
-name: R478 independent new joint bridge regression without firmware (NO INSTALL)
+name: R479 fixed idle and incomplete-frame handling without firmware (NO INSTALL)
 on:
   push:
     branches: [mu1005-si-cprx-real-review]
@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       max-parallel: 20
       matrix:
-        case: [fragmented, stale, idle]
+        case: [fragmented, stale, idle, partial-timeout]
     steps:
       - uses: actions/checkout@v4
       - name: Compile actual new joint bridge, no original firmware

@@ -57,7 +57,12 @@ int main(void){
  unsigned tx=0,rxn=0;
  for(unsigned i=0;i<4000;i++){
   struct pollfd p[2]={{phone,POLLIN,0},{stock,POLLIN,0}};
-  int v=poll(p,2,3000);if(v<0&&errno==EINTR)continue;if(v<=0)break;
+  int v=poll(p,2,3000);
+  /* Idle is not loss of the stream. The existing 65-second lab alarm
+   * still bounds the entire test, and incomplete frames time out in full(). */
+  if(v<0&&errno==EINTR)continue;
+  if(v==0)continue;
+  if(v<0)break;
   if(p[0].revents&POLLIN){
    if(inframe(phone,h,b,&n))break;
    if(h[0]==3&&!n)break;

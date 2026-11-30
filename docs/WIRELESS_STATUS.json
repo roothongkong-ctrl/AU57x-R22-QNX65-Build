@@ -58,8 +58,8 @@
   ],
   "first_connection": "manual",
   "history_preserved": true,
-  "latest_review": "R477 correct exact boot path and preflight before expensive archive extraction",
-  "next_action": "Read actual R477 joint runtime and R478 fast new bridge boundary tests; fix demonstrated problems, no redundant OEM extraction.",
+  "latest_review": "R479 fix actual 3-second idle disconnect in new joint lab bridge; original runtime separately in progress",
+  "next_action": "Read original R477 and R479 regressions, no claim of OEM connection or physical MFi.",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
     "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
@@ -352,8 +352,18 @@
       "status": "PREFLIGHT_BUILD_STAGE_PASS_JOINT_RUNTIME_RUNNING"
     },
     "r478": {
+      "run": 46481021787,
+      "status": "TWO_PASS_IDLE_FAIL",
+      "jobs": {
+        "fragmented": 142068035219,
+        "stale": 142068034823,
+        "idle": 142068035636
+      },
+      "cause": "3-second poll timeout incorrectly closes idle test bridge"
+    },
+    "r479": {
       "status": "SUBMITTED",
-      "scope": "three independent new bridge boundary tests without firmware or QNX; R477 uninterrupted"
+      "scope": "only fix observed idle close; preserve hard 65-second lab limit and incomplete frame receive timeout; four independent tests"
     }
   }
 }

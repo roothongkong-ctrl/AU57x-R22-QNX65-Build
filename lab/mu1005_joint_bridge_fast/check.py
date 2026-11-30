@@ -49,14 +49,19 @@ with open("bridge.log","w+") as log:
                 assert stock.recv(1)==b""
                 assert p.wait(timeout=6)!=0
             elif case=="idle":
-                # An idle link is not an explicit disconnect. Measure existing behavior.
+                # A normal idle interval must preserve both attached streams.
                 time.sleep(3.5)
+                assert p.poll() is None,"idle incorrectly closed bridge"
                 phone.sendall(frame(2,b"after-idle"))
                 assert exact(stock,10)==b"after-idle","idle interval ended live link"
                 stock.sendall(b"reply")
                 assert back(phone,5)==b"reply"
                 phone.sendall(frame(3))
                 assert p.wait(timeout=6)==0
+            elif case=="partial-timeout":
+                phone.sendall(frame(2,b"must-not-forward")[:10])
+                assert stock.recv(1)==b""
+                assert p.wait(timeout=6)!=0
             else:raise ValueError(case)
         print("R478_NEW_BRIDGE_CASE_PASS",case)
     finally:
