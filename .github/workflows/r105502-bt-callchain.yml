@@ -1,0 +1,33 @@
+name: R502 sixteen original service call-chain lanes from verified firmware cache (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105502-bt-callchain.yml','lab/mu1005_bt_callchain/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  callchain:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-oem-elf
+        id: firmware
+        with:
+          github-token: ${{ github.token }}
+          require-cache: 'true'
+      - name: Analyze 16 selected concrete and base service entry candidates
+        env:
+          ROOT: ${{ steps.firmware.outputs.root }}
+        run: |
+          set -euxo pipefail
+          python3 -m venv /tmp/r502
+          /tmp/r502/bin/pip install pyelftools==0.32 capstone==5.0.3
+          /tmp/r502/bin/python lab/mu1005_bt_callchain/audit.py "$ROOT" evidence
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R502-BT-16-callchain-candidates-NO-INSTALL
+          path: evidence/*.json
+          if-no-files-found: error
