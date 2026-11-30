@@ -1,4 +1,4 @@
-name: NAS 3.723 R27 wallpaper-only existing QNX cache filesystem validation (NO INSTALL)
+name: NAS 3.723 R28 wallpaper-only existing QNX cache filesystem validation (NO INSTALL)
 on:
   push:
     branches: [mu1005-si-cprx-real-review]
@@ -9,7 +9,12 @@ permissions:
 jobs:
   runtime:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        profile: [block-nop-demand, block-nop-cache, flash]
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/mu1005-qnx-image
@@ -84,24 +89,34 @@ jobs:
           docker run --rm --platform linux/amd64 -v "$GITHUB_WORKSPACE":/src -w /src qnx65-armv7-toolchain:8.5 \
             arm-unknown-nto-qnx6.5.0eabi-gcc -std=c99 -O2 -Wall -Wextra -march=armv7-a -mfpu=vfpv3-d16 -mfloat-abi=softfp -o result/nas723_probe smoke.c
           file result/nas723_probe | tee result/elf.txt
-      - name: Add disposable QNX4 block filesystem using existing lab configuration
+      - name: Prepare isolated RAM filesystem profile
+        env:
+          RAM_PROFILE: ${{ matrix.profile }}
         run: |
           python3 - <<'PY'
           from pathlib import Path
+          import os
+          profile=os.environ["RAM_PROFILE"]
           p=Path('/tmp/qnx65-toolchain/tests/qemu-run.sh')
           s=p.read_text()
           def change(a,b):
               global s
               if s.count(a)!=1: raise SystemExit('Pinned upstream runner changed: '+a)
               s=s.replace(a,b,1)
+          if profile=="flash":
+              startup='    /proc/boot/devf-ram -s0,4m,,,64k -v -r &\n    waitfor /dev/fs0p0 15\n    /proc/boot/flashctl -p /dev/fs0p0 -e -f -n /nas723-test -m\n'
+              components="devf-ram flashctl"
+              modules=""
+          else:
+              allocation="cache" if profile=="block-nop-cache" else "demand"
+              startup=('    CACHE_NOP=1 /proc/boot/devb-ram disk name=labdummy ram capacity=28,nodinit blk memory=sysram,alloc='+allocation+',cache=512k,ramdisk=10m,vnode=256,verbose=cf &\n'
+                       '    waitfor /dev/ram0 15\n'
+                       '    /proc/boot/dinit /dev/ram0\n'
+                       '    /proc/boot/mount -tqnx4 /dev/ram0 /nas723-test\n')
+              components="devb-ram dinit mount io-blk.so cam-disk.so fs-qnx4.so"
+              modules="io-blk.so cam-disk.so fs-qnx4.so"
           change('    display_msg "@@QNXRUN-START@@"\n    $NAME',
-                 '    display_msg "@@QNXRUN-START@@"\n'
-                 ''
-                 '    /proc/boot/devb-ram disk name=labdummy ram capacity=28,nodinit blk memory=sysram,alloc=demand,cache=512k,ramdisk=10m,vnode=256,verbose=cf &\n'
-                 '    waitfor /dev/ram0 15\n'
-                 '    /proc/boot/dinit /dev/ram0\n'
-                 '    /proc/boot/mount -tqnx4 /dev/ram0 /nas723-test\n'
-                 '    $NAME')
+                 '    display_msg "@@QNXRUN-START@@"\n'+startup+'    $NAME')
           # Stage target binaries and their exact DT_NEEDED libraries, plus
           # the dynamically loaded block/filesystem driver modules. No firmware.
           change('export MKIFS_PATH=/w:$T/boot/sys:$T/bin:$T/lib:$T/usr/lib',
@@ -116,14 +131,14 @@ jobs:
                   stage "$dep" || exit 1
               done
           )
-          for component in devb-ram dinit mount io-blk.so cam-disk.so fs-qnx4.so; do
+          for component in COMPONENTS; do
               stage "$component" || exit 1
           done
           echo "[type=dir] /nas723-test" >> /w/test.build
-          for component in io-blk.so cam-disk.so fs-qnx4.so; do
+          for component in MODULES; do
               echo "[type=link] /lib/dll/$component=/proc/boot/$component" >> /w/test.build
           done
-          export MKIFS_PATH=/w:$T/boot/sys:$T/bin:$T/lib:$T/usr/lib:$T/sbin:$T/usr/sbin:$T/lib/dll''')
+          export MKIFS_PATH=/w:$T/boot/sys:$T/bin:$T/lib:$T/usr/lib:$T/sbin:$T/usr/sbin:$T/lib/dll'''.replace('COMPONENTS',components).replace('MODULES',modules))
           # The upstream docker sh -c payload is single quoted: no nested apostrophes.
           payload=s.split('sh -c '+chr(39),1)[1].split(chr(39)+' >"$WORK/mkifs.log"',1)[0]
           assert chr(39) not in payload, "unescaped quote in docker payload"
@@ -137,14 +152,14 @@ jobs:
       - name: Boot real QNX 6.5 in QEMU and run fixture
         run: |
           set -o pipefail
-          QEMU_RUN_SECS=75 QEMU_TIMEOUT=150 QEMU_KEEP_LOG="$GITHUB_WORKSPACE/result/boot.log" /tmp/qnx65-toolchain/tests/qemu-run.sh "$GITHUB_WORKSPACE/result/nas723_probe" 8.5 | tee result/runtime.log
+          QEMU_RUN_SECS=45 QEMU_TIMEOUT=100 QEMU_KEEP_LOG="$GITHUB_WORKSPACE/result/boot.log" /tmp/qnx65-toolchain/tests/qemu-run.sh "$GITHUB_WORKSPACE/result/nas723_probe" 8.5 2>&1 | tee result/runtime.log
           for proof in READ_WRITE_OK FSYNC_OK LOCK_CONFLICT_OK LOCK_REACQUIRE_OK RENAME_OK NAS723_QNX_FILE_LOCK_OK; do
             grep -F "$proof" result/runtime.log
           done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: nas723-r27-qnx-runtime-logs
+          name: nas723-r28-${{ matrix.profile }}-runtime-logs
           path: result/*.log
           if-no-files-found: warn
           retention-days: 7
