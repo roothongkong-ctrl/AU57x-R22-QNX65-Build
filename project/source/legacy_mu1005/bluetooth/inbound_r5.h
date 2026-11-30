@@ -7,6 +7,7 @@
  * connection/bond table; this module does not establish that trust itself.
  * No native address patch, no installer, one lifetime per connected socket. */
 typedef int (*ResolvePeer)(void *,const void *,const void *,uint8_t [6]);
+typedef int (*Ir5WireStep)(void*,AuIpcStream*,int);
 typedef struct {
  Inbound service; InboundOps vendor; AuRfIngress rf; AuIpcStream ipc;
  ResolvePeer resolve; int fd,initialized,dead,completion,authorized,had_link;
@@ -19,12 +20,15 @@ typedef struct {
  int native_link, disconnect_attempted, disconnect_rc;
  /* R38 fixed owned storage: avoid 5 KB on the native callback stack. */
  uint8_t native_rx[MAX_DATA]; unsigned native_rx_busy;
+ /* Optional explicitly attested alternative protocol, frozen pre-publication. */
+ Ir5WireStep wire_step; void *wire_ctx;
 } InboundR5;
 int ir5_init(InboundR5 *,const InboundOps *,ResolvePeer,int,uint32_t);
 /* Explicit opt-in on certified owner BEFORE publishing. Caller separately
  * proves that exact connected daemon understands type4 and has one TX
  * outstanding. Legacy callers remain unchanged. */
 int ir5_enable_completion_ack(InboundR5 *);
+int ir5_set_wire(InboundR5*,Ir5WireStep,void*);
 int ir5_publish(InboundR5 *);
 int ir5_discovery_ready(const InboundR5 *);
 /* event is normalized by the separately verified native callback binder.

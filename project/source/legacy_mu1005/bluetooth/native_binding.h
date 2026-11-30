@@ -36,6 +36,10 @@ int mu_bt_native_attach(const MuBtOwner *,int fd);
 int mu_bt_native_attach_ack(const MuBtOwner *,int fd,int (*ack_peer_ready)(void*,int));
 /* Context is borrowed only during the synchronous attach; never retained. */
 int mu_bt_native_attach_ack_context(const MuBtOwner *,int,int(*)(void*,int),void*);
+/* Explicit alternative wire protocol. Context stays valid until original
+ * native retirement. Daemon witness is independent of owner and pairing.
+ * Neither ACK mode nor alternate protocol is selected by default. */
+int mu_bt_native_attach_wire(const MuBtOwner*,int,int(*)(void*,int),Ir5WireStep,void*);
 int mu_bt_native_tick(void);
 int mu_bt_native_discovery_ready(void);
 int mu_bt_native_eir_buffer_matches(const uint8_t*);

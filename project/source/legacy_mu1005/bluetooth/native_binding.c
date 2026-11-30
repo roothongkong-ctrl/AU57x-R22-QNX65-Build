@@ -121,7 +121,7 @@ int mu_bt_native_refresh_eir(void){
  return 0;
 }
 #define RFN(type,a) ((type)(uintptr_t)(a))
-static int native_attach(const MuBtOwner *o,int fd,int (*ack_peer_ready)(void*,int),void *ack_context){
+static int native_attach(const MuBtOwner *o,int fd,int (*ack_peer_ready)(void*,int),void *ack_context,Ir5WireStep wire_step){
  if(!o||!o->owner_ready||!o->transport_ready||!o->read_live||
     o->rf_arg3_snapshot_valid!=1u||o->rf_arg3_snapshot<1u||o->rf_arg3_snapshot>7u||
     res.attempted||fd<0||o->owner_ready(o->opaque)!=1||o->transport_ready(o->opaque)!=1)return -1;
@@ -144,12 +144,15 @@ static int native_attach(const MuBtOwner *o,int fd,int (*ack_peer_ready)(void*,i
  if(rc==0)(void)mu_bt_native_refresh_eir();
  return rc;
 }
-int mu_bt_native_attach(const MuBtOwner *o,int fd){return native_attach(o,fd,NULL,NULL);}
+int mu_bt_native_attach(const MuBtOwner *o,int fd){return native_attach(o,fd,NULL,NULL,NULL);}
 int mu_bt_native_attach_ack(const MuBtOwner *o,int fd,int (*ready)(void*,int)){
- return ready&&o?native_attach(o,fd,ready,o->opaque):-1;
+ return ready&&o?native_attach(o,fd,ready,o->opaque,NULL):-1;
 }
 int mu_bt_native_attach_ack_context(const MuBtOwner *o,int fd,int (*ready)(void*,int),void *ctx){
- return ready?native_attach(o,fd,ready,ctx):-1;
+ return ready?native_attach(o,fd,ready,ctx,NULL):-1;
+}
+int mu_bt_native_attach_wire(const MuBtOwner*o,int fd,int(*witness)(void*,int),Ir5WireStep step,void*ctx){
+ return witness&&step?native_attach(o,fd,witness,ctx,step):-1;
 }
 int mu_bt_native_discovery_ready(void){return ir5_discovery_ready(&res.bridge);}
 int mu_bt_native_eir_buffer_matches(const uint8_t*b){
@@ -181,6 +184,7 @@ int mu_bt_native_reclaim(int (*reclaimed)(void*,const Inbound*),void*p){
 int mu_bt_native_attach(const MuBtOwner *o,int fd){(void)o;(void)fd;return -1;}
 int mu_bt_native_attach_ack(const MuBtOwner *o,int fd,int (*ready)(void*,int)){(void)o;(void)fd;(void)ready;return -1;}
 int mu_bt_native_attach_ack_context(const MuBtOwner *o,int fd,int (*ready)(void*,int),void *ctx){(void)o;(void)fd;(void)ready;(void)ctx;return -1;}
+int mu_bt_native_attach_wire(const MuBtOwner*o,int fd,int(*witness)(void*,int),Ir5WireStep step,void*ctx){(void)o;(void)fd;(void)witness;(void)step;(void)ctx;return -1;}
 int mu_bt_native_discovery_ready(void){return 0;}
 int mu_bt_native_eir_buffer_matches(const uint8_t*b){(void)b;return 0;}
 int mu_bt_native_refresh_eir(void){return -1;}

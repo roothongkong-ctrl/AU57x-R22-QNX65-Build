@@ -54,8 +54,14 @@ int ir5_discovery_ready(const InboundR5*b){
 /* This is a pre-publication protocol choice, not radio authorization. */
 int ir5_enable_completion_ack(InboundR5*b){
  if(!b||!b->initialized||b->dead||b->had_link||b->service.state!=IN_PREPARED||
-    !b->vendor.certify||!cert(b))return -1;
+    !b->vendor.certify||!cert(b)||b->wire_step)return -1;
  return au_rf_enable_completion_ack(&b->rf);
+}
+int ir5_set_wire(InboundR5*b,Ir5WireStep step,void*ctx){
+ if(!b||!b->initialized||b->dead||b->had_link||b->wire_step||
+    b->service.state!=IN_PREPARED||b->rf.completion_ack_enabled||
+    !step||!b->vendor.certify||!cert(b))return -1;
+ b->wire_step=step;b->wire_ctx=ctx;return 0;
 }
 int ir5_publish(InboundR5*b){if(!b||!b->initialized||b->dead)return -1;return inbound_publish(&b->service);}
 int ir5_event(InboundR5*b,void*ch,const void*raw,unsigned code,unsigned status,const uint8_t*data,unsigned len,uint32_t packet){
@@ -107,7 +113,7 @@ int ir5_tick(InboundR5*b){
  if(b->completion){b->completion=0;if(au_socket_tx_complete(&b->ipc,1)<0)return abort_stream(b);}
  /* Do not poll/send from OEM callback; binder invokes this only at a safe
   * owner-thread dispatch point. No socket reconnect or automatic teardown. */
- if(au_socket_step(&b->ipc,b->fd,0)<0)return abort_stream(b);
+ if((b->wire_step?b->wire_step(b->wire_ctx,&b->ipc,b->fd):au_socket_step(&b->ipc,b->fd,0))<0)return abort_stream(b);
  /* Replenish only after complete DATA frame write, not merely admission to
   * the bounded queue. Owner tick, never a blocking call in RX callback.
   * TCP commit means kernel accepted bytes, not proof of daemon processing. */
