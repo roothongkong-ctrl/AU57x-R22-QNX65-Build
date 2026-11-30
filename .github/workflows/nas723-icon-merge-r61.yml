@@ -1,0 +1,147 @@
+name: NAS 3.723 R61 all 18 icon merge and byte-exact rollback (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/nas723-icon-merge-r61.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        image: [app70]
+        task: [drive]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMAGE: ${{ matrix.image }}
+      TASK: ${{ matrix.task }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 86baa108ec490e0863f49bf15eb7a8b95cbb311d
+          sparse-checkout: tools
+          persist-credentials: false
+      - name: Reuse retained firmware artifact
+        run: |
+          mkdir -p firmware report
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          test -s firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          7z t firmware/*.7z > /dev/null
+      - name: Prepare previously used read-only extraction tools
+        run: |
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv /tmp/extract-venv
+          /tmp/extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+          git clone --depth 1 https://github.com/tfourj/MIB2-Patcher.git jxe-tools
+      - name: Extract the selected stock image in runner temporary storage
+        run: |
+          set -euo pipefail
+          src=firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          if [ "$IMAGE" = app70 ]; then
+            python3 tools/mu1005_extract_app70.py "$src" "$RUNNER_TEMP/app70/app.img"
+            /tmp/extract-venv/bin/python extractor/tools/extract_firmware.py --source "$RUNNER_TEMP/app70/app.img" --output "$RUNNER_TEMP/hmi-tree" --variant 70 --qnxmount-root "$PWD/qnxmount" >/dev/null
+          else
+            /tmp/extract-venv/bin/python tools/mu1005_extract_stage2.py "$src" "$RUNNER_TEMP/hmi-tree" --toolkit extractor --qnxmount qnxmount --report "$RUNNER_TEMP/stage2-summary.json"
+          fi
+      - name: Merge original-design icon slots with exact base and rollback proof
+        run: |
+          set -euo pipefail
+          KZB=$(find "$RUNNER_TEMP/hmi-tree/filesystems" -name content.kzb -type f -print -quit)
+          export KZB
+          for n in 57 58 60; do mkdir -p "$RUNNER_TEMP/review$n"; done
+          gh run download 46353296684 --repo "$GITHUB_REPOSITORY" --name nas723-r57-icons --dir "$RUNNER_TEMP/review57"
+          gh run download 46353782954 --repo "$GITHUB_REPOSITORY" --name nas723-r58-icons --dir "$RUNNER_TEMP/review58"
+          gh run download 46355044067 --repo "$GITHUB_REPOSITORY" --name nas723-r60-final-resource-review --dir "$RUNNER_TEMP/review60"
+          python3 -m venv "$RUNNER_TEMP/venv61"
+          "$RUNNER_TEMP/venv61/bin/pip" -q install pillow cairosvg
+          "$RUNNER_TEMP/venv61/bin/python" - <<'PY'
+          import pathlib,os,json,hashlib,struct,io,zlib
+          from PIL import Image
+          import cairosvg
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])
+          orig=pathlib.Path(os.environ['KZB']).read_bytes()
+          review=json.loads((root/'review60/result.json').read_text())
+          assert len(orig)==53119874
+          assert hashlib.sha256(orig).hexdigest()==review['base_sha256']=='c5206df5814e48e5f521203ac18cc72ed136afaa06f7fef8f285e64a42a2111e'
+          output=bytearray(orig);ranges=[]
+          report={'scope':'host only, not an SD installer','base_sha256':review['base_sha256'],'base_size':len(orig),'ranges':ranges}
+          pathlib.Path('report/result.json').write_text(json.dumps(report,indent=2))
+          def digest(b):return hashlib.sha256(b).hexdigest()
+          def png_end(b):
+              assert b[:8]==b'\x89PNG\r\n\x1a\n'
+              p=8
+              while p+12<=len(b):
+                  n=struct.unpack_from('>I',b,p)[0];end=p+n+12;assert end<=len(b)
+                  assert zlib.crc32(b[p+4:end-4])&0xffffffff==struct.unpack_from('>I',b,end-4)[0]
+                  if b[p+4:p+8]==b'IEND':
+                      assert n==0
+                      return end
+                  p=end
+              raise ValueError('PNG IEND missing')
+          last=0
+          for row in sorted(review['icons'],key=lambda x:x['offset']):
+              off,n=row['offset'],row['length'];name=pathlib.Path(row['path']).name
+              assert off>=last and off+n<=len(orig)
+              old=orig[off:off+n];assert digest(old)==row['old_sha256'] and png_end(old)==n
+              a=Image.open(io.BytesIO(old));a.load()
+              src=next(p for p in (root/'review57'/name,root/'review58'/name) if p.is_file())
+              b=Image.open(src);b.load()
+              if a.mode=='RGB':
+                  media=name=='d4_wizard_maingroups_media_enabled.png'
+                  assert media or name=='d4_wizard_maingroups_nav_enabled.png'
+                  fg=(45,47,51) if media else (245,245,245)
+                  shape='<path d="M19 33V10l19-4v23 M19 18l19-4"/><ellipse cx="13" cy="35" rx="6" ry="4"/><ellipse cx="32" cy="31" rx="6" ry="4"/>' if media else '<path d="M24 5L42 42 24 32 6 42z M24 32V13"/>'
+                  svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><g fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">'+shape+'</g></svg>'
+                  icon=Image.open(io.BytesIO(cairosvg.svg2png(bytestring=svg.encode(),output_width=96,output_height=96))).convert('RGBA')
+                  icon=icon.crop(icon.getchannel('A').getbbox());icon.thumbnail((int(a.width*.73),int(a.height*.73)),Image.Resampling.LANCZOS)
+                  b=Image.new('RGB',a.size,(255,255,255))
+                  if not media:b.putdata([tuple([round(86+7*x/max(1,a.width-1)+y/max(1,a.height-1))]*3) for y in range(a.height) for x in range(a.width)])
+                  b.paste(Image.new('RGB',icon.size,fg),((a.width-icon.width)//2,(a.height-icon.height)//2),icon.getchannel('A'))
+                  assert a.info.get('transparency') is None
+              assert b.size==a.size and b.mode==a.mode and list(a.size)==row['size']
+              enc=io.BytesIO();b.save(enc,format='PNG',optimize=True);new=enc.getvalue()
+              assert new[16:29]==old[16:29]
+              pad=n-len(new)-20;assert pad>=0
+              t=b'tEXtComment\0'+b' '*pad
+              new=new[:-12]+struct.pack('>I',len(t)-4)+t+struct.pack('>I',zlib.crc32(t)&0xffffffff)+new[-12:]
+              assert len(new)==n and png_end(new)==n
+              check=Image.open(io.BytesIO(new));check.load();assert check.tobytes()==b.tobytes()
+              output[off:off+n]=new;last=off+n
+              pathlib.Path('report',name+'.slot').write_bytes(new)
+              ranges.append({'path':row['path'],'offset':off,'length':n,'old_sha256':digest(old),'new_sha256':digest(new),'mode':a.mode})
+              if a.mode=='RGB':b.save('report/'+name)
+          assert len(ranges)==18 and len(output)==len(orig)
+          last=0
+          for r in ranges:
+              off=r['offset'];end=off+r['length'];assert output[last:off]==orig[last:off];last=end
+          assert output[last:]==orig[last:]
+          report['candidate_sha256']=digest(output)
+          restored=bytearray(output)
+          for r in ranges:
+              off=r['offset'];end=off+r['length'];assert digest(restored[off:end])==r['new_sha256'];restored[off:end]=orig[off:end]
+          assert restored==orig and digest(restored)==review['base_sha256']
+          report['roundtrip_exact']=True
+          pathlib.Path('report/result.json').write_text(json.dumps(report,indent=2))
+          print('R61_ALL_ICON_SLOTS',len(ranges),'R61_RESTORE_EXACT',True)
+          # Only replacement icon data and metadata are exported; no original firmware or installer.
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nas723-r61-icon-merge
+          path: report/
+          if-no-files-found: error
+          retention-days: 14
