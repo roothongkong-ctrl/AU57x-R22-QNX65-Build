@@ -1,0 +1,41 @@
+name: R551 actual integrated SI listener runtime (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105551-runtime.yml','ci/host_r551_runtime.sh','lab/mu1005_tomasz_core/test_r551_runtime.c']
+  workflow_dispatch:
+permissions:
+  contents: read
+  statuses: write
+jobs:
+  track:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context=r551/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+  runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          bash ci/host_r551_runtime.sh
+          grep -Fx R551_REAL_TCP_SINGLE_ACCEPT_WIRED_REVOKE_PASS_OEM_FIXTURE r551_result/cloud_pipeline.log
+          grep -Fx R551_OWNER_REVOKE_BEFORE_ACCEPT_PASS_OEM_FIXTURE r551_result/cloud_pipeline.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R551-host-runtime-evidence
+          path: r551_result/cloud_pipeline.log
+  finish:
+    if: always()
+    needs: [track,runtime]
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          state=failure
+          if test "${{ needs.runtime.result }}" = success; then state=success; fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f "state=$state" -f context=r551/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
