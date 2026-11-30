@@ -6,6 +6,8 @@
 状态：**研发中 / NO INSTALL / 无线首连未验收**
 
 ## 新对话先读：R446 接续卡（覆盖下方历史任务及旧进度）
+- R446 run46424190263/job141866794391 实际 SUCCESS：R446_FILE_TO_EXISTING_CONTROL_SESSION_BOUND_FIXTURE_ONLY、PASS deferred authenticated 5702 -> live hotspot -> 5703 without phone retry、PASS owner revocation drops deferred Wi-Fi request、AU57X_R44_IAP2_MFI_STOCK_BYTE_STREAM_INTEGRATION_PASS。确认新公钥文件→既有R44会话组合代码在host fixture通过，非真实芯片/手机。复核 R89_REAL_BTSTACK_TO_R44_R87_CN.md、BT_NOTIFY_BINDING_CN.md、BT_QUEUE_BOOTSTRAP_CN.md：已存在跨进程实际socket传输、队列与owner入口候选，但缺真实startup/owner对象、独立原厂生命周期授权与回收证据，不能直接启用。下一步须取得MU1005适配的原作者蓝牙库/源代码，或受控目标台架可验证现有入口；不再新增同类fixture、重复静态扫描或无硬件仿真。原作者当前成品不匹配，不能凭相似架构改校验。仍固定6项，1/2未接通；3/4留待安全试车，不提前要求实际媒体完美；5无可执行包，6未验收。此次只复核日志及更新记录，无新运行代码、无新CI。
+
 
 - 用户确认成熟上游实车验证且本车接口兼容即可进入试车，不要求云端证明真实手机媒体/自动重连/自动切换；仍需必要固件兼容及退出恢复，不改有线/仪表投屏。固定六项：1蓝牙iAP2、2原厂MFi、3手机WiFi会话、4画面声音触控、5SD测试包和恢复、6实车验收。
 - R445 run46422955265/job141862538766 SUCCESS 实际输出 R445_EXISTING_ENCODER_RECEIVER_KEY_ADAPTER_OK_FIXTURE_ONLY。R446 新增 cp_omonob_bind_s4，读取调用方已核验接收器公钥文件FD的有界常规文件，检查长度及元数据，沿用R445和 cp_s4_bind_wireless 接入既有R44会话；拒绝重复绑定、错SSID、非空闲链路，不伪造授权。调用方仍需真实原厂owner、MFi句柄、当前AP和receiver身份证明。仅新增组合路径host fixture，复用原R44测试逻辑，不重复原版启动/存储测试。CI待结果；无实车连接、无SD包，不能把参数绑定当作第1/2项完成。不要继续无限添加fixture，关键是实际owner及可移植蓝牙组件。
