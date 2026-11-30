@@ -1,0 +1,74 @@
+name: R105.383 original DIO command and control-event evidence (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105383-congo-dio-control.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  evidence:
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        target: [dio, control]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -euxo pipefail
+          command -v arm-linux-gnueabi-objdump || { sudo apt-get update -qq; sudo apt-get install -y -qq binutils-arm-linux-gnueabi; }
+          git init donor
+          git -C donor remote add origin https://github.com/congobg/MHI2Q_WiFi_CarPlay
+          git -C donor fetch --depth 1 origin 223b42f90bf7c15fbbbef23259da36caa9bd4994
+          git -C donor checkout --detach FETCH_HEAD
+          mkdir evidence
+          python3 - <<'PY' | tee evidence/report.json
+          import hashlib,json,os,pathlib,re,struct,subprocess,tarfile
+          target=os.environ["TARGET"]
+          name="wcpd"
+          with tarfile.open("donor/MHI2QC_3638/wcp.tar.gz","r:gz") as t:
+              hits=[m for m in t if m.isfile() and pathlib.PurePosixPath(m.name).name==name]
+              assert len(hits)==1
+              b=t.extractfile(hits[0]).read()
+          assert hashlib.sha256(b).hexdigest()=="c02192fa89ec193bae4d5b6c5075d6918abf3d7c5a15afc7f43bd5ce5011ac98"
+          assert b[:6]==b"\x7fELF\x01\x01"
+          p=pathlib.Path("component");p.write_bytes(b)
+          asm=subprocess.check_output(["arm-linux-gnueabi-objdump","-d",str(p)],text=True)
+          rows=[];labels=[]
+          for line in asm.splitlines():
+              m=re.match(r"\s*([0-9a-f]+):\s+[0-9a-f]+\s+(.*)",line)
+              if m:rows.append((int(m.group(1),16),m.group(2)))
+              m=re.match(r"^([0-9a-f]+) <([^>]+)>:$",line)
+              if m:labels.append((int(m.group(1),16),m.group(2)))
+          ph=struct.unpack_from("<I",b,28)[0]
+          sz,count=struct.unpack_from("<HH",b,42)
+          seg=[struct.unpack_from("<8I",b,ph+j*sz) for j in range(count)]
+          def cstr(va):
+              for kind,off,v,_,size,_,_,_ in seg:
+                  if kind==1 and v<=va<v+size:
+                      pos=off+va-v
+                      return b[pos:min(off+size,pos+240)].split(b"\0",1)[0].decode("ascii","replace")
+              raise ValueError(hex(va))
+          def win(lo,hi):
+              return [[hex(a),v] for a,v in rows if lo<=a<hi]
+          if target=="dio":
+              strings={hex(a):cstr(a) for a in (0x10e004,0x10eb04,0x10eb0c,0x10eb40)}
+              funcs={}
+              for sym in ("dio_usb_running","proj_blocked"):
+                  matches=[i for i,(_,s) in enumerate(labels) if s==sym]
+                  assert len(matches)==1
+                  i=matches[0];funcs[sym]=win(labels[i][0],labels[i+1][0])
+              report={"command_literals":strings,"guard_functions":funcs}
+          else:
+              report={"type5_type6":[win(0x109024,0x109040),win(0x1090dc,0x10918c),win(0x1091b8,0x1092f8)],"note":"control handler evidence; not authorization"}
+          print(json.dumps({"target":target,"evidence":report,"installable":False},indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R105383-${{ matrix.target }}-NO-INSTALL
+          path: evidence/
