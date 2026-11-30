@@ -5,6 +5,7 @@ R09 build.json must come from the verified retained stage2 artifact.
 import hashlib
 import io
 import zipfile
+import struct
 
 MUSIC = "de/audi/tghu/media/hmi/mibhigh3d/MediaScreenBag4.class"
 ROTATION = "de/audi/tghu/hmi/view/MusicSkinRotation.class"
@@ -42,13 +43,32 @@ def read_classes(raw, expected):
             result[entry.filename] = b
     return result
 
-def assemble_review(music, candidates, evidence):
+INTERVALS = (180, 900, 3600, 86400, 604800, 2592000, 60)
+def configure_music(base, rotation, count, seconds):
+    """Match the exact NAS 3.722 batch_payload.configured_jar algorithm."""
+    require(digest(base) == BASE_SHA and digest(rotation) == ROT_SHA, "old template fingerprint")
+    require(type(count) is int and 1 <= count <= 5 and type(seconds) is int and seconds in INTERVALS, "rotation configuration")
+    if count == 1:
+        return read_classes(base, [MUSIC])
+    old = read_classes(rotation, [MUSIC, ROTATION])
+    anchor = bytes.fromhex("110003110004b7042c")
+    b = old[MUSIC]
+    require(b.count(anchor) == 1 and b.find(anchor) == 81647, "old rotation instruction anchor")
+    new = bytes([0x11])+struct.pack(">H",count)+bytes([0x11])+struct.pack(">H",INTERVALS.index(seconds)+1)+anchor[6:]
+    old[MUSIC] = b.replace(anchor,new,1)
+    return old
+
+def assemble_review(music, candidates, evidence, *, rotation=None, count=1, seconds=86400):
     """Exact original music template plus only selected verified candidate classes.
     This is not an installable archive, and is not a renderer/runtime test.
     """
-    h = digest(music)
-    require(h in (BASE_SHA, ROT_SHA), "unknown music template")
-    old = read_classes(music, [MUSIC] if h == BASE_SHA else [MUSIC, ROTATION])
+    if rotation is not None:
+        old = configure_music(music, rotation, count, seconds)
+    else:
+        h = digest(music)
+        require(h in (BASE_SHA, ROT_SHA), "unknown music template")
+        require(count == 1 and seconds == 86400, "configured rotation needs both exact templates")
+        old = read_classes(music, [MUSIC] if h == BASE_SHA else [MUSIC, ROTATION])
     require(candidates and set(candidates) <= set(TARGETS), "unknown feature")
     rows = evidence["candidates"]
     checks = {r["feature"]: r for r in evidence["checks"]}
@@ -78,6 +98,7 @@ def assemble_review(music, candidates, evidence):
             i.compress_type = zipfile.ZIP_DEFLATED
             z.writestr(i,b)
     result = out.getvalue()
+    require(len(result) <= 128 * 1024, "exceeds exact old installer JAR size limit")
     require(read_classes(result, merged) == merged, "roundtrip")
     return result, {"image_destinations": destinations, "music_preserved": True,
         "jar_bytes": len(result), "resource_loader_runtime_proven": False,
