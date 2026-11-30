@@ -1,0 +1,46 @@
+name: R509 real first-connect wired restore and runtime logs
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105509-restore-log.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  restore-host:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          bash ci/host_cloud_pipeline.sh 2>&1 | tee /tmp/r509.log
+          grep 'FC CLOUD WIRED_RESTORE_PENDING' /tmp/r509.log
+          grep 'FC CLOUD RESTORE_CONFIRMED' /tmp/r509.log
+  log-parser:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tests/test_mu1005_first_connect_log.py
+  qnx-arm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - run: |
+          mkdir -p output
+          docker run --rm -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 bash -ec '
+            C=arm-unknown-nto-qnx6.5.0eabi-gcc
+            s=project/source/src
+            b=project/source/legacy_mu1005/bluetooth
+            a=project/source/legacy_mu1005/airplay
+            "$C" -std=gnu99 -D_QNX_SOURCE -DCP_FIRST_CONNECT_LOG=1 -O2 -Wall -Wextra -Werror -fPIC -shared -Wl,--no-undefined -Wl,--hash-style=sysv -I"$s" -I"$b" -I"$a" "$s"/{cp_cloud_pipeline,cp_wcp_autoconnect,cp_wcp_handoff,cp_radio_policy,cp_session_handoff,cp_step04_session,cp_step04_link,cp_step04_iap2_auth,cp_step04_stock_mfi,cp_oem_boundary,cp_wireless,cp_event,cp_csm,cp_step04_tcp_bridge,cp_step04_socket_io,cp_wcp_r45_remote}.c "$b/mu1005_rf_ingress.c" "$a"/{mu1005_r34_ap_server,native_exports,cprx_service,semantic}.c -lsocket -lc -o output/libmu1005_connection_REVIEW_ONLY.so
+            arm-unknown-nto-qnx6.5.0eabi-readelf -h -dW output/*.so > output/elf.txt
+            grep -E "Machine:.*ARM" output/elf.txt
+          '
+          echo 'Review only: native owner binding is not implemented. Do not install.' > output/NO_INSTALL.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R509-ARM-CONNECTION-NO-INSTALL
+          path: output/

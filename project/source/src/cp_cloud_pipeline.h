@@ -92,6 +92,9 @@ struct cp_cloud_pipeline {
  int radio_failure_pending; /* explicit current attempt failure; await physical teardown */
  char iface[CP_CLOUD_IFACE_MAX+1];
  int started,stopped;
+ /* Transition-only runtime logging. Same layout in all build modes. */
+ unsigned fc_logged,fc_stage;
+ int fc_rc;
 };
 void cp_cloud_init(struct cp_cloud_pipeline *);
 int cp_cloud_begin(struct cp_cloud_pipeline *,struct cp_step04_session *,

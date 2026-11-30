@@ -2,8 +2,8 @@
 set -Eeuo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 mkdir -p "$ROOT/cloud12_result"
-gcc -std=c99 -O1 -g -Wall -Wextra -Werror -D_DEFAULT_SOURCE -DMU_AP_REFRESH_TEST -rdynamic \
- -fsanitize=address,undefined -fno-omit-frame-pointer \
+gcc -std=c99 -O1 -g -Wall -Wextra -Werror -D_DEFAULT_SOURCE -DMU_AP_REFRESH_TEST -DCP_FIRST_CONNECT_LOG=1 -rdynamic \
+ -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie \
  -I"$ROOT/project/source/src" -I"$ROOT/project/source/legacy_mu1005/bluetooth" \
  -I"$ROOT/project/source/legacy_mu1005/airplay" \
  -I"$ROOT/integration/mu1005_si_native/ap_live" \

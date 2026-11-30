@@ -22,4 +22,9 @@ class Test(unittest.TestCase):
                        "FC S4 MFI_ERROR epoch=7 gen=1 ms=2 rc=-4"])
         self.assertEqual(len(a["sessions"]),1)
         self.assertEqual(a["sessions"][0]["last_error"]["rc"],-4)
+    def test_cloud_restore_not_video(self):
+        a=mod.analyze(["FC CLOUD WIRED_RESTORE_PENDING epoch=7 gen=1 ms=2 state=8 rc=1",
+                       "FC CLOUD RESTORE_CONFIRMED epoch=7 gen=1 ms=4 state=9 rc=-5"])
+        self.assertEqual(a["sessions"][0]["observed"],["restore_confirmed","wired_restore_pending"])
+        self.assertIsNone(a["sessions"][0]["last_error"])
 if __name__=="__main__":unittest.main()

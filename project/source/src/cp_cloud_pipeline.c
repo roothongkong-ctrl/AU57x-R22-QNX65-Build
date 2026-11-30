@@ -4,6 +4,9 @@
  */
 #include "cp_cloud_pipeline.h"
 #include <string.h>
+#ifdef CP_FIRST_CONNECT_LOG
+#include <stdio.h>
+#endif
 static int iface_ok(const char *p);
 /* BT is a bootstrap, not a permanent prerequisite for an already
  * authenticated Wi-Fi session. Only an explicit OEM disconnect event
@@ -799,18 +802,24 @@ int cp_cloud_drive_remote_dio(struct cp_cloud_pipeline *p,uint64_t now){
   return CP_CLOUD_PROOF;
  return p->handoff.phase==CP_HO_MEDIA_ACTIVE?CP_CLOUD_OK:CP_CLOUD_RETRY;
 }
-int cp_cloud_drive_first_connect(struct cp_cloud_pipeline *p,const MuCprxRemoteEndpoint *e,
+static int drive_first_connect(struct cp_cloud_pipeline *p,const MuCprxRemoteEndpoint *e,
  const char *iface,uint64_t now){
  int r;
  if(!p||!p->started||!p->bootstrap)return CP_CLOUD_BAD;
  /* This is the remote original SI/DIO route, not a second receiver. */
  if(p->native_dio||p->rx_service||p->airplay)return CP_CLOUD_ORDER;
  if(p->remote_phase){
-  if(p->stopped||p->remote_phase>=3||p->remote_wired_pending)
-   return CP_CLOUD_STOPPED;
+  /* Wireless admission is revoked immediately; the same owner loop must
+   * nevertheless finish the outstanding DIO and SI restore transactions.
+   * Return RETRY while cleanup is pending, never OK (first-video success). */
+  if(p->remote_wired_pending||p->remote_phase==4){
+   (void)cp_cloud_drive_remote_dio(p,now);
+   return p->remote_teardown_confirmed?CP_CLOUD_STOPPED:CP_CLOUD_RETRY;
+  }
+  if(p->stopped||p->remote_phase==3)return CP_CLOUD_STOPPED;
   if(!p->owner.wired_idle||p->owner.wired_idle(p->owner.ctx)!=1){
    (void)cp_cloud_wired_preempt(p);
-   return CP_CLOUD_STOPPED;
+   return p->remote_wired_pending?CP_CLOUD_RETRY:CP_CLOUD_STOPPED;
   }
   r=cp_cloud_drive_remote_dio(p,now);
   if(cp_cloud_remote_video_at(p,now))return CP_CLOUD_OK;
@@ -848,6 +857,36 @@ int cp_cloud_drive_first_connect(struct cp_cloud_pipeline *p,const MuCprxRemoteE
  if(!e||!iface)return CP_CLOUD_RETRY;
  r=cp_cloud_bind_remote_dio(p,e,iface);
  return r==CP_CLOUD_OK?CP_CLOUD_RETRY:r;
+}
+int cp_cloud_drive_first_connect(struct cp_cloud_pipeline *p,const MuCprxRemoteEndpoint *e,
+ const char *iface,uint64_t now){
+ int rc=drive_first_connect(p,e,iface,now);
+#ifdef CP_FIRST_CONNECT_LOG
+ if(p&&p->started&&p->epoch&&p->bt_generation){
+  /* State-only messages; no phone identity, credential or address.
+   * Emit on transitions, not each tick. Preserve ABI across logging builds. */
+  unsigned stage=1;
+  if(p->remote_teardown_confirmed)stage=9;
+  else if(p->remote_wired_pending||p->remote_phase==4)stage=8;
+  else if(p->stopped)stage=10;
+  else if(rc==CP_CLOUD_OK)stage=7;
+  else if(p->first_authenticated_session_seen)stage=6;
+  else if(p->remote_start_confirmed)stage=5;
+  else if(p->remote_phase||p->handoff.phase==CP_HO_WIFI_ASSOCIATED)stage=4;
+  else if(p->handoff.phase==CP_HO_BOOTSTRAP_AUTH)stage=3;
+  else if(p->handoff.phase==CP_HO_BT_LINK)stage=2;
+  if(!p->fc_logged||p->fc_stage!=stage||p->fc_rc!=rc){
+   static const char *const labels[]={"UNKNOWN","BEGIN","WAIT_MFI","WAIT_WIFI",
+    "WAIT_RECEIVER","WAIT_SESSION","SESSION_SEEN_WAIT_VIDEO","FIRST_VIDEO",
+    "WIRED_RESTORE_PENDING","RESTORE_CONFIRMED","STOPPED"};
+   (void)fprintf(stderr,"FC CLOUD %s epoch=%lu gen=%lu ms=%llu state=%u rc=%d\n",
+    labels[stage],(unsigned long)p->epoch,(unsigned long)p->bt_generation,
+    (unsigned long long)now,stage,rc);
+   p->fc_logged=1;p->fc_stage=stage;p->fc_rc=rc;
+  }
+ }
+#endif
+ return rc;
 }
 int cp_cloud_remote_graceful_end(struct cp_cloud_pipeline *p,uint64_t now){
  int r;

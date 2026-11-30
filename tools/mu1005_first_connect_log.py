@@ -5,7 +5,7 @@ import json
 import re
 from collections import defaultdict
 
-PAT = re.compile(r"^(?:\d{4}-\d\d-\d\dT\S+ )?FC (BT|S4) ([A-Z0-9_]+) (?:epoch=(\d+) )?gen=(\d+) ms=(\d+) (?:state=(-?\d+) )?rc=(-?\d+)\s*$")
+PAT = re.compile(r"^(?:\d{4}-\d\d-\d\dT\S+ )?FC (BT|S4|CLOUD) ([A-Z0-9_]+) (?:epoch=(\d+) )?gen=(\d+) ms=(\d+) (?:state=(-?\d+) )?rc=(-?\d+)\s*$")
 def analyze(lines):
     groups = defaultdict(list)
     for line in lines:
@@ -29,6 +29,10 @@ def analyze(lines):
                 if event=="IAP2_LINK_READY" and rc==1:
                     seen.add("iap2_link")
                 if event=="OWNER_OR_ACL_NOT_ADMITTED" or rc<0:
+                    last_error=e
+            elif kind=="CLOUD":
+                seen.add(event.lower())
+                if rc<0 and event not in ("STOPPED","RESTORE_CONFIRMED"):
                     last_error=e
             else:
                 if event=="IAP2_LINK_PHASE" and rc==3:

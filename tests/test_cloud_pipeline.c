@@ -1568,12 +1568,12 @@ static void native_r85_wired_remote_rollback(void){
  assert(native_media_flag==7&&native_stop_calls==0);
  /* Forged/disabled SI authorization is not enough to force DIO teardown. */
  r85_si_cable=1;
- assert(cp_cloud_wired_preempt(&p)==CP_CLOUD_RETRY);
+ assert(cp_cloud_drive_first_connect(&p,&e,"wlan0",299)==CP_CLOUD_RETRY);
  assert(p.remote_wired_pending&&p.stopped&&p.handoff.wired_active);
  assert(!cp_cloud_remote_live_at(&p,300));
  assert(cp_cloud_wired_preempt(&p)==CP_CLOUD_RETRY);
  p.remote_dio.si_wired_takeover_verified=NULL;
- assert(cp_cloud_drive_remote_dio(&p,300)==CP_CLOUD_RETRY);
+ assert(cp_cloud_drive_first_connect(&p,&e,"wlan0",300)==CP_CLOUD_RETRY);
  assert(p.remote_client.phase==0&&native_stop_calls==0);
  assert(cp_cloud_end(&p)==CP_CLOUD_RETRY);
  p.remote_dio.si_wired_takeover_verified=r85_si_wired;
@@ -1582,10 +1582,10 @@ static void native_r85_wired_remote_rollback(void){
   * sees the actual wired event, not a mere SI-originated socket request. */
  int rejected=0;
  for(int i=0;i<25&&!rejected;i++){
-  int r=cp_cloud_drive_remote_dio(&p,320+i);
+  int r=cp_cloud_drive_first_connect(&p,&e,"wlan0",320+i);
   assert(r==CP_CLOUD_RETRY);
   assert(mu_cprx_tick(&rx,320+i)==0);
-  r=cp_cloud_drive_remote_dio(&p,320+i);
+  r=cp_cloud_drive_first_connect(&p,&e,"wlan0",320+i);
   assert(r==CP_CLOUD_RETRY);
   rejected=p.remote_client.phase==0;
  }
@@ -1596,8 +1596,8 @@ static void native_r85_wired_remote_rollback(void){
  r85_dio_cable=1;
  int restored=0,pending=0;
  for(int i=0;i<60&&!restored;i++){
-  int r=cp_cloud_drive_remote_dio(&p,360+i);
-  assert(r==CP_CLOUD_RETRY||r==CP_CLOUD_OK);
+  int r=cp_cloud_drive_first_connect(&p,&e,"wlan0",360+i);
+  assert(r==CP_CLOUD_RETRY);
   int sr=mu_cprx_tick(&rx,360+i);
   assert(sr==0||sr==1);
   if(native_stop_calls&&rx.listener>=0&&!rx.backend_released){
@@ -1605,7 +1605,7 @@ static void native_r85_wired_remote_rollback(void){
    assert(!rx.backend_released&&lstat(path,&st)==0&&S_ISSOCK(st.st_mode));
    assert(p.remote_phase!=4);
   }
-  r=cp_cloud_drive_remote_dio(&p,360+i);
+  r=cp_cloud_drive_first_connect(&p,&e,"wlan0",360+i);
   assert(r==CP_CLOUD_RETRY||r==CP_CLOUD_OK);
   restored=rx.backend_released&&p.remote_phase==4&&rx.listener<0;
   assert(!restored||r==CP_CLOUD_RETRY); /* no SI teardown proof yet */
@@ -1618,14 +1618,14 @@ static void native_r85_wired_remote_rollback(void){
  assert(lstat(path,&st)==-1&&errno==ENOENT);
  /* DIO restored, but SI's final teardown witness is still pending. Do not
   * restart the original receiver or report complete until SI confirms. */
- assert(cp_cloud_drive_remote_dio(&p,440)==CP_CLOUD_RETRY);
+ assert(cp_cloud_drive_first_connect(&p,&e,"wlan0",440)==CP_CLOUD_RETRY);
  assert(cp_cloud_wired_preempt(&p)==CP_CLOUD_RETRY); /* no false OK */
  assert(native_stop_calls==1&&!p.remote_teardown_confirmed);
  r85_teardown_ok=1;
- assert(cp_cloud_drive_remote_dio(&p,441)==CP_CLOUD_OK);
+ assert(cp_cloud_drive_first_connect(&p,&e,"wlan0",441)==CP_CLOUD_STOPPED);
  assert(p.remote_teardown_confirmed&&p.handoff.phase==CP_HO_WIRED);
  assert(cp_cloud_wired_preempt(&p)==CP_CLOUD_OK);
- assert(cp_cloud_drive_remote_dio(&p,442)==CP_CLOUD_STOPPED);
+ assert(cp_cloud_drive_first_connect(&p,&e,"wlan0",442)==CP_CLOUD_STOPPED);
  assert(rmdir(dir)==0);dlclose(h);
  r85_si_cable=r85_dio_cable=r85_teardown_ok=0;
 }
