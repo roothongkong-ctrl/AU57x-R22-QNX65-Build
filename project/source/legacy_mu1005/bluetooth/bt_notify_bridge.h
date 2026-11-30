@@ -29,6 +29,8 @@ typedef struct {
  /* Optional exact-FD ACK protocol capability, same caller-owned context.
   * NULL retains legacy protocol. Must not be inferred from port or PID. */
  int (*ack_daemon_verified)(void*,int);
+ /* Explicit alternative, mutually exclusive with ACK. */
+ Au98AckAttach wire_attach;
 } MuBtNotifyBinding;
 /* Real owner only, for an EMPTY worker-driven handoff. 1 = ready to try
  * attach, 0 = pending or stale unpublished socket discarded, -1 = invalid.

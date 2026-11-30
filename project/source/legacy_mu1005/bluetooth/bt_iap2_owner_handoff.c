@@ -292,7 +292,7 @@ int au98_bind_stock_native(Au98Handoff*s,const Au98OwnerProof*p,const MuBtOwner*
  (void)s;(void)p;(void)o;
  return -1;
 }
-static int adopt_stock_common(Au98Handoff*s,const Au98OwnerProof*p,const MuBtOwner*o,int fd,int(*verified)(void*,int),void*ctx,int ack){
+static int adopt_stock_common(Au98Handoff*s,const Au98OwnerProof*p,const MuBtOwner*o,int fd,int(*verified)(void*,int),void*ctx,Au98AckAttach alternate){
  Au98Hooks h;
  if(!au98_graft_admission(p,o))return -1;
  memset(&h,0,sizeof h);
@@ -304,7 +304,7 @@ static int adopt_stock_common(Au98Handoff*s,const Au98OwnerProof*p,const MuBtOwn
   * callback is deliberately not consulted in the graft-only path. */
  h.original_iap2_service_verified=p->on_original_iap2_owner;
  h.attach=native_attach_adapter;h.tick=native_tick_adapter;h.withdraw=native_withdraw_adapter;
- return ack?au98_adopt_with_ack(s,&h,o,fd,57342,verified,ctx,mu_bt_native_attach_ack_context):
+ return alternate?au98_adopt_with_ack(s,&h,o,fd,57342,verified,ctx,alternate):
             au98_adopt(s,&h,o,fd,57342,verified,ctx);
 }
 int au98_adopt_stock_native(Au98Handoff*s,const Au98OwnerProof*p,const MuBtOwner*o,int fd,int(*verified)(void*,int),void*ctx){
@@ -320,11 +320,11 @@ int au98_rearm_stock_native(Au98Handoff*s,int(*reclaimed)(void*,const Inbound*),
 }
 typedef struct {
  const Au98OwnerProof *proof;const MuBtOwner *owner;
- int (*verified)(void*,int);void *opaque;int ack;
+ int (*verified)(void*,int);void *opaque;Au98AckAttach alternate;
 } NativeDispatch;
 static int adopt_dispatch(void*ctx,Au98Handoff*s,int fd){
  NativeDispatch*d=ctx;
- return adopt_stock_common(s,d->proof,d->owner,fd,d->verified,d->opaque,d->ack);
+ return adopt_stock_common(s,d->proof,d->owner,fd,d->verified,d->opaque,d->alternate);
 }
 int au98_drive_stock_native(Au98Handoff*s,int*fd,const Au98DispatchPolicy*p,const Au98OwnerProof*proof,const MuBtOwner*o,int(*verified)(void*,int),void*ctx){
  NativeDispatch d={proof,o,verified,ctx,0};
@@ -334,8 +334,16 @@ int au98_drive_stock_native(Au98Handoff*s,int*fd,const Au98DispatchPolicy*p,cons
  if(rc==0&&au98_guard_published_daemon(s,p,verified,ctx)!=0)return -1;
  return rc;
 }
+int au98_drive_stock_native_wire(Au98Handoff*s,int*fd,const Au98DispatchPolicy*p,const Au98OwnerProof*proof,const MuBtOwner*o,int(*verified)(void*,int),void*ctx,Au98AckAttach attach){
+ NativeDispatch d={proof,o,verified,ctx,attach};
+ if(!proof||!o||!verified||!attach)return -1;
+ if(au98_guard_published_daemon(s,p,verified,ctx)!=0)return -1;
+ int rc=au98_drive(s,fd,p,adopt_dispatch,&d,au98_rearm_stock_native);
+ if(rc==0&&au98_guard_published_daemon(s,p,verified,ctx)!=0)return -1;
+ return rc;
+}
 int au98_drive_stock_native_ack(Au98Handoff*s,int*fd,const Au98DispatchPolicy*p,const Au98OwnerProof*proof,const MuBtOwner*o,int(*verified)(void*,int),void*ctx){
- NativeDispatch d={proof,o,verified,ctx,1};
+ NativeDispatch d={proof,o,verified,ctx,mu_bt_native_attach_ack_context};
  if(!proof||!o||!verified)return -1;
  if(au98_guard_published_daemon(s,p,verified,ctx)!=0)return -1;
  int rc=au98_drive(s,fd,p,adopt_dispatch,&d,au98_rearm_stock_native);
@@ -351,6 +359,9 @@ int au98_rearm_stock_native(Au98Handoff*s,int(*reclaimed)(void*,const Inbound*),
 #endif
 
 #if !defined(__QNXNTO__) || !defined(__arm__) || UINTPTR_MAX != UINT32_MAX
+int au98_drive_stock_native_wire(Au98Handoff*s,int*fd,const Au98DispatchPolicy*p,const Au98OwnerProof*proof,const MuBtOwner*o,int(*v)(void*,int),void*ctx,Au98AckAttach attach){
+ (void)s;(void)fd;(void)p;(void)proof;(void)o;(void)v;(void)ctx;(void)attach;return -1;
+}
 int au98_drive_stock_native_ack(Au98Handoff*s,int*fd,const Au98DispatchPolicy*p,const Au98OwnerProof*proof,const MuBtOwner*o,int(*v)(void*,int),void*ctx){
  (void)s;(void)fd;(void)p;(void)proof;(void)o;(void)v;(void)ctx;return -1;
 }

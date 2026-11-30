@@ -68,7 +68,8 @@ static void after(void*p){
   (void)mu_bt_worker_poll(n.b.worker,n.b.prepared_fd);
  if(n.b.worker&&n.b.handoff->state==AU98_EMPTY&&
     mu_notify_worker_stage(&n.b)!=1)return;
- int rc=n.b.ack_daemon_verified?
+ int rc=n.b.wire_attach?
+   au98_drive_stock_native_wire(n.b.handoff,n.b.prepared_fd,&n.b.policy,&n.b.proof,&n.b.owner,n.b.daemon_verified,n.b.daemon_context,n.b.wire_attach):n.b.ack_daemon_verified?
   au98_drive_stock_native_ack(n.b.handoff,n.b.prepared_fd,&n.b.policy,&n.b.proof,&n.b.owner,combined_ack_witness,&n.b):
   au98_drive_stock_native(n.b.handoff,n.b.prepared_fd,&n.b.policy,&n.b.proof,&n.b.owner,n.b.daemon_verified,n.b.daemon_context);
  /* A -1 preflight may race the independent receiver admission. No
@@ -103,8 +104,8 @@ static int bind_common(const MuBtNotifyBinding*b,int queue_only){
  !b->policy.safe_dispatch||!b->policy.wired_idle||!b->policy.withdraw_barrier||!b->policy.reclaimed||
  !b->proof.original_image_verified||!b->proof.on_original_iap2_owner||
  !b->owner.owner_ready||!b->owner.read_live||!b->owner.transport_ready||
- !b->daemon_verified||
- au100_route_select(b->proof.route_evidence)!=AU100_GRAFT_RFCOMM_ROUTE||!safe(b)||
+ !b->daemon_verified||(b->wire_attach&&b->ack_daemon_verified)||
+  au100_route_select(b->proof.route_evidence)!=AU100_GRAFT_RFCOMM_ROUTE||!safe(b)||
  !mu_bt_sdk_started(b->owner.services_address,b->owner.read_live,b->owner.opaque)||
  !mu_bt_comm_words_match(b->owner.comm_load_bias,b->owner.read_live,b->owner.opaque)||
  !mu_bt_osapi_identity(b->owner.comm_load_bias,tid(),b->owner.read_live,b->owner.opaque,&id)||

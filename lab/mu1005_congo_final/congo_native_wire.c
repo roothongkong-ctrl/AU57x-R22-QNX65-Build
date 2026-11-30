@@ -6,3 +6,10 @@ int mu_congo_native_inbound_attach(const MuBtOwner*o,int fd,CongoNativeWire*w){
  if(!o||!w||w->initialized||congo_native_witness(w,fd)!=1)return -1;
  return mu_bt_native_attach_wire(o,fd,congo_native_witness,congo_native_wire_step,w);
 }
+
+/* Existing original owner dispatch adopts the exact prepared socket. */
+int mu_congo_native_wire_adopt(const MuBtOwner*o,int fd,int(*verified)(void*,int),void*ctx){
+ CongoNativeWire*w=ctx;
+ if(!w||w->initialized||!verified||verified(ctx,fd)!=1||congo_native_witness(w,fd)!=1)return -1;
+ return mu_bt_native_attach_wire(o,fd,verified,congo_native_wire_step,w);
+}

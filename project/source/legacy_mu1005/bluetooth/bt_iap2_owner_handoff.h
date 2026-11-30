@@ -96,5 +96,7 @@ int au98_drive(Au98Handoff*,int*,const Au98DispatchPolicy*,Au98AdoptStep,void*,A
  * Lost witness enters cleanup-only state, never releases SDK storage. */
 int au98_guard_published_daemon(Au98Handoff*,const Au98DispatchPolicy*,int(*)(void*,int),void*);
 int au98_drive_stock_native(Au98Handoff*,int*,const Au98DispatchPolicy*,const Au98OwnerProof*,const MuBtOwner*,int(*)(void*,int),void*);
+/* Explicit alternate transport, same FD transfer and cleanup. */
+int au98_drive_stock_native_wire(Au98Handoff*,int*,const Au98DispatchPolicy*,const Au98OwnerProof*,const MuBtOwner*,int(*)(void*,int),void*,Au98AckAttach);
 int au98_drive_stock_native_ack(Au98Handoff*,int*,const Au98DispatchPolicy*,const Au98OwnerProof*,const MuBtOwner*,int(*)(void*,int),void*);
 #endif
