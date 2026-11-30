@@ -145,3 +145,8 @@
 ## 20. R56 复用开源 KZB 工具（2026-11-30）
 - 用户要求复用其他 GitHub 项目，找到 Toprr/audi-a6-a7-c7-mib2-high-diy-info-database-carplay-cockpit-overlay-vehicle-data-3d-car-model-kzb-mods（GPL-3.0，固定提交9585ea88907411958a58ebb01e89b3c452abc73c）。实际阅读 docs/03、04、05 及 tools/kzb/kzb_dir.py、kzbpng.py。作者在欧洲版 K3663_1 实车验证主菜单汽车图标和车辆模型。汽车图标为 content.kzb 内两张 PNG，按路径定位、保持原尺寸/格式/字节长度、原目录不移动。驾驶模式的车辆模型成功不等于背景成功。不要套用欧洲版固定索引、偏移或整包；遵守GPL及第三方资源许可。
 - R56 提交15e490780eb829ce46db5da25462ee6016b4bdf5，直接运行上游固定版本目录解析器，对中国版原厂 content.kzb 枚举菜单PNG和驾驶模式背景候选；仅对已明确名称的汽车图标两状态使用R52原创图标做等长替换专项验证，验证像素、目录及非目标字节完全一致。候选只在runner临时目录，不交付原厂文件、不改车机。任务状态：[{"id":46351890330,"status":"queued","conclusion":null,"url":"https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46351890330"}]。仍需检查原厂背景合成遮挡以及其余八个图标的准确路径。未验证真实显示，不宣称已解决或交付。
+
+## 21. R56 实际结果及 R57 三路并行（2026-11-30）
+- R56 run46351890330/job141627088951：上游解析器成功识别中国版 KZB 5668条资源、1222个目录、0个数据区重叠。替换证明在 Python 第32行（假定 PNG IEND 位于条目末尾）断言失败；不能称图标替换成功。R57 改为逐PNG块解析并验证CRC、定位IEND、保留原条目尾部字节，不取消保护。
+- 实际 R56 inventory 确认汽车、媒体、导航、电话、音效、收音机、道路救援、智能手机的16张普通/高亮PNG名称与尺寸；Audi connect 尚未确认真实路径。驱动模式候选含 CharismaRing、CharismaSelector、CarMenuBackGroundLabel 等，不能把选择器直接当壁纸替换。
+- 按用户要求，R57 提交24b9b1d1f51b0445177cd504f335597bca952c06，矩阵 max-parallel=3，独立 icons/drive/recovery。icons 用已确认的8组名称及原创图形做等长替换证明，另列 connect 候选；drive 只定位独立背景材质、纹理及尺寸；recovery 做主机字节恢复及错误基线识别检查，不冒称 QNX 真实事务测试。原壁纸安装器尚不支持 KZB 文件，需专门事务备份、空间与回滚方案。没有上传原厂完整二进制，没有交付可安装包。最终合并必须依赖上述结果，不能提前标记完成。任务状态 []。
