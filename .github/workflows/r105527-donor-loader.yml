@@ -1,4 +1,4 @@
-name: R530 parallel QNX receiver loader diagnostics (NO INSTALL)
+name: R531 original firmware libraries and focused QNX crash evidence (NO INSTALL)
 on:
   push:
     branches: [mu1005-si-cprx-real-review]
@@ -15,16 +15,17 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - run: |
-          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context=r530/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" -f "description=Run $GITHUB_RUN_ID"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context=r531/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" -f "description=Run $GITHUB_RUN_ID"
   receiver-loader:
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix:
-        image-mode: [raw, copy]
+        diagnostic: [lazy, eager]
     runs-on: ubuntu-24.04
     env:
-      IMAGE_MODE: ${{ matrix.image-mode }}
+      IMAGE_MODE: raw
+      DIAGNOSTIC: ${{ matrix.diagnostic }}
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
@@ -86,6 +87,7 @@ jobs:
           #include <inttypes.h>
           #include <stdio.h>
           #include <string.h>
+          #include <stdlib.h>
           struct expected { const char *name; uint64_t bytes, hash; };
           #include "r530_expected.h"
           static int check(const struct expected *x) {
@@ -117,8 +119,16 @@ jobs:
               if (fail) { puts("R530_IMAGE_BYTES_CHANGED_NO_EXEC"); return 11; }
               char *argv[]={"/proc/boot/wcp_receiver","--version",NULL};
               char *envp[]={"PATH=/proc/boot","LD_LIBRARY_PATH=/proc/boot","LD_PRELOAD=/proc/boot/libv75-transport.so:/proc/boot/libomonob-wireless-maps.so",NULL};
+              char *diag_env[8];
+              size_t n=0;
+              while(envp[n]) { diag_env[n]=envp[n]; n++; }
+              diag_env[n++]="LD_DEBUG=libs,reloc,debug";
+              #ifdef R531_EAGER
+              diag_env[n++]="LD_BIND_NOW=1";
+              #endif
+              diag_env[n]=NULL;
               pid_t pid;
-              int e=posix_spawn(&pid,argv[0],NULL,NULL,argv,envp);
+              int e=posix_spawn(&pid,argv[0],NULL,NULL,argv,diag_env);
               if(e) { printf("R530_SPAWN_ERROR %d %s\n",e,strerror(e)); return 12; }
               int status;
               if(waitpid(pid,&status,0)!=pid) { printf("R530_WAIT_ERROR %d %s\n",errno,strerror(errno)); return 13; }
@@ -128,7 +138,9 @@ jobs:
               return 0;
           }
           C
-          docker run --rm --platform linux/amd64 -v "$PWD":/src -w /src qnx65-armv7-toolchain:8.5 arm-unknown-nto-qnx6.5.0eabi-gcc -D_QNX_SOURCE -std=gnu99 -Wall -Wextra -Werror -O2 r527/r530_probe.c -o r527/private/r530_probe
+          flags=()
+          if test "$DIAGNOSTIC" = eager; then flags+=(-DR531_EAGER); fi
+          docker run --rm --platform linux/amd64 -v "$PWD":/src -w /src qnx65-armv7-toolchain:8.5 arm-unknown-nto-qnx6.5.0eabi-gcc "${flags[@]}" -D_QNX_SOURCE -std=gnu99 -Wall -Wextra -Werror -O2 r527/r530_probe.c -o r527/private/r530_probe
 
       - name: QNX isolated version-only smoke, no vehicle devices or network
         shell: bash
@@ -197,21 +209,102 @@ jobs:
           DONOR_DIR="$PWD/r527/private" QEMU_KEEP_LOG="$PWD/r527/evidence/qnx-boot.log" QEMU_RUN_SECS=25 QEMU_TIMEOUT=90 bash "$RUNNER_TEMP/toolchain/tests/r527-version.sh" "$PWD/r527/private/r530_probe" 8.5 2>&1 | tee r527/evidence/receiver-version.log
           grep -Eiq '0\.4\.0-touch|AirPlay SDK.*320\.17' r527/evidence/receiver-version.log
           grep -Fq R530_RECEIVER_EXIT_OK r527/evidence/receiver-version.log
-          echo 'R530_VERSION_LOAD_PASS_SDK_ONLY_NO_INSTALL'
+          echo 'R531_VERSION_LOAD_PASS_SDK_ONLY_NO_INSTALL'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: R530-isolated-loader-${{ matrix.image-mode }}-evidence
+          name: R531-linker-${{ matrix.diagnostic }}-evidence
           path: r527/evidence/
+          if-no-files-found: warn
+  factory-libraries:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - name: Extract exact stage1 from original archive (read only, no app extraction)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/factory" evidence
+          work="$RUNNER_TEMP/factory"
+          archive="$work/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z"
+          ok=0
+          for pair in '46358199533 Audi-K1006-2-original' '45923122041 mu1005-nas-firmware-archive'; do
+            read -r run name <<< "$pair"
+            rm -f "$archive"
+            if timeout 240 gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "$name" --dir "$work" &&
+              echo "6946216d1f87f073aefc873a4252b9b952d261e3b9fd2fedf403d26ea2f2db94  $archive" | sha256sum -c -; then ok=1; break; fi
+          done
+          test "$ok" = 1
+          git init -q "$work/extractor"
+          git -C "$work/extractor" remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C "$work/extractor" fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C "$work/extractor" checkout --detach FETCH_HEAD
+          python3 - "$archive" "$work" <<'PY'
+          import sys,subprocess
+          from pathlib import Path,PurePosixPath
+          archive,work=map(Path,sys.argv[1:])
+          sys.path.insert(0,str(work/"extractor/tools"))
+          from android_image import decompress_module
+          from imagefs import materialize_imagefs
+          listing=subprocess.check_output(["7z","l","-slt",str(archive)],text=True)
+          members=[]
+          for line in listing.splitlines():
+              if not line.startswith("Path = "):continue
+              member=line[7:]
+              p=PurePosixPath(member.replace("\\","/"))
+              if not p.is_absolute() and ".." not in p.parts and p.parts[-5:]==("MMX2","mifs-stage1","70","default","mifs-stage1.img"):members.append(member)
+          assert len(members)==1,members
+          with (work/"stage1.img").open("xb") as f:
+              subprocess.run(["7z","x","-so","-spd",str(archive),"--",members[0]],stdout=f,check=True,timeout=600)
+          decompress_module(work/"stage1.img",work/"kernel.bin",work/"stage1.imagefs")
+          materialize_imagefs(work/"stage1.imagefs",work/"tree",work/"imagefs.json",display_root=work)
+          PY
+          docker run --rm --platform linux/amd64 -v "$work":/work -w /work qnx65-armv7-toolchain:8.5 bash -ec '
+            T=/opt/qnx650/target/qnx6/armle-v7
+            mkdir -p sdk
+            for n in libc.so.3 libsocket.so.3 libm.so.2; do
+              if test -f "$T/lib/$n"; then cp -L "$T/lib/$n" "sdk/$n"; else cp -L "$T/usr/lib/$n" "sdk/$n"; fi
+            done
+          '
+          python3 - "$work" <<'PY'
+          import sys,hashlib,json,subprocess
+          from pathlib import Path
+          root=Path(sys.argv[1]); out=Path("evidence")
+          donor={"libc.so.3":"485e2a5061f3e8d7cc9b7de54cb1f4387fe20ade5e0179ecefbbeebaf91be6bc","libsocket.so.3":"36a062617f078d20d8cf53fb879667bd41d49b5d6b8ffb69375f4ca44eeff2d4","libm.so.2":"715ba06e022f7f9f2d9e2cf6b94a03bf619e034f41f8d832601507cc5073cd83"}
+          def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
+          rows={}
+          for name,h in donor.items():
+              candidates=[]
+              for p in (root/"tree").rglob(name):
+                  if not p.is_file() or p.read_bytes()[:6]!=b"\x7fELF\x01\x01":continue
+                  d=sha(p); sdk=sha(root/"sdk"/name)
+                  candidates.append({"path":p.relative_to(root/"tree").as_posix(),"sha256":d,"size":p.stat().st_size,"sdk_equal":d==sdk,"donor_factory_equal":d==h})
+                  (out/(name+"-"+d[:12]+".elf.txt")).write_text(subprocess.check_output(["readelf","-h","-dW","-V","--dyn-syms","-W",str(p)],text=True))
+              rows[name]=candidates
+              print("R531_FACTORY",name,json.dumps(candidates))
+          (out/"factory-libraries.json").write_text(json.dumps(rows,indent=2))
+          assert all(len(v)>0 for v in rows.values()),"missing factory provider; inspect stage1 layout"
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R531-factory-library-evidence
+          path: evidence/
           if-no-files-found: warn
   finish:
     if: always()
-    needs: [track, receiver-loader]
+    needs: [track, receiver-loader, factory-libraries]
     runs-on: ubuntu-24.04
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
       - run: |
           state=failure
-          if test "${{ needs.receiver-loader.result }}" = success; then state=success; fi
-          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f "state=$state" -f context=r530/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" -f "description=Isolated evidence only; run $GITHUB_RUN_ID"
+          if test "${{ needs.receiver-loader.result }}" = success && test "${{ needs.factory-libraries.result }}" = success; then state=success; fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f "state=$state" -f context=r531/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" -f "description=Isolated evidence only; run $GITHUB_RUN_ID"
