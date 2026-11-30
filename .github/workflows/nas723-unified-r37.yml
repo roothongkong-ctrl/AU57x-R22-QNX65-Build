@@ -1,0 +1,45 @@
+name: NAS 3.723 R37 unified patch resource lookup review (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/nas723-unified-r37.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  lookup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Use existing R35 actual lookup implementation, no rebuild
+        run: |
+          set -euo pipefail
+          mkdir -p stock report
+          gh run download 46331840952 --repo "$GITHUB_REPOSITORY" -n nas723-r35-stock-image-mapping-NO-INSTALL -D stock
+          python3 - <<'PY'
+          from pathlib import Path
+          import re,json
+          p=Path('stock/de_audi_tghu_fwhmi_FwHMI.txt')
+          assert p.is_file(), 'missing exact FwHMI'
+          data=p.read_text()
+          blocks=re.split(r'(?m)(?=^  (?:public|private|protected|static|final|synchronized|native)\b)',data)
+          hits=[b for b in blocks if re.search(r'(?m)^  .* getImage\(int, int, int, int\);',b)]
+          assert hits, 'missing getImage implementation'
+          result='\n'.join(hits)
+          Path('report/getImage.txt').write_text(result)
+          print(result)
+          for p in sorted(Path('stock').glob('*.txt')):
+              print('LOOKUP_FILE',p.name)
+              for line in p.read_text(errors='replace').splitlines():
+                  if re.search(r'// (?:Method|InterfaceMethod|String).*(?:getImage|loadViaID|\.png|/images/|ResourceLocator|createBitmap)',line):
+                      print(line[:300])
+          Path('report/status.json').write_text(json.dumps({'static_lookup_review':True,'resource_loader_runtime_proven':False,'install_authorized':False},indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nas723-r37-unified-lookup-review
+          path: report/
+          retention-days: 14
