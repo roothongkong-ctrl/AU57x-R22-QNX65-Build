@@ -1,0 +1,93 @@
+name: NAS 3.723 R83 encrypted exact resource input (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/nas723-r83-final-input.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        image: [app70]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 86baa108ec490e0863f49bf15eb7a8b95cbb311d
+          sparse-checkout: tools
+          persist-credentials: false
+      - name: Reuse retained firmware artifact
+        run: |
+          mkdir -p firmware report
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          test -s firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          7z t firmware/*.7z > /dev/null
+      - name: Prepare previously used read-only extraction tools
+        run: |
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv /tmp/extract-venv
+          /tmp/extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+          git clone --depth 1 https://github.com/tfourj/MIB2-Patcher.git jxe-tools
+      - name: Extract the selected stock image in runner temporary storage
+        run: |
+          set -euo pipefail
+          src=firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          if [ "$IMAGE" = app70 ]; then
+            python3 tools/mu1005_extract_app70.py "$src" "$RUNNER_TEMP/app70/app.img"
+            /tmp/extract-venv/bin/python extractor/tools/extract_firmware.py --source "$RUNNER_TEMP/app70/app.img" --output "$RUNNER_TEMP/hmi-tree" --variant 70 --qnxmount-root "$PWD/qnxmount" >/dev/null
+          else
+            /tmp/extract-venv/bin/python tools/mu1005_extract_stage2.py "$src" "$RUNNER_TEMP/hmi-tree" --toolkit extractor --qnxmount qnxmount --report "$RUNNER_TEMP/stage2-summary.json"
+          fi
+      - name: Export only encrypted stock resource for exact local package proof
+        run: |
+          set -euo pipefail
+          KZB=$(find "$RUNNER_TEMP/hmi-tree/filesystems" -name content.kzb -type f -print -quit)
+          test "$(sha256sum "$KZB" | cut -d' ' -f1)" = c5206df5814e48e5f521203ac18cc72ed136afaa06f7fef8f285e64a42a2111e
+          mkdir -p report
+          cat > "$RUNNER_TEMP/export-cert.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIDNTCCAh2gAwIBAgIUZxWD9H8zruFOMNV9yIiiTIAVSKAwDQYJKoZIhvcNAQEL
+          BQAwKjEoMCYGA1UEAwwfUjgzIGxvY2FsIGZpcm13YXJlIHZlcmlmaWNhdGlvbjAe
+          Fw0yNjExMzAwODIzMDFaFw0yNjEyMDIwODIzMDFaMCoxKDAmBgNVBAMMH1I4MyBs
+          b2NhbCBmaXJtd2FyZSB2ZXJpZmljYXRpb24wggEiMA0GCSqGSIb3DQEBAQUAA4IB
+          DwAwggEKAoIBAQDGWK8IoikGbPOcKqV04A1fVhdU6wOPv9n2Hp+GrtenvZde8W7I
+          b8/HYpBlhJZcf+KRp/VW92aUwjbaOPsHagOUYUzwFs3gNR9nCZtvR5IaZuw49wx5
+          glo8EmPKK5PxV+bug7g6vMQqQLXG071Sprrr85PQF7zgdPA+2E644mwr1jHf1gdd
+          w5jElTKwGHWNCkfQ943WtIEzH28scljYWIK8fKld9T9ZmXZDaCx0/zs5whhfWLoR
+          rkLsv6KTHnYsfFsLLgRxaO1RjBcliLBg2/zMR3rDUbjtwYpW8ZcRucwSq5zlNtKw
+          hHmNW2R9R9Qqx5Lz4qAZK70top+1Zq2shj/fAgMBAAGjUzBRMB0GA1UdDgQWBBQT
+          xx4+YZ0qp0WVx68X4PwGhZ1aDzAfBgNVHSMEGDAWgBQTxx4+YZ0qp0WVx68X4PwG
+          hZ1aDzAPBgNVHRMBAf8EBTADAQH/MA0GCSqGSIb3DQEBCwUAA4IBAQCNa7j0hNVJ
+          Y7hMECHbZf+zW2FwWWW5pngqI5NajinhTBHChqD28ONnHGo0N+fBGWI+hqqKu5U3
+          WhVxuDYmK4n9cfzxy6+PugmnS2evxZK9MVQnqTV7yBXzfL4qEbg4MSaZRk2P2kWO
+          h5sKNQcv3PobobzwTrmxfglJ3o6MLAt1eXUCiPHkBQXF9Iye2hDtrbByxlCyIqSY
+          2r7crdro/Bjlw4jXgMYKBOfHBHGovbKZPHFv0X4b5nsyJF5Ylnu7AneYQ8RmWbc+
+          AJoRupxYjaUIabpVQT8CwGPK4Kz9BR2tZK/ILKVKyJH8VX4bIbQ3mHP+sQH10XGf
+          3YHMEIhADoGJ
+          -----END CERTIFICATE-----
+          CERT
+          openssl cms -encrypt -binary -aes256 -in "$KZB" -outform DER -out report/stock-kzb.cms "$RUNNER_TEMP/export-cert.pem"
+          test -s report/stock-kzb.cms
+          echo R83_ENCRYPTED_INPUT_READY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nas723-r83-encrypted-input
+          path: report/stock-kzb.cms
+          retention-days: 1
+          if-no-files-found: error
