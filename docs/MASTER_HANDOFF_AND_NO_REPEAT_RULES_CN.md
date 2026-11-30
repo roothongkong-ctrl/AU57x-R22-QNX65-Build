@@ -2,10 +2,12 @@
 
 更新：2026-11-30 16:09（用户当地时间）
 研发分支：`mu1005-si-cprx-real-review`
-最新交接：**R432（原厂驱动仲裁证据，待 CI）**
+最新交接：**R433（R432 结果与路线调整）**
 状态：**研发中 / NO INSTALL / 无线首连未验收**
 
-## 新对话先读：R432 接续卡（覆盖下方历史任务及旧进度）
+## 新对话先读：R433 接续卡（覆盖下方历史任务及旧进度）
+
+- R432 run46380930473：factory-driver job141719578453 SUCCESS，原厂 stage1 i2c-tegra2 SHA256 2187fbb01c554a5fe132b3d54e5f6ab10551be9800b83227c623da361acce772，i2cioc SHA256 ced68bdeb90d79f83603416eaf8a30e133c4dcaa8439a6bf744f9820a62644a6；两者无可用命名符号，i2c-tegra2仅iofunc_devctl字符串，不足以确认LOCK/UNLOCK。native-i2c-header job141719578913 FAILURE，实际编译器缺hw/i2c.h，不是车机驱动不支持的证据。R433 核实 QNX 6.5 SP1 官方 I2C framework https://www.qnx.com/developers/docs/6.5.0SP1.update/com.qnx.doc.neutrino_technotes/i2c_framework.html ：标准单线程resource manager逐次处理事务，支持命令列表未列LOCK/UNLOCK；旧6.3.2文档 https://www.qnx.com/developers/docs/6.3.2/neutrino/technotes/i2c_framework.html 明确锁仅多线程版本支持。因此不能把LuKa锁当成MU1005必然支持，禁止用手写常量编译通过冒充兼容，也不继续反复测试无硬件guest。优先原厂已有API和原厂owner；缺真实运行时授权和安全退场，现需讨论最小实车新增取证（仅观察原厂FD或已有日志，非授权/签名；若需调用原厂诊断须先确认其副作用及恢复）或经验证的独立硬件方案。此次仅结果/官方文档核实与交接，无新代码/CI/安装包。
 
 - R431 run46380337545 两项 SUCCESS，已读日志：job141717646450 原厂诊断仅依赖libc.so.3，导入open/close/devctl/devctlv/write等，wrapper第19行调用auth_chip_diagnostic /dev/i2c8，不能由导入判定只读或可直接执行；job141717646768 LuKa qnx_i2c.c:76–83 实际以devctl调用总线LOCK/UNLOCK（非进程内mutex），Rust qnx.rs:73/83调用，仍未证明本车驱动实现及跨进程许可。R432 新两路：仅恢复stage1目标驱动，分析依赖/命名符号；复用缓存QNX 6.5 SDK编译实际头文件锁常量，不调用设备、不重扫app70、不启动QEMU。仅是缩小兼容边界，不等于实际芯片授权；最终需新实车证据、原厂wired优先及安全退场，未发安装包。
 
