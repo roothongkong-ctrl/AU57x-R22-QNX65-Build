@@ -178,3 +178,9 @@
 - R61 run46355953112/job141639963929 success，真实18个PNG槽等长合并且逐槽恢复原始文件字节完全一致；输出原创替换槽及结果清单。候选SHA256 6c3bfe5710aa0d056f7580ea320f2fc8d7ec9d38b27e5b7c8a06da5bb7d75404，原始 c5206df5814e48e5f521203ac18cc72ed136afaa06f7fef8f285e64a42a2111e。下载artifact15348522239核对18槽。实际渲染及主菜单遮挡未证实。
 - R62新增KzbStageR62.java（8bd25b2f73813815280cf5eda633b5120c006278），只读原厂文件，核验固定原始SHA256、每槽边界与前后SHA256，在全新独立临时文件中合并，检查最终SHA256；错误不替换源文件。不是实际QNX安装器，J9 SHA256 provider/旧字节码兼容、空间、挂载、全包事务回退仍需处理。R62 workflow a02c59486d1a1162a1a5e28775dd6cd272046d6a，run46356462317，两个独立任务并行：stage job141641593049正在取固件；drive job141641593229通过共享材质保护与10%叠加的条件性对比度模型检查，不等于真实Kanzi显示验证。保留原厂警告、模式控制及共享mesh580；没有生成可安装包。
 - 本轮本地复核实际R52 JAR和R50 combined：仅CarScreenBag1改变，新增CarScreenBag9和NasCarDecorationR48，其他原类字节一致，JAR 229124字节、CRC通过；无需重做既有helper测试。驱动显示待实车验收；用户要求一次性测试，不再单独发中间安装包。
+
+## 28. R62实际结果、R63增量兼容与紧凑恢复
+- R62 run46356462317 两项实际通过：stage job141641593049 输出 R62_STAGE_HOST_PASS、R62_FOREIGN_AND_CORRUPT_REFUSED、R62_ATOMIC_RESTORE_HOST_PASS；drive job141641593229 对比度模型检查通过。均为主机证据，不代表真实J9或驾驶模式显示。已完成的18槽合并和壁纸不再重新研发或重复测试。
+- R63新增独立 SHA256（96213a1787f8860db49de2ed0202da66782b9654），本地主机将class版本设为46后经 java -Xverify:all 验证14组输入与标准SHA256完全一致。改用已通过R62的 staging逻辑，固定原厂与目标完整指纹（e18443148757879a548fe5a8eac937d0b10f8294）。无需假定老J9存在SHA256 provider。class版本和主机验证不能等同实际J9 ABI兼容。
+- 新增 KzbUndoR63（2a9654ca73ba22d1fd190a1f6d9ddb54d1c5cd88）：备份18个原厂槽共201073字节而非53MB原文件；核验完整原厂哈希与每槽哈希，恢复只生成新临时文件，要求完整备份标记与最终原厂哈希。尚未接入车机事务。
+- R63 workflow提交9e59facfdd007da3b02d0b48c025cbf1e33ccc8b，只测试新增旧格式类、紧凑备份/逆向恢复及损坏备份拒绝，复用R61既有槽。运行状态 [{"id":46357252941,"status":"queued","conclusion":null,"url":"https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46357252941"}]。仍需QNX文件系统事务、原厂菜单遮挡和驾驶模式真实显示验证，未生成安装包。用户要求避免重复测试，后续只检查新增及受影响部分。
