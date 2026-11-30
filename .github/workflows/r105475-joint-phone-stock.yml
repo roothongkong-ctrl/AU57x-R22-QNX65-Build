@@ -1,0 +1,141 @@
+name: R475 joint independent phone bridge original firmware (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105475-joint-phone-stock.yml','lab/mu1005_joint_r475/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  joint-original:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_RUN: "45923122041"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - uses: actions/download-artifact@v4
+        with:
+          name: R460-qnx-independent-phone-NO-INSTALL
+          run-id: 46463391194
+          github-token: ${{ github.token }}
+          path: phone-artifact
+      - name: Verify independent phone and prepare exact transport source
+        run: |
+          set -euxo pipefail
+          mkdir stage evidence
+          echo '641982212eae9058b690bd43c0022a88bc812f4c226aeb793b79c802dafce312  phone-artifact/out/phone-qemu-probe' | sha256sum -c -
+          git init harman
+          git -C harman fetch --depth 1 https://github.com/harman-f/mhi2_altscreen_carplay.git e3161d169ee4354852958d6277d592f4957945eb
+          git -C harman checkout --detach FETCH_HEAD
+          test "$(git -C harman rev-parse HEAD)" = e3161d169ee4354852958d6277d592f4957945eb
+          p=harman/docs/research/mhi2-native-wireless-2026-10/prototype/probe/transport-btstream
+          python3 lab/mu1005_harman_fix/patch.py "$p/ipod_transport_btstream.c" stage/fixed.c
+      - name: Obtain retained archive from existing NAS task (no second NAS request)
+        run: |
+          set -euo pipefail
+          mkdir -p firmware evidence
+          # A push that updates both workflows uses its own acquisition run.
+          # Never consume the known failed 20-minute run or duplicate a NAS request.
+          if [ -z "$SOURCE_RUN" ]; then
+            for i in $(seq 1 40); do
+              SOURCE_RUN=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow mu1005-oem-nas.yml --branch mu1005-si-cprx-real-review --commit "$GITHUB_SHA" --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+              if [ -n "$SOURCE_RUN" ]; then break; fi
+              sleep 15
+            done
+          fi
+          [[ "$SOURCE_RUN" =~ ^[0-9]+$ ]]
+          echo "NAS_SOURCE_RUN:$SOURCE_RUN"
+          for i in $(seq 1 380); do
+            result=$(gh run view "$SOURCE_RUN" --repo "$GITHUB_REPOSITORY" --json status,conclusion --jq '.status + ":" + .conclusion')
+            if [ "$result" = "completed:success" ]; then break; fi
+            if [[ "$result" == completed:* ]]; then echo "NAS_SOURCE_NOT_SUCCESS:$result"; exit 2; fi
+            sleep 15
+          done
+          test "$result" = "completed:success"
+          gh run download "$SOURCE_RUN" --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          echo "6946216d1f87f073aefc873a4252b9b952d261e3b9fd2fedf403d26ea2f2db94  firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z" | sha256sum -c -
+      - name: Fetch exact upstream MHI2 extractor and QNX6 reader
+        run: |
+          set -euxo pipefail
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          test "$(git -C extractor rev-parse HEAD)" = 64a44fe23dbaa08771440d69642d2874d7028295
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          test "$(git -C qnxmount rev-parse HEAD)" = 0379c064975d5bbe3595ac7e3d149ea789406794
+          python3 -m venv /tmp/mu1005-extract-venv
+          /tmp/mu1005-extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+          command -v 7z || { sudo apt-get update -qq && sudo apt-get install -y p7zip-full; }
+      - name: Extract exact app70 and stage2/EFS into a common original-only tree
+        run: |
+          set -euo pipefail
+          archive="$PWD/firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z"
+          mkdir -p "${RUNNER_TEMP}/combined"
+          python3 tools/mu1005_extract_app70.py "$archive" "${RUNNER_TEMP}/app70/app.img"
+          /tmp/mu1005-extract-venv/bin/python extractor/tools/extract_firmware.py --source "${RUNNER_TEMP}/app70/app.img" --output "${RUNNER_TEMP}/combined/app70" --variant 70 --qnxmount-root "$PWD/qnxmount" > evidence/app-summary.json
+          /tmp/mu1005-extract-venv/bin/python tools/mu1005_extract_stage2.py "$archive" "${RUNNER_TEMP}/combined/stage2" --toolkit extractor --qnxmount qnxmount --report evidence/stage2-summary.json
+      - name: Stage actual OEM program and immutable dependencies
+        run: |
+          set -euo pipefail
+          mkdir -p qnx-runtime-evidence
+          python3 lab/mu1005_original_ipod/stage.py "${RUNNER_TEMP}/combined" "$RUNNER_TEMP/oem-launch-private" qnx-runtime-evidence/staged.json
+          cp "$RUNNER_TEMP/oem-launch-private/profile.h" lab/mu1005_joint_r475/profile.h
+      - name: Fetch locked public QNX boot environment and QEMU
+        run: |
+          set -euxo pipefail
+          git init toolchain
+          git -C toolchain remote add origin https://github.com/luka-dev/qnx65-armv7-toolchain.git
+          git -C toolchain fetch --depth 1 origin baa45224f18ae6b13c2e9c77c6663bb8181eb6a1
+          git -C toolchain checkout --detach FETCH_HEAD
+          test "$(git -C toolchain rev-parse HEAD)" = baa45224f18ae6b13c2e9c77c6663bb8181eb6a1
+          for f in startup-virt libstartup.a devc-serdebug u-boot.bin; do test -s "toolchain/tests/qemu/$f"; done
+          if ! command -v qemu-system-arm >/dev/null; then
+            test -f /etc/apt/sources.list.d/ubuntu.sources
+            aptopts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+            sudo apt-get "${aptopts[@]}" update -qq
+            sudo apt-get "${aptopts[@]}" install -y -qq qemu-system-arm
+          fi
+          qemu-system-arm --version | tee qnx-runtime-evidence/qemu-version.log
+          sha256sum toolchain/tests/qemu/{startup-virt,libstartup.a,devc-serdebug,u-boot.bin} toolchain/tests/qemu-run.sh | tee qnx-runtime-evidence/boot-inputs.sha256
+      - name: Build joint bridge, diagnostic transport and supervisor
+        run: |
+          set -euxo pipefail
+          python3 lab/mu1005_harman_acp/stage.py "$RUNNER_TEMP/combined" "$RUNNER_TEMP/oem-launch-private" evidence/acp.json stage/acp-aliases.txt
+          docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 bash -ec '
+            p=harman/docs/research/mhi2-native-wireless-2026-10/prototype/probe/transport-btstream
+            cc=arm-unknown-nto-qnx6.5.0eabi-gcc
+            "$cc" -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -fPIC -shared -Wl,--no-undefined -I"$p" -Istage lab/mu1005_joint_r475/transport.c -lsocket -lc -o stage/ipod-transport-btstream.so
+            "$cc" -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -O2 -Iproject/source/src lab/mu1005_joint_r475/bridge.c project/source/src/cp_bt_bridge.c -lsocket -lc -o stage/r475-bridge
+            "$cc" -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -O2 lab/mu1005_joint_r475/supervisor.c -lc -o stage/r475-supervisor
+          '
+          cp stage/ipod-transport-btstream.so stage/r475-bridge phone-artifact/out/phone-qemu-probe "$RUNNER_TEMP/oem-launch-private/"
+          sha256sum stage/ipod-transport-btstream.so stage/r475-bridge stage/r475-supervisor > evidence/build.sha256
+      - name: Run three actual ARM processes in one QNX guest
+        run: |
+          set -euo pipefail
+          export QNX_OEM_PRIVATE="$RUNNER_TEMP/oem-launch-private"
+          python3 lab/mu1005_original_ipod/prepare_ifs.py toolchain/tests/qemu-run.sh "$QNX_OEM_PRIVATE"
+          python3 lab/mu1005_harman_loader/alias.py toolchain/tests/qemu-run.sh
+          python3 lab/mu1005_harman_acp/alias.py toolchain/tests/qemu-run.sh stage/acp-aliases.txt
+          python3 lab/mu1005_joint_r475/prepare.py toolchain/tests/qemu-run.sh
+          sh -n toolchain/tests/qemu-run.sh
+          rc=0
+          QEMU_KEEP_LOG="$RUNNER_TEMP/r475-serial.log" QEMU_TIMEOUT=145 QEMU_RUN_SECS=95 sh toolchain/tests/qemu-run.sh "$PWD/stage/r475-supervisor" 8.5 > "$RUNNER_TEMP/r475-private.log" 2>&1 || rc=$?
+          echo "RUNNER_RC=$rc" > evidence/runner.txt
+          python3 lab/mu1005_joint_r475/judge.py "$RUNNER_TEMP/r475-serial.log" evidence/joint.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R475-three-way-evidence-NO-INSTALL
+          path: evidence/
+          retention-days: 30

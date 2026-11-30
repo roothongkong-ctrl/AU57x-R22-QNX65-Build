@@ -1,0 +1,2 @@
+# R475 三方联合验证
+用户确认：模拟手机、研发软件、K1006-2原厂固件在同一模拟环境连接，定位断点，不重复外围测试。复用 R460 独立 ARM 手机 SHA、R471 原厂 ACP/driver、R474 已复核的修正 transport、项目 cp_bt_bridge。新建仅隔离 guest 的 loopback bridge：手机 R14 规范帧→项目队列→原厂 transport 原始字节，反向同理；新诊断模块只将路径 open 替换为固定 loopback，保留已修正原始 send/recv 和 capability fail closed。原厂 mm-ipod 与原厂 ACP 不改、不用合成 MFi、不绕过其初始化。模拟手机可能不接受真实证书，且物理芯片缺失，三方实际 raw path/认证/完整会话分别判断。只发布标记和原厂日志类别，不发布 OEM 二进制或私有日志。实验不能替代真实 Bluetooth owner/有线仲裁。剩余3步，不要求用户重复上车。

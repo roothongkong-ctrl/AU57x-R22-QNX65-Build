@@ -58,8 +58,8 @@
   ],
   "first_connection": "manual",
   "history_preserved": true,
-  "latest_review": "R474 rejudge actual retained QNX output with line-ending normalization; R473 MFi protection and capability static summary pass",
-  "next_action": "Read R473 identification and R474 retained-log judgement; no repeated QEMU. Actual OEM Bluetooth provider and live authentication remain unbound.",
+  "latest_review": "R475 integrate original driver and independent simulated phone through actual project bridge, keep physical MFi absent and fail closed",
+  "next_action": "Read joint markers: bridge connection, original transport init, both directional original callback bytes and phone protocol. If original init remains blocked by absent hardware, do not pretend full integrated success or keep rerunning identical guest.",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
     "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
@@ -136,7 +136,11 @@
         "capabilities_job": 142053986518,
         "capabilities_result": "PASS_STATIC_SUMMARY",
         "identification_job": 142053986375,
-        "identification_result": "PENDING"
+        "identification_result": "PASS_STATIC_SUMMARY"
+      },
+      "r474": {
+        "run": 46477640828,
+        "status": "RETAINED_EVIDENCE_JUDGE_WORKFLOW_SUCCESS"
       }
     }
   },
@@ -324,5 +328,10 @@
     "run": 46477073055,
     "status": "NINE_JOBS_SUCCESS",
     "scope": "existing regression, not live OEM binding"
+  },
+  "joint_lab": {
+    "status": "R475_SUBMITTED",
+    "scope": "single QNX guest original pinned mm-ipod and ACP/driver, corrected diagnostic Type-3 stream adapter, actual project RFCOMM queue, unchanged independent phone; no synthetic MFi in original driver route",
+    "expectation": "First broken boundary is measured, not assume start; no production authorization or installation"
   }
 }
