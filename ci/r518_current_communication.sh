@@ -2,7 +2,9 @@
 # Same revision ARM libraries. No historical artifact is linked, no install.
 set -euo pipefail
 mkdir -p output
-test "$(git hash-object third_party/luka-dev/mib2q-carplay-rgi/wireless/graft/eir.c)" = 99f42933e7c6b98af11fb387a1e68727ffe31997
+test "${1:-}" != ""
+source_commit="$1"
+[[ "$source_commit" =~ ^[0-9a-f]{40}$ ]]
 C=arm-unknown-nto-qnx6.5.0eabi-gcc
 R=arm-unknown-nto-qnx6.5.0eabi-readelf
 b=project/source/legacy_mu1005/bluetooth
@@ -42,7 +44,7 @@ arm-unknown-nto-qnx6.5.0eabi-readelf -h -sW output/libmu1005_stock_unified_revie
 grep -F cp_wcp_r45_cloud_tick output/stock-elf.txt
 grep -F mu_si_dio_cloud_tick output/stock-elf.txt
 grep -F mu_dio_launch_wireless output/stock-elf.txt
-printf '%s\n' "$(git rev-parse HEAD)" > output/SOURCE_COMMIT.txt
+printf '%s\n' "$source_commit" > output/SOURCE_COMMIT.txt
 printf '%s\n' 'ARM LINK ONLY; NOT INSTALLABLE' 'Original runtime owner bindings absent; do not claim wireless connection.' > output/STATUS.txt
 (cd output && sha256sum mu1005-congo-exec libmu1005*.so SOURCE_COMMIT.txt STATUS.txt > SHA256SUMS)
 echo R518_SAME_REVISION_ARM_LINK_PASS

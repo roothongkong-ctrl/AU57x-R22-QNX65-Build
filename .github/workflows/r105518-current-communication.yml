@@ -16,4 +16,5 @@ jobs:
         with:
           require-cache: 'true'
       - run: |
-          docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 bash ci/r518_current_communication.sh
+          test "$(git hash-object third_party/luka-dev/mib2q-carplay-rgi/wireless/graft/eir.c)" = 99f42933e7c6b98af11fb387a1e68727ffe31997
+          docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 bash ci/r518_current_communication.sh "$GITHUB_SHA"
