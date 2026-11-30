@@ -150,3 +150,6 @@
 - R56 run46351890330/job141627088951：上游解析器成功识别中国版 KZB 5668条资源、1222个目录、0个数据区重叠。替换证明在 Python 第32行（假定 PNG IEND 位于条目末尾）断言失败；不能称图标替换成功。R57 改为逐PNG块解析并验证CRC、定位IEND、保留原条目尾部字节，不取消保护。
 - 实际 R56 inventory 确认汽车、媒体、导航、电话、音效、收音机、道路救援、智能手机的16张普通/高亮PNG名称与尺寸；Audi connect 尚未确认真实路径。驱动模式候选含 CharismaRing、CharismaSelector、CarMenuBackGroundLabel 等，不能把选择器直接当壁纸替换。
 - 按用户要求，R57 提交24b9b1d1f51b0445177cd504f335597bca952c06，矩阵 max-parallel=3，独立 icons/drive/recovery。icons 用已确认的8组名称及原创图形做等长替换证明，另列 connect 候选；drive 只定位独立背景材质、纹理及尺寸；recovery 做主机字节恢复及错误基线识别检查，不冒称 QNX 真实事务测试。原壁纸安装器尚不支持 KZB 文件，需专门事务备份、空间与回滚方案。没有上传原厂完整二进制，没有交付可安装包。最终合并必须依赖上述结果，不能提前标记完成。任务状态 []。
+
+## 22. R57 触发修复
+- 查询发现原提交的 push paths 仍指向 R56 文件，导致三个任务未触发，之前的提交不能视为已运行。已核对 R56 实际 artifact 的固件 SHA256 与 R57 固定校验一致。修正提交 7ac7c48aa1365d7cd22d8537dd19f8682fbb4c41；真实 run 46352725492 已创建，icons/drive/recovery 三项均 queued。尚无测试结果，不交付新包。
