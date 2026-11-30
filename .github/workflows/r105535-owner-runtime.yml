@@ -1,0 +1,307 @@
+name: R535 actual QNX OEM connection module execution (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105535-owner-runtime.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+jobs:
+  track:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context=r535/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" -f "description=Run $GITHUB_RUN_ID"
+  runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - name: Extract exact stage1 from original archive (read only, no app extraction)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/factory" evidence
+          work="$RUNNER_TEMP/factory"
+          archive="$work/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z"
+          ok=0
+          for pair in '46358199533 Audi-K1006-2-original' '45923122041 mu1005-nas-firmware-archive'; do
+            read -r run name <<< "$pair"
+            rm -f "$archive"
+            if timeout 240 gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "$name" --dir "$work" &&
+              echo "6946216d1f87f073aefc873a4252b9b952d261e3b9fd2fedf403d26ea2f2db94  $archive" | sha256sum -c -; then ok=1; break; fi
+          done
+          test "$ok" = 1
+          git init -q "$work/extractor"
+          git -C "$work/extractor" remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C "$work/extractor" fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C "$work/extractor" checkout --detach FETCH_HEAD
+          python3 - "$archive" "$work" <<'PY'
+          import sys,subprocess
+          from pathlib import Path,PurePosixPath
+          archive,work=map(Path,sys.argv[1:])
+          sys.path.insert(0,str(work/"extractor/tools"))
+          from android_image import decompress_module
+          from imagefs import materialize_imagefs
+          listing=subprocess.check_output(["7z","l","-slt",str(archive)],text=True)
+          members=[]
+          for line in listing.splitlines():
+              if not line.startswith("Path = "):continue
+              member=line[7:]
+              p=PurePosixPath(member.replace("\\","/"))
+              if not p.is_absolute() and ".." not in p.parts and p.parts[-5:]==("MMX2","mifs-stage1","70","default","mifs-stage1.img"):members.append(member)
+          assert len(members)==1,members
+          with (work/"stage1.img").open("xb") as f:
+              subprocess.run(["7z","x","-so","-spd",str(archive),"--",members[0]],stdout=f,check=True,timeout=600)
+          decompress_module(work/"stage1.img",work/"kernel.bin",work/"stage1.imagefs")
+          result=materialize_imagefs(work/"stage1.imagefs",work/"tree",work/"imagefs.json")
+          print("R532_STAGE1_MATERIALIZED",result["file_count"])
+          PY
+          docker run --rm --platform linux/amd64 -v "$work":/work -w /work qnx65-armv7-toolchain:8.5 bash -ec '
+            T=/opt/qnx650/target/qnx6/armle-v7
+            mkdir -p sdk
+            for n in libc.so.3 libsocket.so.3 libm.so.2; do
+              if test -f "$T/lib/$n"; then cp -L "$T/lib/$n" "sdk/$n"; else cp -L "$T/usr/lib/$n" "sdk/$n"; fi
+            done
+          '
+          python3 - "$work" <<'PY'
+          import sys,hashlib,json,subprocess
+          from pathlib import Path
+          root=Path(sys.argv[1]); out=Path("evidence")
+          donor={"libc.so.3":"485e2a5061f3e8d7cc9b7de54cb1f4387fe20ade5e0179ecefbbeebaf91be6bc","libsocket.so.3":"36a062617f078d20d8cf53fb879667bd41d49b5d6b8ffb69375f4ca44eeff2d4","libm.so.2":"715ba06e022f7f9f2d9e2cf6b94a03bf619e034f41f8d832601507cc5073cd83"}
+          def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
+          rows={}
+          for name,h in donor.items():
+              candidates=[]
+              for p in (root/"tree").rglob(name):
+                  if not p.is_file() or p.read_bytes()[:6]!=b"\x7fELF\x01\x01":continue
+                  d=sha(p); sdk=sha(root/"sdk"/name)
+                  candidates.append({"path":p.relative_to(root/"tree").as_posix(),"sha256":d,"size":p.stat().st_size,"sdk_equal":d==sdk,"donor_factory_equal":d==h})
+                  (out/(name+"-"+d[:12]+".elf.txt")).write_text(subprocess.check_output(["readelf","-h","-dW","-V","--dyn-syms","-W",str(p)],text=True))
+              rows[name]=candidates
+              print("R532_FACTORY",name,json.dumps(candidates))
+          (out/"factory-libraries.json").write_text(json.dumps(rows,indent=2))
+          assert all(len(v)>0 for v in rows.values()),"missing factory provider; inspect stage1 layout"
+          import shutil
+          private=root/"selected";private.mkdir()
+          for name, choices in rows.items():
+              assert len({x["sha256"] for x in choices})==1,"ambiguous original provider: "+name
+              p=root/"tree"/choices[0]["path"]
+              shutil.copyfile(p,private/name)
+              assert sha(private/name)==choices[0]["sha256"]
+          print("R532_FACTORY_LIBRARY_SET_VERIFIED")
+
+          PY
+          (cd "$work/selected" && sha256sum -c <<'SHA'
+          23c9fd7e190bb13ccb23314b5f67697f29ce52ff0e483f487c33c473e6aea418  libc.so.3
+          66f004ce086d7a0da5c1b17a7c03e3ee2093bf002992a13ee8862138db3cabf6  libsocket.so.3
+          715ba06e022f7f9f2d9e2cf6b94a03bf619e034f41f8d832601507cc5073cd83  libm.so.2
+          SHA
+          )
+      - name: Link R533 with actual OEM-authenticated connection implementation
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p r534/{ap,evidence}
+          cp -R integration/mu1005_si_native/ap_live/. r534/ap/
+          git init -q "$RUNNER_TEMP/luka"
+          git -C "$RUNNER_TEMP/luka" remote add origin https://github.com/luka-dev/mib2q-carplay-rgi.git
+          git -C "$RUNNER_TEMP/luka" fetch --depth 1 origin 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          git -C "$RUNNER_TEMP/luka" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/luka" rev-parse HEAD)" = 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          cp "$RUNNER_TEMP/luka/wireless/daemon/src/qnx_process.c" r534/ap/
+          cat > r534/join.c <<'C'
+          #include "r533_owner_join.h"
+          int r534_owner_tick(struct r533_owner_join *j,struct cp_wcp_r45_remote *r,
+            struct cp_s4_socket_io *w,struct cp_s4_tcp_bridge *b,
+            const struct cp_wcp_r45_remote_owner *ro,struct cp_wcp_autoconnect *bt,
+            struct cp_cloud_pipeline *c,const struct cp_cloud_owner *co,uint64_t now) {
+              return r533_owner_join_tick(j,r,w,b,ro,bt,c,co,now);
+          }
+          C
+          docker run --rm --platform linux/amd64 -v "$PWD":/src -w /src qnx65-armv7-toolchain:8.5 bash -ec '
+            set -euo pipefail
+            C=arm-unknown-nto-qnx6.5.0eabi-gcc
+            R=arm-unknown-nto-qnx6.5.0eabi-readelf
+            core=project/source/src
+            a=project/source/legacy_mu1005/airplay
+            b=project/source/legacy_mu1005/bluetooth
+            ap=r534/ap
+            "$C" -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -O2 -fPIC -shared -Wl,--no-undefined -I"$core" -I"$a" -I"$b" -I"$ap" -Ilab/mu1005_tomasz_core r534/join.c "$core"/{cp_cloud_pipeline,cp_wcp_autoconnect,cp_wcp_handoff,cp_wcp_r45_remote,cp_step04_socket_io,cp_step04_tcp_bridge,cp_radio_policy,cp_session_handoff,cp_step04_session,cp_step04_link,cp_step04_iap2_auth,cp_step04_stock_mfi,cp_oem_boundary,cp_wireless,cp_event,cp_csm}.c "$a"/{mu1005_r34_ap_server,native_exports,cprx_service,semantic}.c "$b/mu1005_rf_ingress.c" "$ap"/{ap_live,ap_refresh,qnx_process}.c -lsocket -lc -o r534/libmu1005_owner_join_REVIEW.so
+            "$R" -h -dW -sW r534/libmu1005_owner_join_REVIEW.so > r534/evidence/linked-elf.txt
+          '
+          grep -E 'Machine:.*ARM' r534/evidence/linked-elf.txt
+          for n in r534_owner_tick cp_wcp_begin_cloud cp_wcp_r45_bootstrap_tick cp_stock_mfi_bind cp_s4_authenticated; do
+            awk -v n="$n" '$8==n && $7!="UND" {ok=1} END {exit !ok}' r534/evidence/linked-elf.txt
+          done
+          sha256sum r534/libmu1005_owner_join_REVIEW.so > r534/evidence/sha256.txt
+          echo R534_REAL_MODULE_LINK_PASS_NOT_LIVE_OWNER | tee r534/evidence/result.txt
+      - name: Compile isolated real-module execution probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > r534/runtime.c <<'C'
+          #include "r533_owner_join.h"
+          #include <dlfcn.h>
+          #include <stdio.h>
+          #include <stdlib.h>
+          #include <string.h>
+          #define CHECK(x) do { if (!(x)) { fprintf(stderr,"R535_FAIL line=%d %s\n",__LINE__,#x); return 1; } } while(0)
+          #define LOAD(type,name) type name=(type)dlsym(lib,#name); CHECK(name!=NULL)
+          typedef int (*join_fn)(struct r533_owner_join *,struct cp_wcp_r45_remote *,struct cp_s4_socket_io *,struct cp_s4_tcp_bridge *,const struct cp_wcp_r45_remote_owner *,struct cp_wcp_autoconnect *,struct cp_cloud_pipeline *,const struct cp_cloud_owner *,uint64_t);
+          typedef int (*auth_fn)(struct cp_step04_session *);
+          typedef void (*radio_init_fn)(struct cp_radio_policy *);
+          typedef int (*radio_begin_fn)(struct cp_radio_policy *,uint32_t,int,int,int,int);
+          typedef int (*radio_select_fn)(struct cp_radio_policy *,uint32_t,int,enum cp_radio_band *);
+          typedef int (*radio_connect_fn)(struct cp_radio_policy *,uint32_t,int);
+          typedef int (*radio_result_fn)(struct cp_radio_policy *,uint32_t,int,int,enum cp_radio_band,int);
+          typedef int (*radio_revoke_fn)(struct cp_radio_policy *,uint32_t,int);
+          int main(void) {
+              void *lib=dlopen("/proc/boot/libmu1005_owner_join_REVIEW.so",RTLD_NOW|RTLD_LOCAL);
+              if(!lib) { fprintf(stderr,"R535_DLOPEN_ERROR %s\n",dlerror()); return 2; }
+              puts("R535_REAL_MODULE_DLOPEN_OK");
+              LOAD(join_fn,r534_owner_tick);
+              LOAD(auth_fn,cp_s4_authenticated);
+              LOAD(radio_init_fn,cp_radio_init);
+              LOAD(radio_begin_fn,cp_radio_begin);
+              LOAD(radio_select_fn,cp_radio_select);
+              LOAD(radio_connect_fn,cp_radio_connect_requested);
+              LOAD(radio_result_fn,cp_radio_association_result);
+              LOAD(radio_revoke_fn,cp_radio_revoke);
+              static struct r533_owner_join j;
+              static struct cp_wcp_r45_remote r;
+              static struct cp_s4_socket_io w;
+              static struct cp_s4_tcp_bridge b;
+              static struct cp_step04_session s;
+              static struct cp_wcp_r45_remote_owner ro;
+              static struct cp_wcp_autoconnect bt;
+              static struct cp_cloud_pipeline c;
+              static struct cp_cloud_owner co;
+              CHECK(cp_s4_authenticated(&s)==0);
+              b.session=&s;
+              CHECK(r534_owner_tick(&j,&r,&w,&b,&ro,&bt,&c,&co,1)==CP_WCP_INVALID);
+              CHECK(j.phase==R533_JOIN_STOPPED && c.started==0);
+              CHECK(r534_owner_tick(&j,&r,&w,&b,&ro,&bt,&c,&co,2)==CP_WCP_DENIED);
+              puts("R535_NO_OWNER_FAIL_CLOSED_OK");
+              struct cp_radio_policy p;
+              enum cp_radio_band band=CP_RADIO_NONE;
+              cp_radio_init(&p);
+              CHECK(cp_radio_begin(&p,1,1,1,0,1)==CP_RADIO_INVALID);
+              CHECK(cp_radio_begin(&p,1,1,1,1,0)==CP_RADIO_INVALID);
+              CHECK(cp_radio_begin(&p,1,1,1,1,1)==CP_RADIO_OK);
+              CHECK(cp_radio_select(&p,1,1,&band)==CP_RADIO_OK && band==CP_RADIO_5);
+              CHECK(cp_radio_connect_requested(&p,1,1)==CP_RADIO_OK);
+              CHECK(cp_radio_association_result(&p,1,1,0,CP_RADIO_5,0)==CP_RADIO_PENDING);
+              CHECK(cp_radio_select(&p,1,1,&band)==CP_RADIO_BAD_STATE);
+              CHECK(cp_radio_association_result(&p,1,1,0,CP_RADIO_5,1)==CP_RADIO_PENDING);
+              CHECK(cp_radio_select(&p,1,1,&band)==CP_RADIO_OK && band==CP_RADIO_24);
+              CHECK(cp_radio_revoke(&p,1,1)==CP_RADIO_OK);
+              CHECK(cp_radio_select(&p,1,1,&band)==CP_RADIO_BLOCKED);
+              puts("R535_RADIO_POLICY_FIXTURE_OK_NO_HARDWARE");
+              CHECK(dlclose(lib)==0);
+              puts("R535_ACTUAL_MODULE_EXECUTION_PASS");
+              return 0;
+          }
+          C
+          docker run --rm --platform linux/amd64 -v "$PWD":/src -w /src qnx65-armv7-toolchain:8.5 arm-unknown-nto-qnx6.5.0eabi-gcc -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -O2 -Ilab/mu1005_tomasz_core -Iproject/source/src -Iproject/source/legacy_mu1005/airplay -Iproject/source/legacy_mu1005/bluetooth -Iintegration/mu1005_si_native -Ilab/mu1005_route4_5 r534/runtime.c -lc -o r534/r535_runtime
+      - name: Execute real integrated module in isolated QNX with pinned factory libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-arm python3-pexpect
+          git init -q "$RUNNER_TEMP/toolchain"
+          git -C "$RUNNER_TEMP/toolchain" remote add origin https://github.com/luka-dev/qnx65-armv7-toolchain.git
+          git -C "$RUNNER_TEMP/toolchain" fetch --depth 1 origin baa45224f18ae6b13c2e9c77c6663bb8181eb6a1
+          git -C "$RUNNER_TEMP/toolchain" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/toolchain" rev-parse HEAD)" = baa45224f18ae6b13c2e9c77c6663bb8181eb6a1
+          cat > "$RUNNER_TEMP/r529-console.py" <<'CONSOLE'
+          import sys, pexpect, pathlib
+          bios, fat, log = sys.argv[1:]
+          args = ["-M","virt","-m","256","-cpu","cortex-a15","-bios",bios,
+                  "-drive","if=none,id=qnx_disk,file=fat:rw:"+fat+",format=raw,media=disk",
+                  "-device","virtio-blk-device,drive=qnx_disk","-nic","none",
+                  "-display","none","-monitor","none","-serial","stdio"]
+          with open(log,"wb") as f:
+              child=pexpect.spawn("qemu-system-arm",args,timeout=35,encoding=None)
+              child.logfile_read=f
+              child.delaybeforesend=0
+              try:
+                  which=child.expect([b"Hit any key to stop autoboot",b"=> "])
+                  if which==0:
+                      child.send(b"\r")
+                      child.expect_exact(b"=> ")
+                  for cmd in (b"virtio scan",b"fatload virtio 0:1 0x40200000 ifs.bin"):
+                      child.sendline(cmd)
+                      child.expect_exact(b"=> ")
+                      if cmd.startswith(b"fatload") and b"bytes read" not in child.before:
+                          raise RuntimeError("IFS not loaded; inspect full console")
+                  child.sendline(b"go 0x40200000")
+                  child.expect_exact(b"@@QNXRUN-START@@",timeout=45)
+                  child.expect_exact(b"@@QNXRUN-END@@",timeout=45)
+                  try:
+                      child.expect(pexpect.TIMEOUT,timeout=2)
+                  except pexpect.EOF:
+                      pass
+              finally:
+                  child.close(force=True)
+                  f.flush()
+          CONSOLE
+          python3 - "$RUNNER_TEMP/toolchain/tests/qemu-run.sh" <<'PY'
+          from pathlib import Path
+          import sys
+          p=Path(sys.argv[1]);s=p.read_text()
+          def once(a,b):
+              global s
+              assert s.count(a)==1,a
+              s=s.replace(a,b,1)
+          import os
+          mode="raw"
+          assert mode in ("raw","copy")
+          once('cp "$BIN" "$WORK/$NAME"\n','cp "$BIN" "$WORK/$NAME"\ncp "$MODULE_DIR/libmu1005_owner_join_REVIEW.so" "$WORK/"\n')
+          attr="[+raw]" if mode=="raw" else "[data=copy]"
+          entries="\n".join(attr+" "+n for n in ("libmu1005_owner_join_REVIEW.so",))
+          once('devc-serdebug\n$NAME\nEOF','devc-serdebug\n$NAME\n'+entries+'\nEOF')
+          start=s.index("( printf ")
+          end=s.index("\n\nif ! grep -q '@@QNXRUN-START@@'",start)
+          s=s[:start]+' /usr/bin/python3 "$RUNNER_TEMP/r529-console.py" "$Q/u-boot.bin" "$WORK/fat" "$LOG" || true'+s[end:]
+          once("if ! grep -q '@@QNXRUN-START@@' \"$LOG\"; then","[ -n \"${QEMU_KEEP_LOG:-}\" ] && cp \"$LOG\" \"$QEMU_KEEP_LOG\"\nif ! grep -q '@@QNXRUN-START@@' \"$LOG\"; then")
+          # Keep the original system libraries as private raw inputs; SDK kernel only.
+          once('cp "$BIN" "$WORK/$NAME"\n','cp "$BIN" "$WORK/$NAME"\ncp "$FACTORY_DIR/libc.so.3" "$FACTORY_DIR/libsocket.so.3" "$FACTORY_DIR/libm.so.2" "$WORK/"\n')
+          once('cp $T/lib/libc.so.3 $T/lib/libm.so.2 $T/boot/sys/procnto-smp /w/ 2>/dev/null || true','cp $T/boot/sys/procnto-smp /w/')
+          once('cp $T/lib/libsocket.so.3 /w/ 2>/dev/null || cp $T/usr/lib/libsocket.so.3 /w/ 2>/dev/null || true','test -f /w/libsocket.so.3')
+          once('libc.so.3\nlibm.so.2\nlibsocket.so.3\nprocnto-smp','[+raw] libc.so.3\n[+raw] libm.so.2\n[+raw] libsocket.so.3\nprocnto-smp')
+          p.with_name("r527-version.sh").write_text(s)
+          PY
+          FACTORY_DIR="$RUNNER_TEMP/factory/selected" MODULE_DIR="$PWD/r534" QEMU_KEEP_LOG="$PWD/r534/evidence/qnx-boot.log" QEMU_RUN_SECS=25 QEMU_TIMEOUT=90 bash "$RUNNER_TEMP/toolchain/tests/r527-version.sh" "$PWD/r534/r535_runtime" 8.5 2>&1 | tee r534/evidence/runtime.log
+          for marker in R535_REAL_MODULE_DLOPEN_OK R535_NO_OWNER_FAIL_CLOSED_OK R535_RADIO_POLICY_FIXTURE_OK_NO_HARDWARE R535_ACTUAL_MODULE_EXECUTION_PASS; do
+            grep -Fxq "$marker" <(tr -d '\r' < r534/evidence/runtime.log | sed 's/^ *//')
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R535-real-module-runtime-evidence
+          path: |
+            evidence/
+            r534/evidence/
+          if-no-files-found: warn
+  finish:
+    if: always()
+    needs: [track, runtime]
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          state=failure
+          if test "${{ needs.runtime.result }}" = success; then state=success; fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f "state=$state" -f context=r535/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" -f "description=Isolated evidence only; run $GITHUB_RUN_ID"
