@@ -1,0 +1,69 @@
+{
+  "source_zip_sha256": "ff56fcb45e68bbbfe1889f0b4244d80fcbdf6ed41948a0e3ed1672ef24cd5e02",
+  "stock_rom_sha256": "7fcf2b60dae18be61d3550befb0ac4f5502f9d023ada623c940c8d1c730ca4da",
+  "candidate_id": 29997,
+  "candidate_path": "HMIMediaD4/29997.png",
+  "stock_paths_scanned": 3498,
+  "checksum_lists_scanned": 11,
+  "candidate_collision_scan": "no matching path, checksum-list text, sipush literal or uint32 in original ROM; not exhaustive runtime namespace proof",
+  "checks": [
+    {
+      "screens": [
+        20204
+      ],
+      "zip_entries": 386,
+      "unchanged_entries": 385,
+      "restored_exactly": true
+    },
+    {
+      "screens": [
+        20217
+      ],
+      "zip_entries": 386,
+      "unchanged_entries": 385,
+      "restored_exactly": true
+    },
+    {
+      "screens": [
+        20109
+      ],
+      "zip_entries": 386,
+      "unchanged_entries": 385,
+      "restored_exactly": true
+    },
+    {
+      "screens": [
+        20115
+      ],
+      "zip_entries": 386,
+      "unchanged_entries": 385,
+      "restored_exactly": true
+    },
+    {
+      "screens": [
+        20204,
+        20217,
+        20109,
+        20115
+      ],
+      "zip_entries": 386,
+      "unchanged_entries": 385,
+      "restored_exactly": true
+    }
+  ],
+  "png_dimension_test": [
+    800,
+    480
+  ],
+  "runtime_verified": false,
+  "release_allowed": false,
+  "scope": "real local JXE ZIP structural round-trip; no original files changed, no native execution, no installable package emitted",
+  "resolver_evidence": [
+    "FwHMI.e(I) at 0x17760c0 divides image ID by 10000 and bounds-checks HMIBundle array",
+    "MediaScreenFactory constructor at 0xf535c8 selects module 2; getName at 0xf536fc returns HMIMediaD4",
+    "AbstractScreenFactory.getImagePath at 0x1822f44 builds getName()+slash+decimal ID+.png",
+    "FwHMI image path branch calls HMIBundle.getImagePath and IImageLoader.loadHybridImageViaFileName at 0x177a179 and 0x177a196",
+    "FwHMI <clinit> 0x177b057 reads ImageRoot and sets path-mode flag when non-null; both stock launch scripts set -DImageRoot=/lsd/images",
+    "Candidate expected path /lsd/images/HMIMediaD4/29997.png; native image lookup, depth and writable mount not executed."
+  ]
+}
