@@ -1,0 +1,117 @@
+name: NAS 3.723 R83 exact native navigation alpha asset (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/nas723-r83-nav-alpha.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        image: [app70]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 86baa108ec490e0863f49bf15eb7a8b95cbb311d
+          sparse-checkout: tools
+          persist-credentials: false
+      - name: Reuse retained firmware artifact
+        run: |
+          mkdir -p firmware report
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          test -s firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          7z t firmware/*.7z > /dev/null
+      - name: Prepare previously used read-only extraction tools
+        run: |
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv /tmp/extract-venv
+          /tmp/extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+          git clone --depth 1 https://github.com/tfourj/MIB2-Patcher.git jxe-tools
+      - name: Extract the selected stock image in runner temporary storage
+        run: |
+          set -euo pipefail
+          src=firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          if [ "$IMAGE" = app70 ]; then
+            python3 tools/mu1005_extract_app70.py "$src" "$RUNNER_TEMP/app70/app.img"
+            /tmp/extract-venv/bin/python extractor/tools/extract_firmware.py --source "$RUNNER_TEMP/app70/app.img" --output "$RUNNER_TEMP/hmi-tree" --variant 70 --qnxmount-root "$PWD/qnxmount" >/dev/null
+          else
+            /tmp/extract-venv/bin/python tools/mu1005_extract_stage2.py "$src" "$RUNNER_TEMP/hmi-tree" --toolkit extractor --qnxmount qnxmount --report "$RUNNER_TEMP/stage2-summary.json"
+          fi
+      - name: Generate native-size transparent navigation icon and preserve original bytes
+        run: |
+          set -euo pipefail
+          git init upstream
+          git -C upstream remote add origin https://github.com/Toprr/audi-a6-a7-c7-mib2-high-diy-info-database-carplay-cockpit-overlay-vehicle-data-3d-car-model-kzb-mods.git
+          git -C upstream fetch --depth 1 origin 9585ea88907411958a58ebb01e89b3c452abc73c
+          git -C upstream checkout --detach FETCH_HEAD
+          KZB=$(find "$RUNNER_TEMP/hmi-tree/filesystems" -name content.kzb -type f -print -quit)
+          export KZB
+          python3 upstream/tools/kzb/kzb_dir.py "$KZB" "$RUNNER_TEMP/kzb-dir.json"
+          gh run download 46355953112 --repo "$GITHUB_REPOSITORY" --name nas723-r61-icon-merge --dir "$RUNNER_TEMP/prior61"
+          gh run download 46367704695 --repo "$GITHUB_REPOSITORY" --name nas723-r75-native-delta --dir "$RUNNER_TEMP/prior75"
+          gh run download 46377292243 --repo "$GITHUB_REPOSITORY" --name nas723-r83-visual-proof --dir "$RUNNER_TEMP/prior83"
+          python3 -m venv "$RUNNER_TEMP/fit"
+          "$RUNNER_TEMP/fit/bin/pip" -q install pillow
+          "$RUNNER_TEMP/fit/bin/python" - <<'PY'
+          import pathlib,os,hashlib,json,struct,io,zlib
+          from PIL import Image
+          root=pathlib.Path(os.environ['RUNNER_TEMP']); out=pathlib.Path('report');d=pathlib.Path(os.environ['KZB']).read_bytes()
+          sha=lambda b:hashlib.sha256(b).hexdigest()
+          assert sha(d)=='c5206df5814e48e5f521203ac18cc72ed136afaa06f7fef8f285e64a42a2111e'
+          es=json.loads((root/'kzb-dir.json').read_text())['files']; ix={i+1:e for i,e in enumerate(es)}
+          def payload(e):
+              off=e['off'];h=struct.unpack_from('<I',d,off)[0];return off+4+h,d[off+4+h:off+4+h+e['size']]
+          t,q=payload(ix[5492]); assert struct.unpack_from('<I',q,20)[0]==5030
+          e=ix[5030];o,stock=payload(e);assert o==42679000 and len(stock)==6319 and sha(stock)=='0caf3d0a9b0db9c9474faa0045a8e32d74aef3e3b55f49bfb0c05654c308fba4'
+          orig=Image.open(io.BytesIO(stock));orig.load();assert orig.mode=='RGBA' and orig.size==(75,46)
+          highlight=Image.open(root/'prior61/d4_wizard_maingroups_nav_highlighted.png.slot').convert('RGBA')
+          alpha=highlight.getchannel('A').resize(orig.size,Image.Resampling.LANCZOS)
+          im=Image.new('RGBA',orig.size,(245,245,245,255));im.putalpha(alpha)
+          f=io.BytesIO();im.save(f,format='PNG',optimize=True);b=f.getvalue()
+          assert len(b)+20<=len(stock)
+          t=b'tEXtComment\0'+b' '*(len(stock)-len(b)-20)
+          b=b[:-12]+struct.pack('>I',len(t)-4)+t+struct.pack('>I',zlib.crc32(t)&0xffffffff)+b[-12:]
+          check=Image.open(io.BytesIO(b));check.load();assert check.tobytes()==im.tobytes() and len(b)==len(stock) and check.mode=='RGBA'
+          assert all(check.getpixel(x)[3]==0 for x in [(0,0),(74,0),(0,45),(74,45)])
+          name='wizard_maingroups_nav_enabled_JP.png.slot';(out/name).write_bytes(b);im.save(out/'nav-preview.png')
+          live=bytearray(d);ranges=[]
+          for x in json.loads((root/'prior61/result.json').read_text())['ranges']:
+              a=x['offset'];n=x['length'];p=pathlib.Path(x['path']).name+'.slot';r=(root/'prior61'/p).read_bytes();assert len(r)==n;live[a:a+n]=r;ranges.append((a,n,p))
+          main=ix[5279];a=main['off']+4;n=main['size'];live[a:a+n]=(root/'prior75/main-native.png.slot').read_bytes();ranges.append((a,n,'MIB1_WizardRing.png.slot'))
+          assert sha(live)=='320631c09b5bbc68d1f4909cde9823e028e4597e3ff65bbbbed133ae619abc35'
+          assert live[o:o+len(b)]==stock
+          for a,n,p in ranges:assert o+len(b)<=a or a+n<=o
+          r82=bytes(live);live[o:o+len(b)]=b
+          assert live[:o]==r82[:o] and live[o+len(b):]==r82[o+len(b):]
+          # Only the actual native image changes; no texture references, materials or layout.
+          assert live[ix[5492]['off']:ix[5492]['off']+ix[5492]['size']+4]==d[ix[5492]['off']:ix[5492]['off']+ix[5492]['size']+4]
+          reverse=bytearray(live);reverse[o:o+len(b)]=stock;assert reverse==r82
+          for a,n,p in ranges:reverse[a:a+n]=d[a:a+n]
+          assert reverse==d
+          report=dict(path=e['path'],index=5030,offset=o,length=len(b),stock_sha256=sha(stock),new_sha256=sha(b),dimensions=list(im.size),candidate_sha256=sha(live),stock_restore_exact=True,scope='host proof; original JP slot must be backed up or retained before install; no runtime claim')
+          (out/'nav-proof.json').write_text(json.dumps(report,indent=2)); print('R83_NATIVE_NAV_ALPHA_OK',json.dumps(report))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nas723-r83-nav-alpha
+          path: report/
+          retention-days: 14
+          if-no-files-found: error
