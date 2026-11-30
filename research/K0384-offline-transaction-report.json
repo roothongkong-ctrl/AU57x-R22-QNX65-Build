@@ -1,0 +1,72 @@
+{
+  "stock_sha256": "ff56fcb45e68bbbfe1889f0b4244d80fcbdf6ed41948a0e3ed1672ef24cd5e02",
+  "patched_decoded_sha256": "29c83f9ace0b09a4c7125ff8babbc5d27ce7737d6ecb03e342a6b84d52403dd6",
+  "candidate_image_sha256": "c4fe2f5c23f1d008144267a424b88a1b6240c09b377017bce15843b25faf26fc",
+  "checks": [
+    {
+      "case": "normal",
+      "result": "pass"
+    },
+    {
+      "case": "fail:staging",
+      "result": "pass"
+    },
+    {
+      "case": "fail:backup.jxe",
+      "result": "pass"
+    },
+    {
+      "case": "fail:image.png",
+      "result": "pass"
+    },
+    {
+      "case": "fail:current.jxe",
+      "result": "pass"
+    },
+    {
+      "case": "wrong_stock",
+      "result": "pass"
+    },
+    {
+      "case": "existing_image",
+      "result": "pass"
+    },
+    {
+      "case": "existing_backup",
+      "result": "pass"
+    },
+    {
+      "case": "bad_png",
+      "result": "pass"
+    },
+    {
+      "case": "wrong_size",
+      "result": "pass"
+    },
+    {
+      "case": "tampered_backup",
+      "result": "pass"
+    },
+    {
+      "case": "tampered_current",
+      "result": "pass"
+    },
+    {
+      "case": "tampered_image",
+      "result": "pass"
+    },
+    {
+      "case": "reinstall",
+      "result": "pass"
+    }
+  ],
+  "passed": 14,
+  "scope": "Actual retained decoded JXE tested in temporary directories locally with up to 20 worker threads. Python exception rollback only; no power-loss guarantee. No QNX runtime, no physical vehicle, no installable archive, no production changes.",
+  "blockers": [
+    "Native J9 renderer execution and QNX filesystem compression/mount behavior",
+    "Target-specific SD installation and recovery",
+    "NAS v3.752 source not available"
+  ],
+  "runtime_verified": false,
+  "release_allowed": false
+}
