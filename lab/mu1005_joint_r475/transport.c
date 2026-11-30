@@ -1,4 +1,5 @@
 /* GPL-3.0-only. Disposable guest loopback transport. NOT a production Bluetooth owner. */
+#include <fcntl.h>
 #include <sys/socket.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -18,7 +19,7 @@ static int lab_open(const char *path,int flags){
     connect(f,(struct sockaddr*)&a,sizeof a)<0){int e=errno;close(f);errno=e;return -1;}
  return f;
 }
-#define open lab_open
+#define open(path, flags) lab_open((path), (flags))
 #include "fixed.c"
 #undef open
 static int observe_init(struct ipod_transport_v2 *s,const char *base,const char *opts){

@@ -58,7 +58,7 @@
   ],
   "first_connection": "manual",
   "history_preserved": true,
-  "latest_review": "R475 integrate original driver and independent simulated phone through actual project bridge, keep physical MFi absent and fail closed",
+  "latest_review": "R476 fix actual R475 compile error; same three-way test, no standalone rerun",
   "next_action": "Read joint markers: bridge connection, original transport init, both directional original callback bytes and phone protocol. If original init remains blocked by absent hardware, do not pretend full integrated success or keep rerunning identical guest.",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
@@ -332,6 +332,17 @@
   "joint_lab": {
     "status": "R475_SUBMITTED",
     "scope": "single QNX guest original pinned mm-ipod and ACP/driver, corrected diagnostic Type-3 stream adapter, actual project RFCOMM queue, unchanged independent phone; no synthetic MFi in original driver route",
-    "expectation": "First broken boundary is measured, not assume start; no production authorization or installation"
+    "expectation": "First broken boundary is measured, not assume start; no production authorization or installation",
+    "r475": {
+      "run": 46478759880,
+      "job": 142059997796,
+      "status": "COMPILE_FAILED_LAB_OPEN_HEADER_PROTOTYPE_COLLISION",
+      "runtime": "NOT_RUN",
+      "original_and_phone_inputs": "PASS"
+    },
+    "r476": {
+      "status": "SUBMITTED",
+      "scope": "include real open prototype before local fixed-source macro; use function-like macro only for diagnostic calls, no change to OEM or auth"
+    }
   }
 }
