@@ -1,0 +1,97 @@
+name: K0384 genuine SH7785 emulator boot feasibility (NO INSTALL)
+on:
+  push:
+    branches: [research/firmware-skin-fingerprints]
+    paths: [.github/workflows/k0384-sh7785-boot-probe.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build-emulator:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Build closer SH7785 SoC emulator at pinned revision
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential ninja-build pkg-config libglib2.0-dev libpixman-1-dev libfdt-dev python3-venv
+          git init source
+          git -C source remote add origin https://github.com/kmehltretter82/qemu-superh.git
+          git -C source fetch --depth=1 origin d0ba8689e5b9431e64e6892f89ae91873833dfb3
+          git -C source checkout --detach FETCH_HEAD
+          mkdir -p evidence
+          git -C source rev-parse HEAD > evidence/revision.txt
+          cd source
+          ./configure --target-list=sh4-softmmu --disable-docs --disable-werror
+          make -j"$(nproc)"
+          ./build/qemu-system-sh4 -machine help | tee ../evidence/machines.txt
+          ./build/qemu-system-sh4 -cpu help | tee ../evidence/cpus.txt
+          grep -F sh7785lcr ../evidence/machines.txt
+          cp build/qemu-system-sh4 ../evidence/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: k0384-sh7785-emulator
+          path: evidence/
+          retention-days: 7
+  stock-boot-probe:
+    needs: build-emulator
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      K0384_ARCHIVE_PASSWORD: ${{ secrets.K0384_ARCHIVE_PASSWORD }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: k0384-sh7785-emulator
+          path: emulator
+      - name: Reuse retained exact stock boot image
+        run: |
+          set -euo pipefail
+          mkdir -p input evidence
+          if [ -z "$K0384_ARCHIVE_PASSWORD" ]; then
+            echo 'BLOCKED: existing encrypted firmware archive requires repository secret K0384_ARCHIVE_PASSWORD; no original boot test performed' | tee evidence/blocker.txt
+            exit 1
+          fi
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq unrar libglib2.0-0t64 libpixman-1-0 libfdt1
+          gh run download 46358088503 --repo "$GITHUB_REPOSITORY" --name Audi-K0384-original --dir input
+          unrar e -idq -p"$K0384_ARCHIVE_PASSWORD" input/K0384.rar '3GPCN384AU3G/MU9498/ifs-root/41/default/ifs-root.ifs' input/
+          echo '28cc4dc7cf0f4edbc7887911907d33d9bd90d6b64370b9d8e8c397e79a819042  input/ifs-root.ifs' | sha256sum -c -
+      - name: Attempt actual original QNX startup on evaluation board
+        run: |
+          set -euo pipefail
+          chmod +x emulator/qemu-system-sh4
+          python3 - <<'PY'
+          import struct,pathlib
+          d=pathlib.Path("input/ifs-root.ifs").read_bytes()
+          sig,version,flags1,flags2,hs,machine,entry,bias,image,ram,ram_size,ss,stored,ip,isz=struct.unpack_from("<IHBBHH9I",d)
+          assert sig==0xff7eeb and machine==42 and stored==len(d)
+          assert entry==0x88013d80 and image==0x08010000
+          # ELF carrier only: preserve exact stock IFS bytes. The QEMU board
+          # handles ELF loading, but this evaluation board is not Audi's board.
+          ident=b"\x7fELF"+bytes([1,1,1,0])+bytes(8)
+          hdr=struct.pack("<16sHHIIIIIHHHHHH",ident,2,42,1,entry,52,0,0,52,32,1,0,0,0)
+          ph=struct.pack("<8I",1,4096,image+bias,image,len(d),len(d),7,4096)
+          pathlib.Path("input/stock-carrier.elf").write_bytes((hdr+ph).ljust(4096,b"\0")+d)
+          print(f"stock entry={entry:#x}, image={image:#x}, declared ram={ram_size}, imagefs={isz}")
+          PY
+          set +e
+          timeout 60 emulator/qemu-system-sh4 -M sh7785lcr -m 512 -display none -monitor none -serial stdio -serial null -kernel input/stock-carrier.elf -no-reboot -d guest_errors,unimp -D evidence/qemu-debug.log >evidence/serial.log 2>&1
+          rc=$?
+          set -e
+          printf '%s\n' "$rc" > evidence/qemu-exit.txt
+          head -c 16384 evidence/serial.log
+          # Do not treat timeout, emulator launch, or generic serial text as boot success.
+          echo 'Experimental boot attempt only; native kernel/HMI startup and wallpaper rendering not established' | tee evidence/result.txt
+          exit 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: k0384-stock-boot-probe-logs
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 7
