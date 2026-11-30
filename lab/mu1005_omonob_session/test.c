@@ -27,6 +27,23 @@ int main(void){
  assert(cp_omonob_session_init(&o,&s,pk,63)==CP_BAD_ARGS);
  char bad[65];memcpy(bad,pk,64);bad[4]='Z';bad[64]=0;
  assert(cp_omonob_session_init(&o,&s,bad,64)==CP_BAD_ARGS);
+ /* R448 observed RAM receiver listening on 15000, not 5000.
+  * Assert the transmitted 4301 port field is exactly 15000. */
+ s.airplay_port=15000;
+ assert(cp_omonob_session_init(&o,&s,pk,65)==CP_OK);
+ assert(cp_encode_start_4301(&o.value,buf,sizeof buf,&n)==CP_OK);
+ found=0;
+ for(off=6;off<n;){
+  unsigned len=rd16(buf+off),id=rd16(buf+off+2);
+  assert(len>=4&&len<=n-off);
+  if(id==2){
+   assert(len==8&&buf[off+4]==0&&buf[off+5]==0&&rd16(buf+off+6)==15000);
+   found++;
+  }
+  off+=len;
+ }
+ assert(found==1);
+ puts("R449_RAM_RECEIVER_PORT_MATCH_15000");
  s.airplay_port=7000;
  assert(cp_omonob_session_init(&o,&s,pk,65)==CP_BAD_ARGS);
  s.airplay_port=5000;s.source_version="unknown";

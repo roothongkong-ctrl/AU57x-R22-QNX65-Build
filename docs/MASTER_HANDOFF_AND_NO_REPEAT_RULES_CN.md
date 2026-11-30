@@ -2,10 +2,14 @@
 
 更新：2026-11-30 16:09（用户当地时间）
 研发分支：`mu1005-si-cprx-real-review`
-最新交接：**R448（临时 RAM 路径启动及退出）**
+最新交接：**R449（临时接收器与控制库端口统一）**
 状态：**研发中 / NO INSTALL / 无线首连未验收**
 
-## 新对话先读：R448 接续卡（覆盖下方历史任务及旧进度）
+## 新对话先读：R449 接续卡（覆盖下方历史任务及旧进度）
+
+- R448 run46437399411/job141912955946 SUCCESS，实际日志 R448_RAM_ONLY_SPAWN_NO_TRANSPORT_SHIM、AirPlay servers started、监听 TCP15000、R448_RAM_RECEIVER_ALIVE_NO_PHONE_NO_MFI、R448_RAM_KEY_FILE_CREATED、R448_RAM_CHILD_REAPED raw=15。artifact15387503058，4064字节；仅隔离QNX guest，外层runner rc1，网络多播组errno249未通过；真实监听及退出日志成立，不代表实体网络或MFi。采用原版maps provider、不加载transport shim、不启动视频。真实车机副作用及退出恢复未验证。
+- R449 发现实际集成差异：R445/R447 控制库仅接受5000，R448 临时receiver监听15000。仅修改现有cp_omonob_session_init，兼容两个已观察端口，仍需真实owner提供live port；保留拒绝其他端口，增加现有编码器实际4301端口参数15000字节验证。复用R447 QNX ARM编译流程；CI待结果。不是重写协议或重复R448接收器启动。尚无实际原厂蓝牙owner与MFi硬件授权，不能称已打通首连；6项不减少。不能提供实车安装包或启用不兼容libbtwcp。完成端口修正后停止重复外围测试，重点在获得实际OEM运行接口或同型号台架。
+
 
 - 用户希望像壁纸项目一样最小试运行，自己停车实测；不要求云端真实手机成功。R448 新路径区别于R442/443：上游原 launcher 实际字符串固定 /mnt/app/carplaymaps 两库和 /dev/shmem/wcp_receiver；libv75-transport 涉及USB优先探测，因此不直接用到车辆。保留相同原始receiver及maps SHA，QNX guest只复制到专用 /ramdisk/r448-test，独立配对目录/端口15000、原版maps LD_PRELOAD、不加载 transport shim、不启动视频、不接蓝牙；8秒后仅SIGTERM并回收本次直接子进程。验证实际RAM路径、配对文件、AirPlay启动、退出，禁止在车上执行此probe。若成功可作为最小临时receiver路径证据，不代表MFi、原厂蓝牙或车辆接通，不发布车辆安装包。R448 CI待结果；固定6项不减，前两项原厂owner仍阻塞。此专项只为避免持久目录写入，不重复原版固定路径启动试验，不修改已有原始二进制。
 

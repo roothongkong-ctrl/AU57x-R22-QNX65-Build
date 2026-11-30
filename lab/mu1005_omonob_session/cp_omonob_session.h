@@ -13,7 +13,8 @@ struct cp_omonob_session {
  * independently prove that they belong to the current receiver/session.
  * Read pk.txt from that receiver only; never substitute a fixture key.
  * Storage must not be copied or moved while value.public_key is in use.
- * The port/version contract is for the pinned receiver only. */
+ * Only the pinned receiver's observed 5000 and RAM-trial 15000 port
+ * variants are accepted; the caller must supply the live port. */
 int cp_omonob_session_init(struct cp_omonob_session *out,
  const struct cp_session *live,const char *pk,size_t pk_len);
 #endif

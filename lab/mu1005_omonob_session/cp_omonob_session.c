@@ -8,8 +8,9 @@ int cp_omonob_session_init(struct cp_omonob_session *out,
  const struct cp_session *live,const char *pk,size_t n){
  size_t i;char key[65];struct cp_session current;
  if(!out||!live||!pk||live==&out->value)return CP_BAD_ARGS;
- /* Require the actual receiver contract verified in R442/R443. */
- if(live->airplay_port!=5000||!live->source_version||
+ /* Keep the original 5000 path and the observed isolated R448 15000 path.
+  * Caller must prove the actual live port; neither constant implies readiness. */
+ if((live->airplay_port!=5000&&live->airplay_port!=15000)||!live->source_version||
     strcmp(live->source_version,"320.17")||
     !live->device_identifier||!live->device_identifier[0]||
     !live->wifi.ssid||!live->wifi.ssid[0]||!live->wifi.passphrase||
