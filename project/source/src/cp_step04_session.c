@@ -5,6 +5,12 @@
 #include "cp_step04_session.h"
 #include "cp_event.h"
 #include <string.h>
+#ifdef CP_FIRST_CONNECT_LOG
+#include <stdio.h>
+#define FC_S4(s,ev,rc) ((void)fprintf(stderr,"FC S4 %s epoch=%lu gen=%lu ms=%llu rc=%d\n",ev,(unsigned long)(s)->epoch,(unsigned long)(s)->link.generation,(unsigned long long)(s)->now,(int)(rc)))
+#else
+#define FC_S4(s,ev,rc) ((void)0)
+#endif
 static int link_live(void *opaque,uint32_t epoch,uint32_t gen){
  struct cp_step04_session *s=opaque;
  return s&&s->epoch==epoch&&s->link.generation==gen&&
@@ -61,14 +67,18 @@ static int link_control(void *opaque,const uint8_t *frame,size_t n){
    struct cp_stock_owner proof=s->pending_stock_owner;
    s->pending_stock_library=NULL;
    memset(&s->pending_stock_owner,0,sizeof s->pending_stock_owner);
-   if(cp_stock_mfi_bind(s->stock,lib,&proof,s->epoch,s->link.generation)!=CP_STOCK_OK)
-    return -1;
+   int br=cp_stock_mfi_bind(s->stock,lib,&proof,s->epoch,s->link.generation);
+   FC_S4(s,"STOCK_MFI_BIND_RESULT",br);
+   if(br!=CP_STOCK_OK)return -1;
   }
   if(cp_auth_init(&s->auth,s->stock,&s->auth_owner,
                   s->epoch,s->link.generation)!=CP_AUTH_OK)return -1;
   s->auth_ready=1;
  }
+ enum cp_auth_stage prior=s->auth.stage;
  int r=cp_auth_receive(&s->auth,frame,n);
+ if(prior!=s->auth.stage||r<0)FC_S4(s,"MFI_STAGE",s->auth.stage);
+ if(r<0)FC_S4(s,"MFI_ERROR",r);
  if(r==CP_AUTH_UNRELATED){
   if(s->identity&&n>=6&&frame[0]==0x40&&frame[1]==0x40){
    unsigned id=(unsigned)frame[4]*256u+frame[5];
@@ -93,6 +103,7 @@ static int link_control(void *opaque,const uint8_t *frame,size_t n){
      * A request contains no response configuration of its own. */
     if(event.type==CP_EVENT_WIFI_REQUEST){
      if(!cp_s4_authenticated(s))return 0;
+     FC_S4(s,"PHONE_WIFI_REQUEST_5702",0);
      s->wifi_request_pending=1;
      wr=cp_s4_wireless_pump(s);
      return wr==CP_WL_BAD_FRAME?-1:0;
@@ -108,6 +119,7 @@ static int link_control(void *opaque,const uint8_t *frame,size_t n){
      if(parsed<0)return -1;
      s->wireless.wireless_available=parsed==1?state:-1;
      s->wireless.availability_seen=parsed==1&&state==1;
+     FC_S4(s,"PHONE_AVAILABILITY_4300",state);
      (void)cp_s4_wireless_pump(s);
      return 0;
     }
@@ -140,10 +152,14 @@ static int link_acked(void *opaque,uint32_t token){
   * token space; their ACK must never be mistaken for an AA01/AA03 ACK. */
  if(s->wireless_pending&&token==s->wireless_token){
   if(!cp_s4_authenticated(s))return -1;
+  FC_S4(s,"WIRELESS_CONTROL_ACK",0);
   s->wireless_pending=0;s->wireless_token=0;return 0;
  }
  s->ack_in_progress=1;s->acked_token=token;
+ enum cp_auth_stage prior=s->auth.stage;
  int r=cp_auth_tx_confirm(&s->auth,token);
+ if(prior!=s->auth.stage)FC_S4(s,"MFI_STAGE",s->auth.stage);
+ if(r<0)FC_S4(s,"MFI_ACK_ERROR",r);
  s->ack_in_progress=0;s->acked_token=0;
  return r==CP_AUTH_OK?0:-1;
 }
@@ -174,7 +190,10 @@ int cp_s4_prepare_stock_mfi(struct cp_step04_session *s,void *lib,const struct c
 int cp_s4_accept_rf(struct cp_step04_session *s,const AuRfWire *w,uint64_t now){
  if(!s||!w)return CP_LK_BAD;
  s->now=now;
+ enum cp_lk_phase prior=s->link.phase;
  int r=cp_lk_accept_rf(&s->link,w,s->epoch,&s->link_owner,now);
+ if(prior!=s->link.phase)FC_S4(s,"IAP2_LINK_PHASE",s->link.phase);
+ if(r<0&&r!=CP_LK_BACKPRESSURE&&r!=CP_LK_STALE)FC_S4(s,"IAP2_LINK_ERROR",r);
  if(r!=CP_LK_OK&&r!=CP_LK_BACKPRESSURE&&r!=CP_LK_STALE){
   cp_s4_revoke(s);
  }
@@ -263,6 +282,7 @@ int cp_s4_wireless_send(void *ctx,const uint8_t *frame,size_t len){
  token=0x80000000u|(++s->wireless_seq);
  if(cp_lk_queue_control(&s->link,frame,len,token,s->now)!=CP_LK_OK)return -1;
  s->wireless_token=token;s->wireless_pending=1;
+ if(len>=6)FC_S4(s,"WIRELESS_CONTROL_QUEUED_ID",(unsigned)frame[4]*256u+frame[5]);
  return 0;
 }
 void cp_s4_revoke(struct cp_step04_session *s){

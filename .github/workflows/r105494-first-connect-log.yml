@@ -1,0 +1,31 @@
+name: R494 first connect diagnostic log review (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105494-first-connect-log.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host-log:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile opt-in logging and verify existing control path
+        run: |
+          set -euxo pipefail
+          mkdir -p evidence
+          bash ci/host_r494_first_connect_log.sh > evidence/host.log 2>&1
+          cat evidence/host.log
+          grep -q 'FC S4 IAP2_LINK_PHASE' evidence/host.log
+          grep -q 'FC S4 MFI_STAGE' evidence/host.log
+          cc -std=c99 -O1 -Wall -Wextra -Werror -DCP_FIRST_CONNECT_LOG=1 -Iproject/source/src tests/test_wcp_autoconnect.c project/source/src/cp_wcp_autoconnect.c -o /tmp/r494bt
+          /tmp/r494bt > evidence/bt.log 2>&1
+          cat evidence/bt.log
+          grep -q 'FC BT NATIVE_OPEN_RESULT' evidence/bt.log
+          grep -q 'FC BT IAP2_LINK_READY' evidence/bt.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R494-first-connect-log-host-NO-INSTALL
+          path: evidence/

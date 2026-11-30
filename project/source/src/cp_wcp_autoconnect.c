@@ -1,6 +1,12 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "cp_wcp_autoconnect.h"
 #include <string.h>
+#ifdef CP_FIRST_CONNECT_LOG
+#include <stdio.h>
+#define FC_BT(s,ev,rc) ((void)fprintf(stderr,"FC BT %s gen=%lu ms=%llu state=%d rc=%d\n",ev,(unsigned long)(s)->generation,(unsigned long long)(s)->last_ms,(int)(s)->state,(int)(rc)))
+#else
+#define FC_BT(s,ev,rc) ((void)0)
+#endif
 
 int cp_wcp_stock_client_result(int raw,int no_request_proven){
  if(raw==2)return CP_WCP_OPEN_PENDING;
@@ -44,6 +50,7 @@ static int begin_acl(struct cp_wcp_autoconnect *s,uint32_t gen,uint64_t now){
  if(!deadline(now,CP_WCP_INITIAL_MS,&s->deadline_ms))return CP_WCP_CLOCK;
  s->generation=gen;s->last_ms=now;s->state=CP_WCP_DELAY;
  s->attempts=0;s->requested=0;
+ FC_BT(s,"PAIRED_ACL_ADMITTED",0);
  return CP_WCP_OK;
 }
 int cp_wcp_bt_acl_up(struct cp_wcp_autoconnect *s,uint32_t gen,uint64_t now){
@@ -75,6 +82,7 @@ int cp_wcp_bt_resume_wired(struct cp_wcp_autoconnect *s,uint32_t gen,uint64_t no
     !owner(s)||!idle(s)||s->ops.paired_acl_verified(s->ops.ctx,gen)!=1)
   return CP_WCP_DENIED;
  s->last_ms=now;s->deadline_ms=until;s->attempts=0;s->state=CP_WCP_DELAY;
+ FC_BT(s,"USB_RELEASE_ADMITTED",0);
  return CP_WCP_OK;
 }
 /* Never silently forget an outstanding native open. If cancel cannot be
@@ -115,6 +123,7 @@ int cp_wcp_bt_tick(struct cp_wcp_autoconnect *s,uint32_t gen,uint64_t now){
  if(s->state==CP_WCP_RESTORE_PENDING)return CP_WCP_WAIT;
  if(s->state==CP_WCP_BLOCKED)return CP_WCP_DENIED;
  if(!admitted(s)){
+  FC_BT(s,"OWNER_OR_ACL_NOT_ADMITTED",CP_WCP_DENIED);
   (void)cp_wcp_bt_abort(s,gen,1);
   return CP_WCP_DENIED;
  }
@@ -126,6 +135,7 @@ int cp_wcp_bt_tick(struct cp_wcp_autoconnect *s,uint32_t gen,uint64_t now){
  if(linked==1){
   /* A real BlueSDK connected result proves only transport; the existing
    * R44 iAP2/MFi authentication MUST still run before 0x4301 is allowed. */
+  if(s->state!=CP_WCP_READY)FC_BT(s,"IAP2_LINK_READY",1);
   s->state=CP_WCP_READY;
   return CP_WCP_LINK_READY;
  }
@@ -160,6 +170,7 @@ int cp_wcp_bt_tick(struct cp_wcp_autoconnect *s,uint32_t gen,uint64_t now){
   s->state=CP_WCP_BLOCKED;return CP_WCP_DENIED;
  }
  peer=s->ops.phone_iap2_sdp(s->ops.ctx,gen);
+ FC_BT(s,"PHONE_SDP_RESULT",peer);
  if(!admitted(s)){
   (void)cp_wcp_bt_abort(s,gen,1);
   return CP_WCP_DENIED;
@@ -173,7 +184,9 @@ int cp_wcp_bt_tick(struct cp_wcp_autoconnect *s,uint32_t gen,uint64_t now){
   if(!deadline(now,CP_WCP_RETRY_MS,&s->deadline_ms))return CP_WCP_CLOCK;
   s->state=CP_WCP_BACKOFF;return CP_WCP_WAIT;
  }
+ FC_BT(s,"NATIVE_OPEN_CALL",0);
  rc=s->ops.stock_open_iap2(s->ops.ctx,gen);
+ FC_BT(s,"NATIVE_OPEN_RESULT",rc);
  /* A late revocation must not discard an accepted or unknown request.
   * Invalid normalized results are uncertain, never proof of no request. */
  if(rc!=CP_WCP_OPEN_PENDING&&rc!=CP_WCP_OPEN_BUSY&&rc!=CP_WCP_OPEN_REJECTED&&rc!=CP_WCP_OPEN_UNCERTAIN)
