@@ -1,0 +1,2 @@
+# R506 targeted QNX link fix
+R505 run46507573311 job142161859434 passed compilation after the targeted SDK attribute warning adjustment; link failed on only memcpy, strlen, memmove. R506 adds explicit -lc after the two C++ source objects, consistent with the existing QNX ARM shared-library builds. Retains --no-undefined and ABI checks. No repetition of successful host or LIVI tests. A successful link is not runtime or vehicle compatibility.
