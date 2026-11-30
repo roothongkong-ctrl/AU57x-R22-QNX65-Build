@@ -1,0 +1,218 @@
+name: NAS 3.723 R58 remaining RGB and connect icon proof (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/nas723-icon-delta-r58.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        image: [app70]
+        task: [icons]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMAGE: ${{ matrix.image }}
+      TASK: ${{ matrix.task }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 86baa108ec490e0863f49bf15eb7a8b95cbb311d
+          sparse-checkout: tools
+          persist-credentials: false
+      - name: Reuse retained firmware artifact
+        run: |
+          mkdir -p firmware report
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          test -s firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          7z t firmware/*.7z > /dev/null
+      - name: Prepare previously used read-only extraction tools
+        run: |
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv /tmp/extract-venv
+          /tmp/extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+          git clone --depth 1 https://github.com/tfourj/MIB2-Patcher.git jxe-tools
+      - name: Extract the selected stock image in runner temporary storage
+        run: |
+          set -euo pipefail
+          src=firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          if [ "$IMAGE" = app70 ]; then
+            python3 tools/mu1005_extract_app70.py "$src" "$RUNNER_TEMP/app70/app.img"
+            /tmp/extract-venv/bin/python extractor/tools/extract_firmware.py --source "$RUNNER_TEMP/app70/app.img" --output "$RUNNER_TEMP/hmi-tree" --variant 70 --qnxmount-root "$PWD/qnxmount" >/dev/null
+          else
+            /tmp/extract-venv/bin/python tools/mu1005_extract_stage2.py "$src" "$RUNNER_TEMP/hmi-tree" --toolkit extractor --qnxmount qnxmount --report "$RUNNER_TEMP/stage2-summary.json"
+          fi
+      - name: Run independent scoped proof
+        run: |
+          set -euo pipefail
+          git init upstream
+          git -C upstream remote add origin https://github.com/Toprr/audi-a6-a7-c7-mib2-high-diy-info-database-carplay-cockpit-overlay-vehicle-data-3d-car-model-kzb-mods.git
+          git -C upstream fetch --depth 1 origin 9585ea88907411958a58ebb01e89b3c452abc73c
+          git -C upstream checkout --detach FETCH_HEAD
+          KZB=$(find "$RUNNER_TEMP/hmi-tree/filesystems" -name content.kzb -type f -print -quit)
+          test -s "$KZB"
+          export KZB
+          python3 upstream/tools/kzb/kzb_dir.py "$KZB" "$RUNNER_TEMP/kzb-dir.json"
+          python3 -m venv "$RUNNER_TEMP/icon-venv"
+          "$RUNNER_TEMP/icon-venv/bin/pip" -q install pillow cairosvg
+          "$RUNNER_TEMP/icon-venv/bin/python" - <<'PY'
+          import os,pathlib,json,struct,zlib,io,hashlib,re,collections
+          from PIL import Image
+          import cairosvg
+          p=pathlib.Path(os.environ['KZB']); original=p.read_bytes()
+          directory=json.loads(pathlib.Path(os.environ['RUNNER_TEMP'],'kzb-dir.json').read_text())
+          entries=directory['files']; ordered=sorted(entries,key=lambda e:e['off'])
+          assert all(a['off']+a['size']<=b['off'] for a,b in zip(ordered,ordered[1:]))
+          assert directory['dir_end']<=ordered[0]['off']
+          assert hashlib.sha256(original).hexdigest()=='c5206df5814e48e5f521203ac18cc72ed136afaa06f7fef8f285e64a42a2111e'
+          task=os.environ['TASK']
+          next_offset={a['off']:b['off'] for a,b in zip(ordered,ordered[1:])}
+          next_offset[ordered[-1]['off']]=len(original)
+          def entry_bytes(e):
+              # Upstream stage1b: resource size excludes the four-byte prefix.
+              off=e['off']; end=off+4+e['size']
+              assert end<=next_offset[off], (e['path'],end,next_offset[off])
+              return original[off:end]
+          sig=b'\x89PNG\r\n\x1a\n'
+          def png_end(b):
+              assert b[:8]==sig
+              p=8
+              while p+12<=len(b):
+                  n=struct.unpack_from('>I',b,p)[0]; end=p+n+12
+                  assert end<=len(b)
+                  typ=b[p+4:p+8]
+                  assert zlib.crc32(b[p+4:end-4])&0xffffffff==struct.unpack_from('>I',b,end-4)[0]
+                  if typ==b'IEND':
+                      assert n==0
+                      return end
+                  p=end
+              raise ValueError('missing IEND')
+          def chunk(kind,payload):
+              return struct.pack('>I',len(payload))+kind+payload+struct.pack('>I',zlib.crc32(kind+payload)&0xffffffff)
+          def image_info(e):
+              raw=entry_bytes(e)
+              if raw[4:12]!=sig:return None
+              end=png_end(raw[4:])
+              im=Image.open(io.BytesIO(raw[4:4+end]));im.load()
+              return {'path':e['path'],'offset':e['off'],'size':e['size'],'png_bytes':end,'trailing_bytes':len(raw)-4-end,'tail_hex':raw[4+end:4+end+32].hex(),'dimensions':im.size,'mode':im.mode}
+          report={'task':task,'source_sha256':hashlib.sha256(original).hexdigest(),'entry_count':len(entries)}
+          pathlib.Path('report/result.json').write_text(json.dumps(report,indent=2))
+          if task=='icons':
+              designs={
+              'car':'<path d="M8 22l5-10h22l5 10v13H8z M8 22h32 M12 28h6m12 0h6 M11 35v5m26-5v5"/>',
+              'media':'<path d="M19 33V10l19-4v23 M19 18l19-4"/><ellipse cx="13" cy="35" rx="6" ry="4"/><ellipse cx="32" cy="31" rx="6" ry="4"/>',
+              'nav':'<path d="M24 5L42 42 24 32 6 42z M24 32V13"/>',
+              'tel':'<path d="M12 6l9 8-5 7c3 5 6 8 11 11l7-5 8 9-5 6C23 44 4 25 6 11z"/>',
+              'tone':'<path d="M7 19h8l11-9v28l-11-9H7z M32 17q8 7 0 14m5-20q13 13 0 26"/>',
+              'tuner':'<rect x="7" y="17" width="34" height="24" rx="4"/><path d="M10 17L35 6 M13 25h15m-15 6h15m-15 5h15"/><circle cx="34" cy="32" r="3.5"/>',
+              'assistance':'<path d="M24 5l16 7v12c0 8-7 15-16 19C15 39 8 32 8 24V12z M24 16v15m-7-7h14"/>',
+              'smartphone':'<rect x="14" y="5" width="20" height="38" rx="4"/><path d="M20 10h8m-5 28h2 M19 22l4 4 7-8"/>'}
+              targets={}
+              for k in ('car','media','nav','tel','tone','tuner'):
+                  for st in ('enabled','highlighted'):
+                      targets['d4_wizard_maingroups_'+k+'_'+st+'.png']=(k,st=='highlighted')
+              designs['online']='<circle cx="24" cy="24" r="18"/><ellipse cx="24" cy="24" rx="8" ry="18"/><path d="M6 24h36 M10 15h28 M10 33h28"/>'
+              targets={'d4_wizard_maingroups_media_enabled.png':('media',False),'d4_wizard_maingroups_nav_enabled.png':('nav',False),'MWOnline.png':('online',False),'MWOnlineHighlight.png':('online',True)}
+              changed=bytearray(original); proof=[]; failures=[]
+              for name,(kind,active) in targets.items():
+                  try:
+                      matches=[e for e in entries if '/WizardIcons/Main Wizard/' in e['path'] and '/thumbnails/' not in e['path'] and e['path'].rsplit('/',1)[-1]==name]
+                      assert len(matches)==1,(name,len(matches))
+                      e=matches[0];off=e['off'];raw=entry_bytes(e)
+                      assert raw[:4]==b'\0'*4
+                      end=png_end(raw[4:]);old=raw[4:4+end];tail=raw[4+end:]
+                      assert old[24:26] in (b'\x08\x06',b'\x08\x02')
+                      im=Image.open(io.BytesIO(old));im.load();assert im.mode in ('RGB','RGBA')
+                      box=im.convert('RGBA').getchannel('A').getbbox();assert box
+                      # RGB slots cannot gain alpha without changing native format.
+                      # Preserve any PNG transparency key and record original corners for review.
+                      corners=[im.getpixel(q) for q in [(0,0),(im.width-1,0),(0,im.height-1),(im.width-1,im.height-1)]]
+                      transparency=im.info.get('transparency')
+                      if im.mode=='RGB':
+                          # Proof only, not approval of a visible rectangular background.
+                          bg=transparency if isinstance(transparency,tuple) else corners[0]
+                      else: bg=(0,0,0,0)
+                      color='#E7AA45' if active else '#F5F5F5'
+                      svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><g fill="none" stroke="'+color+'" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">'+designs[kind]+'</g></svg>'
+                      icon=Image.open(io.BytesIO(cairosvg.svg2png(bytestring=svg.encode(),output_width=192,output_height=192))).convert('RGBA')
+                      icon=icon.crop(icon.getchannel('A').getbbox());icon.thumbnail((box[2]-box[0],box[3]-box[1]),Image.Resampling.LANCZOS)
+                      canvas=Image.new(im.mode,im.size,bg)
+                      xy=(box[0]+(box[2]-box[0]-icon.width)//2,box[3]-icon.height)
+                      if im.mode=='RGB': canvas.paste(icon,xy,icon.getchannel('A'))
+                      else: canvas.paste(icon,xy)
+                      b=io.BytesIO();opts={'transparency':transparency} if im.mode=='RGB' and transparency is not None else {}
+                      canvas.save(b,format='PNG',optimize=True,**opts);new=b.getvalue()
+                      assert new[16:29]==old[16:29]
+                      delta=len(old)-len(new);assert delta>=20,delta
+                      padded=new[:-12]+chunk(b'tEXt',b'Comment\0'+b' '*(delta-20))+new[-12:]
+                      assert png_end(padded)==len(old)
+                      check=Image.open(io.BytesIO(padded));check.load();assert check.tobytes()==canvas.tobytes() and check.info.get('transparency')==transparency
+                      changed[off+4:off+4+end]=padded
+                      assert changed[off+4+end:off+len(raw)]==tail
+                      proof.append({'path':e['path'],'offset':off+4,'length':end,'tail_bytes':len(tail),'mode':im.mode,'dimensions':im.size,'corners':corners,'transparency':transparency,'review_required':True})
+                      canvas.save('report/'+name)
+                  except Exception as ex:failures.append({'name':name,'error':repr(ex),'line':__import__('traceback').extract_tb(ex.__traceback__)[-1].lineno})
+              last=0
+              for x in sorted(proof,key=lambda x:x['offset']):
+                  assert changed[last:x['offset']]==original[last:x['offset']]
+                  last=x['offset']+x['length']
+              assert changed[last:]==original[last:] and len(changed)==len(original)
+              report.update(proof=proof,failures=failures,connect_candidates=[e['path'] for e in entries if re.search(r'online|connect|audi.?connect',e['path'],re.I) and '/thumbnails/' not in e['path'] and e['path'].lower().endswith('.png')])
+              print('R58_ICON_PROOF',len(proof),'failures',len(failures))
+              pathlib.Path('report/result.json').write_text(json.dumps(report,indent=2))
+              assert not failures
+          elif task=='drive':
+              target=[e for e in entries if re.search(r'charisma|drive.?select|car.?menu|background',e['path'],re.I) and '/thumbnails/' not in e['path']]
+              report['images']=[]; report['image_errors']=[]
+              for e in target:
+                  if not e['path'].lower().endswith('.png'): continue
+                  try:
+                      x=image_info(e)
+                      if x: report['images'].append(x)
+                  except Exception as ex: report['image_errors'].append({'path':e['path'],'error':repr(ex)})
+              report['scene_material_texture_candidates']=[{k:e[k] for k in ('path','off','size','type')} for e in target if e['path'].startswith(('/Scenes/','/Materials/','/Textures/'))]
+              print('R58_DRIVE_CANDIDATES',len(report['images']),len(report['scene_material_texture_candidates']))
+              # Candidate discovery only: do not replace selector, warning or vehicle model assets.
+          else:
+              # Validate byte-exact round-trip on a disposable in-memory copy only.
+              # This is not a QNX transaction or a proposed vehicle install.
+              target=next(e for e in entries if e['path'].endswith('/d4_wizard_maingroups_car_enabled.png') and '/thumbnails/' not in e['path'])
+              raw=entry_bytes(target)
+              end=png_end(raw[4:]);off=target['off']+4
+              old=bytes(raw[4:4+end]);candidate=bytearray(original)
+              # No invalid PNG written: simulate replacing a verified equal-sized entry with itself.
+              candidate[off:off+end]=old
+              assert bytes(candidate)==original
+              # Test restore manifest rejection for wrong base and changed byte, independent of installer.
+              digest=hashlib.sha256(original).digest()
+              wrong=bytearray(original);wrong[off]^=1
+              assert hashlib.sha256(wrong).digest()!=digest
+              wrong[off:off+end]=old
+              assert hashlib.sha256(wrong).digest()==digest and wrong==original
+              report['host_roundtrip']=True
+              report['upstream_install_doc_present']=pathlib.Path('upstream/docs/06-swdl-installer.md').is_file()
+              report['blocker']='Existing wallpaper transaction does not cover KZB; design target-specific backup, storage and rollback before install.'
+              print('R58_HOST_RESTORE_BYTE_PROOF_ONLY')
+          pathlib.Path('report/result.json').write_text(json.dumps(report,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nas723-r58-${{ matrix.task }}
+          path: report/
+          if-no-files-found: error
+          retention-days: 14
