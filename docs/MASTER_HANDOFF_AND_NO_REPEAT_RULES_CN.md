@@ -6,6 +6,8 @@
 状态：**SOURCE REVIEW ONLY / NO INSTALL / NOT VEHICLE VERIFIED**
 
 ## 最新接续快照（2026-11-30，覆盖旧版下一任务）
+- R423 run46374383187 三项SUCCESS（job141698355382 原厂、141698355882 Congo、141698355936 LuKa）；已读实际日志。原厂stage1 startup.sh:83/display-starter.sh:21引用i2c-tegra2，stage2 medialauncher.json:148引用check_auth_chip，usblauncher_otg.lua:318/320原厂mm-ipod使用/dev/i2c8；配置存在不是运行授权。Congo wcp-boot.sh:67/68等设备节点、:78启动无线服务；已有R395/419 supervisor覆盖该基本条件，无需重复实现。进一步阅读LuKa固定20c94f51 hook/wireless/build_pairing.py（私有receiver pairing SDK归档）与IAP2_DAEMON.md：mfi_stock.c原厂API适配用于receiver pairing，不能把它误认为蓝牙iAP2 daemon已直接接通该API；后者仍用独立真实硬件adapter且上游明确未验证物理操作。三个路线不是三个已接通的实现，不能混用两阶段认证。当前原厂固件静态证据已收敛，停止重复提取、重复接口扫描或无硬件QEMU；首连仍需原厂运行时owner/真实MFi/手机会话及可恢复验收。R417只读报告如已存在优先复用；无报告及实体硬件访问时不能宣称接通。未改运行源码、未开新CI。NO INSTALL。
+
 - R422 run46373562504/job141695748111 SUCCESS，artifact15355343315。原厂app70/stage1/stage2实际扫描6483/91/423文件、零读取错误；原厂libairplay指纹完全匹配，发现check_auth_chip.sh及auth_chip_diagnostic、stage1 i2c-tegra2/i2cioc和startup.sh、stage2 medialauncher及usblauncher配置。4处设备路径引用（文件计数），6处driver引用含元数据，不能当实际驱动加载或独占证明。R423 新三路独立CI并行：原厂启动引用/参数/顺序仅提取boot及system（不重扫app70）；Congo固定原版shell启动契约；LuKa固定源码实际provider构建引用。仅导出固定关键词/位置和参数摘要，无原厂二进制、认证调用或模拟芯片。等待真实CI结果；最多20并发，避免无意义重复。NO INSTALL。
 
 - R422 用户确认原厂无线连接已经测试成功，不再重复基础Wi-Fi/蓝牙；用户不处理认证芯片，使用现有云端固件。实际新CI：复用45923122041原始固件归档（artifact15166526723已核实未过期）及既有app70/stage1/stage2提取工具，单次提取后3路并行静态核查原厂认证驱动启动脚本、设备路径及既有libairplay指纹，不运行原厂程序、不导出原厂二进制或完整脚本文本，不重复QEMU。以报告实际结果为准，仍不能从静态文件推断实车MFi授权。保留原厂有线和仪表投屏。NO INSTALL。
