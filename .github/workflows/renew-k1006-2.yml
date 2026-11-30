@@ -1,0 +1,84 @@
+name: Renew K1006-2 research firmware
+on:
+  schedule:
+    - cron: '37 1 * * *'
+  workflow_dispatch:
+    inputs:
+      source_url:
+        description: 'Optional HTTPS direct link to the original K1006-2 7z archive (public logs/config should not contain secrets)'
+        required: false
+        type: string
+  push:
+    branches: [main]
+    paths: ['.github/workflows/renew-k1006-2.yml']
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: k1006-2-firmware-renewal
+  cancel-in-progress: false
+jobs:
+  renew:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SOURCE_URL: ${{ inputs.source_url }}
+      ARCHIVE: MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+    steps:
+      - name: Find existing firmware
+        id: check
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GH_REPO/actions/artifacts?per_page=100" > "$RUNNER_TEMP/k1006-artifacts.json"
+          jq -cs '[.[].artifacts[] | select(.expired == false)] | sort_by(.expires_at) | reverse' "$RUNNER_TEMP/k1006-artifacts.json" > "$RUNNER_TEMP/k1006-live.json"
+          expiry=$(jq -r '[.[] | select(.name == "Audi-K1006-2-original")] | first | .expires_at // empty' "$RUNNER_TEMP/k1006-live.json")
+          if [[ -z "$SOURCE_URL" && -n "$expiry" ]] && (( $(date -u -d "$expiry" +%s) > $(date -u +%s) + 172800 )); then
+            echo "renew=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "renew=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Retrieve original firmware
+        if: steps.check.outputs.renew == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p firmware
+          if [[ -n "$SOURCE_URL" ]]; then
+            curl --fail --location --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 20 --max-time 2700 --output "firmware/$ARCHIVE" -- "$SOURCE_URL"
+          else
+            jq -r '.[] | select(.name | test("k1006|mu1005"; "i")) | [.id, .workflow_run.id, .name] | @tsv' "$RUNNER_TEMP/k1006-live.json" > "$RUNNER_TEMP/k1006-candidates.tsv"
+            while IFS=$'\t' read -r id run name; do
+              [[ -n "$run" && "$run" != null ]] || continue
+              dir=$(mktemp -d)
+              if gh run download "$run" --repo "$GH_REPO" --name "$name" --dir "$dir"; then
+                match=$(find "$dir" -type f -name "$ARCHIVE" -print -quit)
+                if [[ -n "$match" ]]; then
+                  if [[ "$name" == Audi-K1006-2-original ]]; then
+                    (cd "$(dirname "$match")" && sha256sum --check K1006-2.sha256) || { rm -rf "$dir"; continue; }
+                  fi
+                  mv "$match" "firmware/$ARCHIVE"
+                  rm -rf "$dir"
+                  break
+                fi
+              fi
+              rm -rf "$dir"
+            done < "$RUNNER_TEMP/k1006-candidates.tsv"
+          fi
+          if [[ ! -s "firmware/$ARCHIVE" ]]; then
+            echo "::error::Original K1006-2 archive not found. Run this workflow with source_url set to the original HTTPS download link."
+            exit 1
+          fi
+          python3 -c 'import os; from pathlib import Path; p=Path("firmware")/os.environ["ARCHIVE"]; f=p.open("rb"); assert f.read(6)==bytes.fromhex("377abcaf271c"), "Not a 7z archive"'
+          (cd firmware && sha256sum "$ARCHIVE" > K1006-2.sha256)
+      - name: Renew for seven days
+        if: steps.check.outputs.renew == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Audi-K1006-2-original
+          path: firmware/
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
