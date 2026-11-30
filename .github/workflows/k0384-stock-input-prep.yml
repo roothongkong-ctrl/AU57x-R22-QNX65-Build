@@ -1,0 +1,51 @@
+name: K0384 independent stock boot input preparation (NO INSTALL)
+on:
+  push:
+    branches: [research/firmware-skin-fingerprints]
+    paths: [.github/workflows/k0384-stock-input-prep.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        variant: [41,51]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      K0384_ARCHIVE_PASSWORD: ${{ secrets.K0384_ARCHIVE_PASSWORD }}
+      VARIANT: ${{ matrix.variant }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: research/prepare_stock_carrier.py
+          sparse-checkout-cone-mode: false
+      - name: Prepare exact retained OEM image independently of emulator build
+        run: |
+          set -euo pipefail
+          mkdir -p evidence input
+          if [ -z "$K0384_ARCHIVE_PASSWORD" ]; then
+            echo 'BLOCKED: repository archive password secret is not configured; no stock extraction performed' | tee evidence/status.txt
+            exit 1
+          fi
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq unrar
+          gh run download 46358088503 --repo "$GITHUB_REPOSITORY" --name Audi-K0384-original --dir input
+          unrar e -idq -p"$K0384_ARCHIVE_PASSWORD" input/K0384.rar "3GPCN384AU3G/MU9498/ifs-root/$VARIANT/default/ifs-root.ifs" input/
+          python3 research/prepare_stock_carrier.py "$VARIANT" input/ifs-root.ifs input/stock.elf | tee evidence/carrier.json
+          readelf -h -l input/stock.elf | tee evidence/elf.txt
+          grep -F '0x88013d80' evidence/elf.txt
+          echo 'PASS: exact stock payload and ELF carrier verified; no QNX execution' | tee evidence/status.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: k0384-stock-input-evidence-${{ matrix.variant }}
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: warn
