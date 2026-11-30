@@ -1,0 +1,106 @@
+name: K0384 wallpaper compatibility intake (READ ONLY)
+on:
+  push:
+    branches: [firmware-k0384-import]
+    paths: ['.github/workflows/k0384-wallpaper-intake.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Reuse K0384 original cloud artifact
+        run: |
+          set -euo pipefail
+          mkdir -p firmware report
+          gh run download 46357888342 --repo "$GITHUB_REPOSITORY" --name Audi-K0384-original --dir firmware
+          (cd firmware && sha256sum -c K0384.sha256)
+          7z t firmware/K0384.rar > "$RUNNER_TEMP/archive-test.txt"
+          tail -n 6 "$RUNNER_TEMP/archive-test.txt"
+          7z l -slt firmware/K0384.rar > "$RUNNER_TEMP/k0384-list.txt"
+      - name: Identify firmware train and resource image locations
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import pathlib,os,subprocess,re,json,hashlib
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])
+          listing=(root/'k0384-list.txt').read_text(errors='replace')
+          entries=[]
+          for block in listing.split('\n\n'):
+              fields=dict(line.split(' = ',1) for line in block.splitlines() if ' = ' in line)
+              if 'Path' not in fields or 'Size' not in fields:continue
+              name=fields['Path'];p=pathlib.PurePosixPath(name.replace('\\','/'))
+              if p.is_absolute() or '..' in p.parts:continue
+              entries.append(dict(path=name,size=int(fields['Size'] or 0)))
+          meta=[];images=[];resources=[]
+          for x in entries:
+              p=pathlib.PurePosixPath(x['path'].replace('\\','/'));name=p.name.lower()
+              if name.endswith('.img'):images.append(x)
+              if re.search(r'(^|/)(content\.kzb|lsd\.jxe|lsd\.jar|app\.img|mifs-stage2\.img|.*skin.*\.(jar|zip|img)|.*\.wlc)$',str(p),re.I):resources.append(x)
+              if name not in ('metainfo2.txt','metainfo.txt') or x['size']>2000000:continue
+              raw=subprocess.check_output(['7z','x','-so','-spd','firmware/K0384.rar','--',x['path']],timeout=120)
+              assert len(raw)==x['size']
+              text=raw.decode('utf-8',errors='replace')
+              if b'\x00' in raw[:80]:text=raw.decode('utf-16',errors='replace')
+              keys=[s.strip() for s in text.splitlines() if re.search(r'(?i)^\s*(release|train|variant|variantid|region|vendor|version|muversion|device|project|partnumber|hwversion|swversion|supported[^=]*|\[common\])\s*(=|$)',s)]
+              meta.append(dict(path=x['path'],identity_lines=keys[:120]))
+          app=[x for x in images if pathlib.PurePosixPath(x['path'].replace('\\','/')).parts[-5:]==('MMX2','app','70','default','app.img')]
+          stage=[x for x in images if pathlib.PurePosixPath(x['path'].replace('\\','/')).parts[-5:]==('MMX2','mifs-stage2','70','default','mifs-stage2.img')]
+          report=dict(archive_sha256=hashlib.file_digest(open('firmware/K0384.rar','rb'),'sha256').hexdigest(),entry_count=len(entries),metadata=meta,images=images,resource_candidates=resources,app70=app,stage2_70=stage,scope='read-only inventory, not compatibility approval')
+          pathlib.Path('report/intake.json').write_text(json.dumps(report,indent=2,ensure_ascii=False))
+          print('K0384_ARCHIVE_OK',len(entries),'IMAGES',len(images),'APP70',len(app),'STAGE70',len(stage))
+          for x in meta:print('K0384_IDENTITY',json.dumps(x,ensure_ascii=False))
+          for x in images:print('K0384_IMAGE',json.dumps(x,ensure_ascii=False))
+          with open(os.environ['GITHUB_ENV'],'a') as f:f.write('HAS_APP70='+('yes' if len(app)==1 else 'no')+'\n')
+          PY
+      - name: Extract known app70 layout only when actually present
+        if: env.HAS_APP70 == 'yes'
+        run: |
+          set -euo pipefail
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv "$RUNNER_TEMP/extract-venv"
+          "$RUNNER_TEMP/extract-venv/bin/pip" install kaitaistruct==0.11 crcmod==1.7
+          python3 - <<'PY'
+          import json,pathlib,subprocess,os
+          a=json.loads(pathlib.Path('report/intake.json').read_text())['app70'][0]
+          p=pathlib.Path(os.environ['RUNNER_TEMP'],'app.img')
+          with p.open('xb') as f:subprocess.run(['7z','x','-so','-spd','firmware/K0384.rar','--',a['path']],stdout=f,check=True,timeout=900)
+          assert p.stat().st_size==a['size']
+          with p.open('rb') as f:s=f.read(512)
+          assert s[:3]==bytes.fromhex('eb1090') and s[510:512]==bytes.fromhex('55aa'),'unknown image format'
+          PY
+          "$RUNNER_TEMP/extract-venv/bin/python" extractor/tools/extract_firmware.py --source "$RUNNER_TEMP/app.img" --output "$RUNNER_TEMP/tree" --variant 70 --qnxmount-root "$PWD/qnxmount"
+          python3 - <<'PY'
+          import pathlib,hashlib,json,os,re
+          root=pathlib.Path(os.environ['RUNNER_TEMP'],'tree')
+          result=[]
+          for p in root.rglob('*'):
+              if not p.is_file() or p.is_symlink():continue
+              if not re.search(r'(?i)(\.kzb$|\.jxe$|\.jar$|\.wlc$|skin|background|wallpaper|lsd\.sh$)',p.name):continue
+              with p.open('rb') as f:h=hashlib.file_digest(f,'sha256').hexdigest()
+              row=dict(path=str(p.relative_to(root)),size=p.stat().st_size,sha256=h)
+              result.append(row)
+              if p.name=='content.kzb':print('K0384_KZB',json.dumps(row),'MATCH_K1006_2',h=='c5206df5814e48e5f521203ac18cc72ed136afaa06f7fef8f285e64a42a2111e')
+              elif p.name in ('lsd.jxe','lsd.jar','lsd.sh'):print('K0384_HMI',json.dumps(row))
+          pathlib.Path('report/app70-resources.json').write_text(json.dumps(result,indent=2))
+          print('K0384_RESOURCE_COUNT',len(result))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: k0384-wallpaper-intake-report
+          path: report/
+          retention-days: 14
+          if-no-files-found: error
