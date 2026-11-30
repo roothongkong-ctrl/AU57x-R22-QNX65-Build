@@ -6,6 +6,7 @@
 #ifndef MU1005_CONGO_NATIVE_WIRE_H
 #define MU1005_CONGO_NATIVE_WIRE_H
 #include "congo_socket.h"
+#include "direct_bt_start.h"
 typedef struct {
  CongoOwnerSession owner;
  CongoSocket socket;
@@ -54,4 +55,15 @@ static inline int congo_native_wire_step(void*v,AuIpcStream*i,int fd){
  if(w->owner.data.ipc!=i||w->fd!=fd)return -1;
  return congo_socket_step(&w->socket)<0?-1:0;
 }
+/* Caller retains this storage until certified native and queue retirement.
+ * Reuse the existing worker and original AO startup; no new native hook. */
+typedef struct {
+ MuDirectBtStart start;
+ CongoNativeWire wire;
+ MuBtNotifyBinding original;
+ int (*link_proof)(void*,uint32_t);
+ void *link_context;
+} CongoDirectStart;
+int mu_congo_direct_begin(CongoDirectStart*,const MuBtNotifyBinding*,
+ const MuBtQueuePulseBinding*,int(*)(void*,uint32_t),void*,unsigned);
 #endif
