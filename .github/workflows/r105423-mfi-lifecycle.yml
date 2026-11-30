@@ -1,0 +1,77 @@
+name: R105.423 parallel real MFi lifecycle compatibility (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105423-mfi-lifecycle.yml','lab/mu1005_congo_final/mfi_lifecycle_review.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  original-boot-order:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Recover original boot and system configurations only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          mkdir firmware original-tools evidence
+          mkdir -p "$RUNNER_TEMP/original"
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          archive="$PWD/firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z"
+          echo "6946216d1f87f073aefc873a4252b9b952d261e3b9fd2fedf403d26ea2f2db94  $archive" | sha256sum -c -
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv /tmp/extract-venv
+          /tmp/extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+          /tmp/extract-venv/bin/python tools/mu1005_extract_stage2.py "$archive" "$RUNNER_TEMP/original/stage2" --toolkit extractor --qnxmount qnxmount --report /tmp/stage2-summary.json
+          /tmp/extract-venv/bin/python lab/mu1005_congo_final/recover_stage1.py "$archive" "$RUNNER_TEMP/original" extractor
+      - name: Check exact original boot references and invocation arguments
+        run: |
+          set -euxo pipefail
+          python3 lab/mu1005_congo_final/mfi_lifecycle_review.py factory "$RUNNER_TEMP/original" | tee evidence/factory.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R105423-FACTORY-LIFECYCLE-NO-INSTALL
+          path: evidence/
+  congo-start-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -euxo pipefail
+          mkdir donor evidence
+          git -C donor init
+          git -C donor fetch --depth 1 https://github.com/congobg/MHI2Q_WiFi_CarPlay 223b42f90bf7c15fbbbef23259da36caa9bd4994
+          git -C donor checkout --detach FETCH_HEAD
+          python3 lab/mu1005_congo_final/mfi_lifecycle_review.py congo donor | tee evidence/congo.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R105423-CONGO-LIFECYCLE-NO-INSTALL
+          path: evidence/
+  luka-stock-provider:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -euxo pipefail
+          mkdir donor evidence
+          git -C donor init
+          git -C donor fetch --depth 1 https://github.com/luka-dev/mib2q-carplay-rgi 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          git -C donor checkout --detach FETCH_HEAD
+          python3 lab/mu1005_congo_final/mfi_lifecycle_review.py luka donor | tee evidence/luka.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R105423-LUKA-LIFECYCLE-NO-INSTALL
+          path: evidence/

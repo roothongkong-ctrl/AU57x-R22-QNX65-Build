@@ -6,6 +6,8 @@
 状态：**SOURCE REVIEW ONLY / NO INSTALL / NOT VEHICLE VERIFIED**
 
 ## 最新接续快照（2026-11-30，覆盖旧版下一任务）
+- R422 run46373562504/job141695748111 SUCCESS，artifact15355343315。原厂app70/stage1/stage2实际扫描6483/91/423文件、零读取错误；原厂libairplay指纹完全匹配，发现check_auth_chip.sh及auth_chip_diagnostic、stage1 i2c-tegra2/i2cioc和startup.sh、stage2 medialauncher及usblauncher配置。4处设备路径引用（文件计数），6处driver引用含元数据，不能当实际驱动加载或独占证明。R423 新三路独立CI并行：原厂启动引用/参数/顺序仅提取boot及system（不重扫app70）；Congo固定原版shell启动契约；LuKa固定源码实际provider构建引用。仅导出固定关键词/位置和参数摘要，无原厂二进制、认证调用或模拟芯片。等待真实CI结果；最多20并发，避免无意义重复。NO INSTALL。
+
 - R422 用户确认原厂无线连接已经测试成功，不再重复基础Wi-Fi/蓝牙；用户不处理认证芯片，使用现有云端固件。实际新CI：复用45923122041原始固件归档（artifact15166526723已核实未过期）及既有app70/stage1/stage2提取工具，单次提取后3路并行静态核查原厂认证驱动启动脚本、设备路径及既有libairplay指纹，不运行原厂程序、不导出原厂二进制或完整脚本文本，不重复QEMU。以报告实际结果为准，仍不能从静态文件推断实车MFi授权。保留原厂有线和仪表投屏。NO INSTALL。
 
 - R421 用户批准三路线并行攻关，实际达成首连且能保留有线和安全恢复者优先采用，不要求其他路线全完成。复核固定LuKa 20c94f51的 hook/wireless/mfi_stock.c，真实转发原厂APSMFiPlatform接口，说明原厂API复用有公开先例；该代码针对MU1316，不直接套MU1005。其独立硬件后端亦已存在，复用现有适配，不重复实现。Congo 223b42f9 docs/README.md作者报告3638/5092真实无线会话及原厂接收器复用，但平台为MHI2Q QC/APQ8064，本车为Tegra，不能直接装。omonob aec37f5b README只报告MU1367 V3.2 SD安装成功，区分完整功能验收；无MU1005兼容证据。三个方向可同时做只读研究、独立软件适配及针对性测试，最多20路；同一实车认证芯片不得被多路线同时访问。真实owner/硬件证据依然不足，未提交新运行代码或启动新CI，不重复无芯片QEMU。NO INSTALL。
