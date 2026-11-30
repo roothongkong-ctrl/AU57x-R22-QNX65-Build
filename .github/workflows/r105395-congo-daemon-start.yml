@@ -1,0 +1,32 @@
+name: R105.395 original daemon supervisor startup (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105395-congo-daemon-start.yml','lab/mu1005_congo_final/congo_daemon_start.*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-start:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - run: |
+          set -eux
+          mkdir output
+          docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 sh -ec '
+            C=arm-unknown-nto-qnx6.5.0eabi-gcc
+            "$C" -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -O2 -fPIC -shared -Wl,--no-undefined lab/mu1005_congo_final/congo_daemon_start.c -lc -o output/libmu1005_congo_daemon_start_review.so
+            arm-unknown-nto-qnx6.5.0eabi-readelf -h -sW output/libmu1005_congo_daemon_start_review.so > output/elf.txt
+            grep -F mu_congo_daemon_begin output/elf.txt
+            grep -F mu_congo_daemon_tick output/elf.txt
+            grep -F mu_congo_daemon_reap output/elf.txt
+          '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R105395-ORIGINAL-DAEMON-START-NO-INSTALL
+          path: output/
