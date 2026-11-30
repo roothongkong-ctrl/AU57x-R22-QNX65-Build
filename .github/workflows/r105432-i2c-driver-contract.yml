@@ -1,0 +1,63 @@
+name: R105.432 exact factory I2C arbitration evidence (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105432-i2c-driver-contract.yml','lab/mu1005_stock_mfi/driver_contract.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  factory-driver:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Recover exact stage1 driver only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          mkdir firmware original-tools evidence
+          mkdir -p "$RUNNER_TEMP/original"
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          archive="$PWD/firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z"
+          echo "6946216d1f87f073aefc873a4252b9b952d261e3b9fd2fedf403d26ea2f2db94  $archive" | sha256sum -c -
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          python3 -m venv /tmp/extract-venv
+          /tmp/extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+          /tmp/extract-venv/bin/python lab/mu1005_congo_final/recover_stage1.py "$archive" "$RUNNER_TEMP/original" extractor
+      - name: Inspect exact driver exports and resource-manager lock evidence
+        run: |
+          set -euxo pipefail
+          /tmp/extract-venv/bin/pip install pyelftools==0.31
+          /tmp/extract-venv/bin/python lab/mu1005_stock_mfi/driver_contract.py "$RUNNER_TEMP/original/stage1/tree" | tee evidence/factory-driver.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R105432-FACTORY-DRIVER-NO-INSTALL
+          path: evidence/
+  native-i2c-header:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - run: |
+          set -euxo pipefail
+          mkdir evidence
+          docker run --rm --platform linux/amd64 qnx65-armv7-toolchain:8.5 sh -ec '
+            C=arm-unknown-nto-qnx6.5.0eabi-gcc
+            printf "%s\n" "#include <hw/i2c.h>" | "$C" -D_QNX_SOURCE -dM -E -x c - | grep -E "^#define (DCMD_I2C_(LOCK|UNLOCK)|_DCMD_MISC|__DION\()" || true
+            printf "%s\n" "#include <hw/i2c.h>" "unsigned const cmds[]={DCMD_I2C_LOCK,DCMD_I2C_UNLOCK};" > /tmp/contract.c
+            "$C" -D_QNX_SOURCE -S /tmp/contract.c -o /tmp/contract.s
+            cat /tmp/contract.s
+          ' | tee evidence/native-header.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R105432-QNX-HEADER-NO-INSTALL
+          path: evidence/
