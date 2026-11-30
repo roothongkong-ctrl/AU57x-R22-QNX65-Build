@@ -2,10 +2,13 @@
 
 更新：2026-11-30 16:09（用户当地时间）
 研发分支：`mu1005-si-cprx-real-review`
-最新交接：**R435（R434 有线/空闲实车证据确认）**
+最新交接：**R436（原厂接口与上游实际适配范围复核）**
 状态：**研发中 / NO INSTALL / 无线首连未验收**
 
-## 新对话先读：R435 接续卡（覆盖下方历史任务及旧进度）
+## 新对话先读：R436 接续卡（覆盖下方历史任务及旧进度）
+
+- R436 复核现有原厂生命周期入口 si_mu1005_owner.h、R105.006、R334、原始 donor lifecycle：依赖真实原厂运行时 admitted/cleanup/owner 回调，当前只是契约及静态证据；R434 的有线FD与DIO映射不能提供这些回调。公开上游 tomasz-twardzicki/MHI2-Carplay-Maps MU1367-v1.6.1 固定 fda1104067d1ed653a194c50c222ba3fecde375f 仍是 R393 已审计同版本，原始 receiver pin 76ed060794b2f5ded1d5fb148b7c99980bcd4045；作者报告实车成功的是 MU1367，不是 MU1005，停止重复分析该发布。omonob/VW-MHI2-Wireless-Carplay-Maps 最新公开 release 页面列 MU1367/MU1440 实验移植，未找到 MU1005。joeyQuery/MHI2-wirelessCarPlay main 仍为 R393 同一 3db007ae20226adc3e1aab4ca85c6626c09178f8；补读 roadmap TRACE-015–017，RFCOMM channel 静态闭环但 IapDevice endpoint pathname 与 publication 仍未闭环，不能当作新的实车 MFi 入口。不要继续重复同一来源/版本，不增加无关fixture。下一步只在取得新的真实原厂可调用生命周期接口或经过验证的独立测试台/硬件访问后开展纯软件接线；若缺该条件，明确说明阻塞并与用户讨论台架或正规有线转无线适配器方案（后者不等于纯软件）。本轮仅核对已有源码和公开上游，未新增运行代码、CI、安装包，NO INSTALL。保留共享分支其他壁纸项目提交，不回退。
+
 
 - R434 实车两组证据已经取得，不再重测：第一次用户明确未插USB、未连CarPlay，IPOD ABSENT/ABSENT、DIO ABSENT/ABSENT；第二次按插USB要求操作后照片 IPOD SEEN/NO_NAME、DIO NO_PATH/SEEN；两次 SI、BT、CONN 都是 NO_PATH/NO_NAME，R434 DONE。2026-11-30 实际复核 R434.zip（SHA256 56ca7aa3e60353513df9b2b2b23011e8721301b04e1130c0fce5b2d873de0c24；ZIP完整性通过），mod/custom.sh SHA256 22f837eb57ac15f700adbf8043d5dd8d7d46ba5b4fe3dc0ecd8cf8b5853e0f5b。脚本用pidin ar匹配实际进程名称，pidin -p PID fds包含/dev/i2c8则SEEN，mem包含libairplay.so则SEEN。证实USB状态下mm-ipod有设备路径匹配、DIO映射库名；不是内核独占证明，也不表示空闲时DIO原厂库句柄仍可借用。NO_PATH/NO_NAME仅查询成功未匹配字串，不能推出系统其他进程不占用。用户已被告知拔线，暂不再上车测试。
 - R435 重新核对现有 R41 stock MFi 与 R72/73/85：已有原厂单一接收器及有线抢占恢复代码，仍需要真实OEM owner回调、会话授权、真实退出与恢复；R434不提供这些。不要直接将mm-ipod缺席当作许可、不要另外加载一份原厂库来冒充已接线，不杀原厂进程，不动仪表投屏。当前不能仅凭云端或只读快照完成真实无线认证。若需要继续原车纯软件，必须取得可执行的真实原厂生命周期接入证据及受控验证环境；不能为了进度再做同样的诊断、重复静态扫描或只增加fixture。若用户优先实际能用且原厂有线稳定，可另行讨论兼容有线CarPlay的正规无线转换器，非原车纯软件完成。R435仅核实实车数据和现有源码、更新交接，未修改运行代码，未启动新CI，NO INSTALL。
