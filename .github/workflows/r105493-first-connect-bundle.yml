@@ -1,0 +1,65 @@
+name: MU1005 R493 consolidated first-connect review (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105493-first-connect-bundle.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  consolidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reuse exact successful cloud artifacts without recompiling
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p bundle/review-artifacts bundle/current-source bundle/evidence output
+          cat > bundle/evidence/artifacts.tsv <<'EOF'
+          46488549090 15411321345 unified-arm a8352e27f7e637d97b7053697fe9fd089342a3acb2a00c7b410bcc354ae65107
+          46492443148 15412827359 usb-handoff 9ed6eac898bfc20d4d8360a06173ef21508c757316b79f19c351b43a85cd53ce
+          46492443169 15411333617 paired-resume ec4b75e25d503c0c1e9b8ca6625d937ec3e9f189c643ef63ec382780903657a6
+          46438578115 15389111177 receiver-control 1e9e614d43fa83c23a94f62c5fa3d948c63030dc65a92e672148b031814da2c8
+          46446236477 15392565618 receiver-only-sd-reference 406143145990480418114c5a7d0f145de9ce7a7fbe4a3ff693e6d48d219e2204
+          46468089147 15400893778 readonly-sd-reference 92710304957bc2f63a3148d9d00569311c2abe9fdf75f89ca5b86c656879a90f
+          46464248618 15400815990 phone-lab-evidence-1 b4f0e7df1305af147432701ce9530f3e1ede2b6f316adbf8b56c0c428ae42fa2
+          46464248618 15400206183 phone-lab-evidence-0 24c9cefc2784e0c993c1beec636ba0b4b5266e37260bc3202829bdff66cbd298
+          46486259693 15410667100 original-device-evidence ab27a812bbd3ef3cff0b3dd7239f63434e488b527a1c2e5b8d9f9210a7e630d8
+          EOF
+          while read -r run id label digest; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" > "/tmp/$label.json"
+            python3 -c 'import json,sys; a=json.load(open(sys.argv[1])); assert not a["expired"] and str(a["id"])==sys.argv[2] and str(a["workflow_run"]["id"])==sys.argv[3] and a["digest"]=="sha256:"+sys.argv[4]' "/tmp/$label.json" "$id" "$run" "$digest"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "bundle/review-artifacts/$label.zip"
+            echo "$digest  bundle/review-artifacts/$label.zip" | sha256sum -c -
+            unzip -tq "bundle/review-artifacts/$label.zip"
+            unzip -Z1 "bundle/review-artifacts/$label.zip" > "bundle/evidence/$label.files.txt"
+          done < bundle/evidence/artifacts.tsv
+          git archive HEAD lab/mu1005_paired_start lab/mu1005_usb_pair_handoff lab/mu1005_congo_final project/source/src integration/mu1005_si_native/inner_iap2 project/source/legacy_mu1005/bluetooth docs/WIRELESS_STATUS.json docs/WIRELESS_MASTER_CN.md LICENSE NOTICE_THIRD_PARTY_CN.md | tar -x -C bundle/current-source
+          git rev-parse HEAD > bundle/evidence/source-commit.txt
+          cat > bundle/README_CN.txt <<'EOF'
+          K1006-2 / MU1005 首次无线连接研发整合包（禁止直接装车）
+          本包汇集已有 ARM 编译产物、原厂接入源码、USB交接/自动启动、无线接收器控制和既有证据。
+          不合并或执行不同方案的二进制，不包含新增 OEM 文件、认证密钥或可自动执行的根目录安装脚本。
+          review-artifacts 中的 SD 文件是独立历史参考，不是整车无线安装程序。
+          首连真实断点：原厂蓝牙实际运行调用者未绑定；同一会话的原厂 MFi 与 DIO/接收器未接通。
+          现有云端代码和产物不证明无线首连成功。实车安装前须完成上述真实软件接口。
+          EOF
+          python3 - <<'PY'
+          import json,pathlib
+          p=pathlib.Path("bundle/evidence/first-connect-status.json")
+          p.write_text(json.dumps({"target":"MHI2_CN_AU57x_K1006_2/MU1005","scope":"existing compiled components and latest source consolidation; no runtime integration claim","ordinary_bt_wifi":"previous vehicle evidence","start_protocol":"previous cloud pass","original_bluetooth_runtime_bound":False,"native_mfi_session_bound":False,"original_receiver_session_bound":False,"vehicle_first_connect_verified":False,"installable":False},indent=2)+"\n")
+          PY
+          (cd bundle && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum -c SHA256SUMS >/dev/null)
+          (cd bundle && zip -q -r ../output/MU1005-R493-INTEGRATED-REVIEW-NO-INSTALL.zip .)
+          unzip -tq output/MU1005-R493-INTEGRATED-REVIEW-NO-INSTALL.zip
+          sha256sum output/*.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MU1005-R493-INTEGRATED-REVIEW-NO-INSTALL
+          path: output/MU1005-R493-INTEGRATED-REVIEW-NO-INSTALL.zip
+          if-no-files-found: error
+          retention-days: 14
