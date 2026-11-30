@@ -1,0 +1,95 @@
+name: R464 receiver standard read-only request sequence (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105464-receiver-request.yml','lab/mu1005_receiver_request/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  original-launcher:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - name: Recover pinned original stage1 only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          mkdir firmware original-tools evidence
+          mkdir -p "$RUNNER_TEMP/original"
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          archive="$PWD/firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z"
+          echo "6946216d1f87f073aefc873a4252b9b952d261e3b9fd2fedf403d26ea2f2db94  $archive" | sha256sum -c -
+          git fetch --depth 1 origin 713fddea9bb11acfdb1df7eff02ca645011ad6d6
+          git archive FETCH_HEAD tools/mu1005_extract_app70.py | tar -x -C original-tools
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv /tmp/extract-venv
+          /tmp/extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+          /tmp/extract-venv/bin/python lab/mu1005_congo_final/recover_stage1.py "$archive" "$RUNNER_TEMP/original" extractor
+      - name: Stage exact unmodified upstream receiver and actual provider
+        run: |
+          set -euxo pipefail
+          git init donor
+          git -C donor remote add origin https://github.com/omonob/VW-MHI2-Wireless-Carplay-Maps
+          git -C donor fetch --depth 1 origin aec37f5b1c87a0d961d16fe4328ac3638d0a833e
+          git -C donor checkout --detach FETCH_HEAD
+          mkdir stage
+          root=donor/standalone/SD_ROOT/carplay/payload/wireless
+          cp "$root/profiles/AID12.3/wcp_receiver" "$root/profiles/AID12.3/wireless-receiver-exec" "$root/profiles/AID12.3/libomonob-wireless-maps.so" "$root/common/runtime/libv75-transport.so" stage/
+          (cd stage && sha256sum -c <<'EOF'
+          f195665b0e9fb8a592618e64b7201ddfc536a9b082c6dd35db214b99d5e01de1  wcp_receiver
+          07955ac794986416fa30122a5964eb8de35f3b93955b1d4d2cb7bc51f7dc3140  wireless-receiver-exec
+          b40e381e0d8b9c56b55b797570fcafe8861b2f026b3125feb9efeceeadfa1fa7  libomonob-wireless-maps.so
+          46a46b9bf2b60cba84c6d9ebeaac39ed56db8abe3b761a5d3c71f75458abbf3b  libv75-transport.so
+          EOF
+          )
+          git init toolchain
+          git -C toolchain remote add origin https://github.com/luka-dev/qnx65-armv7-toolchain
+          git -C toolchain fetch --depth 1 origin baa45224f18ae6b13c2e9c77c6663bb8181eb6a1
+          git -C toolchain checkout --detach FETCH_HEAD
+          command -v qemu-system-arm || { sudo apt-get update -qq; sudo apt-get install -y -qq qemu-system-arm; }
+          docker run --rm -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 arm-unknown-nto-qnx6.5.0eabi-gcc -std=gnu99 -D_QNX_SOURCE -O2 -Wall -Wextra -Werror lab/mu1005_receiver_request/probe.c -lsocket -o stage/launch-probe
+      - name: Query unchanged receiver over actual guest loopback
+        run: |
+          set -euxo pipefail
+          cp toolchain/tests/qemu-run.sh toolchain/tests/qemu-omonob.sh
+          python3 integration/mu1005_donor_daemon/prepare_qnx_donor_ifs.py toolchain/tests/qemu-omonob.sh
+          python3 lab/mu1005_omonob_entry/prepare.py toolchain/tests/qemu-omonob.sh
+          python3 lab/mu1005_omonob_ram/ramdisk.py toolchain/tests/qemu-omonob.sh flash
+          python3 lab/mu1005_congo_final/neon_probe_guest.py toolchain/tests/qemu-omonob.sh
+          python3 lab/mu1005_congo_final/original_kernel_guest.py toolchain/tests/qemu-omonob.sh "$RUNNER_TEMP/original/stage1/tree/proc/boot"
+          set +e
+          QNX_OEM_BOOT="$RUNNER_TEMP/original/stage1/tree/proc/boot" QNX_CONGO_BOOT_DRIVER="$PWD/lab/mu1005_congo_final/original_daemon_boot.py" QNX_OMONOB_STAGE="$PWD/stage" QEMU_KEEP_LOG="$PWD/evidence/serial.log" sh toolchain/tests/qemu-omonob.sh "$PWD/stage/launch-probe" 8.5 2>&1 | tee evidence/runtime.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          echo "RUNNER_RC=$rc"
+          grep -F "@@QNXRUN-END@@" evidence/serial.log
+          grep -F "R448_RAM_ONLY_SPAWN_NO_TRANSPORT_SHIM" evidence/runtime.log
+          grep -F "R448_RAM_RECEIVER_ALIVE_NO_PHONE_NO_MFI" evidence/runtime.log
+          grep -F "R448_RAM_KEY_FILE_CREATED" evidence/runtime.log
+          grep -F "R448_RAM_CHILD_REAPED" evidence/runtime.log
+          grep -E 'AirPlay servers started' evidence/runtime.log
+          grep -E '15000' evidence/runtime.log
+          ! grep -Eq 'RAM_RECEIVER_EARLY_EXIT|RAM_SPAWN_FAILED|RAM_CHILD_STOP_TIMEOUT|kWriteErr' evidence/runtime.log
+          ! grep -Eq 'terminated SIG(SEGV|ILL|BUS)' evidence/serial.log
+          grep -F "R464 OPTIONS_ABSOLUTE STATUS=200" evidence/runtime.log
+          grep -F "R464_RECEIVER_CONTROL_READ_ONLY_PASS" evidence/runtime.log
+          echo "READ-ONLY PROTOCOL REACHABILITY; NO CAR OR MFI OR MEDIA"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R464-RECEIVER-REQUEST-NO-INSTALL
+          path: evidence/

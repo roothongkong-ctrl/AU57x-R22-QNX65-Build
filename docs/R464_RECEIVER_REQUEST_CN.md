@@ -1,0 +1,2 @@
+# R464 接收器正常请求顺序验证
+R463 原始日志：真实 TCP 建连两次，OPTIONS 200，GET /info RTSP/1.0 返回455 Method Not Valid In This State，原进程已回收；不能称完整成功。R464 按固定 AllPlay fake_phone.cpp 的正常 URI、Content-Length、CSeq 和同一连接顺序发送两个只读请求，并另用固定 LuKa probe 的 HTTP /info 方式比较；读完有限响应再发送下一条。不发送配对/认证跳过请求，不改接收器或真实认证，若仍455保留拒绝状态，不继续无意义变体。另查 tomasz-twardzicki/MHI2-Carplay-Maps MU1367-v1.6.7-e 的 UPSTREAM.json：四个接收器/启动器/maps/transport SHA与现有固定R448一致；其稳定实车支持仅MU1367，不提供MU1005蓝牙组件。当前真实 OEM owner仍缺，未生成SD包。
