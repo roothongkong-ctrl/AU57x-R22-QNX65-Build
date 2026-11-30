@@ -58,8 +58,8 @@
   ],
   "first_connection": "manual",
   "history_preserved": true,
-  "latest_review": "R481 stop automatic identical hardware-free joint reruns; retain passed protocol and bridge results; require real new OEM interface evidence",
-  "next_action": "Use existing exact-MU1005 owner integration candidate and legitimate runtime provider evidence from supported source or same-model bench; do not substitute synthetic authentication for production. Existing R466 optional read-only tool retained, do not ask user to repeat R417 files. Once real provider is available, verify software interfaces, sole-owner teardown, SD test and rollback.",
+  "latest_review": "R482 virtual hardware boundary diagnostics, no production auth bypass",
+  "next_action": "Read actual QNX virtual resource manager and original four-process results; distinguish driver communication from real authentication; retain hardware prerequisites.",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
     "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
@@ -387,6 +387,10 @@
       "job": 142071466664,
       "status": "EXACT_ACP_STATIC_DEPENDENCY_PASS",
       "scope": "Pinned original ipod_i2c_init imports open/devctl; original ipod_main calls ACP before driver/transport. Consistent with absent physical /dev/i2c8 in R477 and R479; exact runtime errno not retained. No authentic owner binding proven."
+    },
+    "r482": {
+      "status": "SUBMITTED",
+      "scope": "QNX native virtual test resource manager at isolated separate path; explicit fixture command succeeds; native I2C/auth commands ENOTSUP; original genuine driver redirected only in cloud diagnostic arguments; no credential or signing impersonation; four-process boundary test follows verified device selftest"
     }
   }
 }
