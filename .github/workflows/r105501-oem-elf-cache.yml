@@ -1,0 +1,38 @@
+name: R501 prepare and verify extracted MU1005 firmware cache
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105501-oem-elf-cache.yml','.github/actions/mu1005-oem-elf/action.yml','tools/mu1005_oem_elf_cache.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: mu1005-oem-elf-cache-v1
+  cancel-in-progress: false
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-oem-elf
+        with:
+          github-token: ${{ github.token }}
+  restore-test:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-oem-elf
+        id: firmware
+        with:
+          github-token: ${{ github.token }}
+          require-cache: 'true'
+      - name: Confirm a new runner restores without downloading firmware
+        env:
+          HIT: ${{ steps.firmware.outputs.cache-hit }}
+        run: |
+          test "$HIT" = true
+          echo MU1005_OEM_ELF_FRESH_RUNNER_CACHE_HIT

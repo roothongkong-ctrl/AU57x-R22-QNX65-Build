@@ -1,0 +1,77 @@
+name: MU1005 original firmware ELF research cache
+description: Reuse verified extracted app70 ARM ELF research files, not full disk images or vehicle configuration
+inputs:
+  require-cache:
+    description: Fail if no exact cache is available
+    default: 'false'
+  github-token:
+    description: Actions read token for retained original archive
+    required: true
+outputs:
+  cache-hit:
+    description: Exact cache restored
+    value: ${{ steps.restore.outputs.cache-hit }}
+  root:
+    description: Verified extracted research tree
+    value: ${{ runner.temp }}/mu1005-oem-elf-v1/tree
+runs:
+  using: composite
+  steps:
+    - name: Restore exact firmware research cache
+      id: restore
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ runner.temp }}/mu1005-oem-elf-v1
+        key: mu1005-app70-arm-elf-6946216d1f87f073-v1-${{ hashFiles('tools/mu1005_oem_elf_cache.py', 'tools/mu1005_extract_app70.py') }}
+    - name: Require cache when testing restore
+      if: steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        REQUIRE: ${{ inputs.require-cache }}
+      run: |
+        test "$REQUIRE" != true || { echo MU1005_OEM_ELF_CACHE_MISS; exit 1; }
+    - name: Fetch and extract once on cache miss
+      if: steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: |
+        set -euo pipefail
+        work=$(mktemp -d "$RUNNER_TEMP/mu1005-prepare.XXXXXX")
+        trap 'rm -rf "$work"' EXIT
+        archive="$work/firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z"
+        mkdir -p "$work/firmware"
+        ok=0
+        for source in '46358199533 Audi-K1006-2-original' '45923122041 mu1005-nas-firmware-archive'; do
+          read -r run name <<< "$source"
+          rm -f "$archive"
+          if timeout 150 gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "$name" --dir "$work/firmware" &&
+             echo "6946216d1f87f073aefc873a4252b9b952d261e3b9fd2fedf403d26ea2f2db94  $archive" | sha256sum -c -; then
+            ok=1; break
+          fi
+          echo "FIRMWARE_SOURCE_UNAVAILABLE_OR_MISMATCH:$run"
+        done
+        test "$ok" = 1
+        git init "$work/extractor"
+        git -C "$work/extractor" remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+        git -C "$work/extractor" fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+        git -C "$work/extractor" checkout --detach FETCH_HEAD
+        git init "$work/qnxmount"
+        git -C "$work/qnxmount" remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+        git -C "$work/qnxmount" fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+        git -C "$work/qnxmount" checkout --detach FETCH_HEAD
+        python3 -m venv "$work/venv"
+        "$work/venv/bin/pip" install kaitaistruct==0.11 crcmod==1.7
+        command -v 7z
+        python3 tools/mu1005_extract_app70.py "$archive" "$work/app.img"
+        "$work/venv/bin/python" "$work/extractor/tools/extract_firmware.py" --source "$work/app.img" --output "$work/tree" --variant 70 --qnxmount-root "$work/qnxmount" >/dev/null
+        python3 tools/mu1005_oem_elf_cache.py build "$work/tree" "$RUNNER_TEMP/mu1005-oem-elf-v1"
+    - name: Verify exact cached ELF tree
+      shell: bash
+      run: python3 tools/mu1005_oem_elf_cache.py verify "$RUNNER_TEMP/mu1005-oem-elf-v1"
+    - name: Save verified research cache on miss
+      if: steps.restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ runner.temp }}/mu1005-oem-elf-v1
+        key: ${{ steps.restore.outputs.cache-primary-key }}
