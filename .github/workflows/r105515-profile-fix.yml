@@ -1,0 +1,41 @@
+name: R515 corrected firmware fingerprint
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105515-profile-fix.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  profile-original:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-oem-elf
+        id: firmware
+        with:
+          github-token: ${{ github.token }}
+          require-cache: 'true'
+      - name: Recalculate corrected original library fingerprint
+        env:
+          OEM_ROOT: ${{ steps.firmware.outputs.root }}
+        run: |
+          python3 - <<'PY'
+          import hashlib,os,pathlib,re
+          root=pathlib.Path(os.environ["OEM_ROOT"])
+          header=pathlib.Path("lab/mu1005_congo_final/congo_profile.h").read_text()
+          pins=dict(re.findall(r'\{"([^"]+)","([0-9a-f]+)"\}',header))
+          assert len(pins)==5 and all(len(s)==64 for s in pins.values())
+          files=[p for p in root.rglob("libiap2client.so.1") if p.is_file() and not p.is_symlink()]
+          assert files, "Original library missing"
+          hashes={hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
+          assert hashes=={pins["libiap2client.so.1"]}, "Original library mismatch"
+          print("R515_ORIGINAL_IAP2_SHA256_MATCH",next(iter(hashes)))
+          PY
+      - name: Verify corrected automatic selection
+        run: |
+          b=lab/mu1005_congo_final
+          gcc -std=c99 -Wall -Wextra -Werror -Iproject/source/legacy_mu1005/bluetooth -Iproject/source/src -Ilab/mu1005_route4_5 -Ilab/mu1005_stock_reconnect -Ilab/mu1005_paired_start -I"$b" "$b/congo_profile_entry.c" "$b/test_r513_profile.c" -o /tmp/r515
+          /tmp/r515

@@ -22,7 +22,7 @@ static const MuCongoImagePin mu1005_congo_images[]={
  {"bluetooth","7d5ae31396f016f811e18a7255bf1311e0bfa471b2a3252a6f2eb4bd3ad04272"},
  {"dio_manager","e40b5bf9df3f96221ac01bc0484e06493e6c58e60cca32d2547939ff1d56f63c"},
  {"libairplay.so","193a4fd9101ec2aa05e7159cfa307b96500810d379ca74a194f172adc13a46b5"},
- {"libiap2client.so.1","065cdb1300a30e1068e04c30213b61e233197a951081a37fbfef843fe369b5"}
+ {"libiap2client.so.1","065cdb1300a30e1068e04c30213b61e233197a95109181a37fbfef843fe369b5"}
 };
 static const MuCongoFirmwareProfile mu1005_congo_profile={
  "MHI2_CN_AU57x_K1006_2 / MU1005",mu1005_congo_images,
@@ -39,7 +39,8 @@ static inline const MuCongoFirmwareProfile*mu_congo_select_profile(
  if(!digest)return NULL;
  for(size_t i=0;i<p->image_count;i++){
   char got[65]={0};
-  if(digest(ctx,p->images[i].name,got)!=1||got[64]!=0||
+  if(strlen(p->images[i].sha256)!=64||
+     digest(ctx,p->images[i].name,got)!=1||got[64]!=0||
      memcmp(got,p->images[i].sha256,64)){
    if(failed)*failed=i+1;
    return NULL;

@@ -13,6 +13,7 @@ static int digest(void*v,const char*name,char out[65]){
  assert(i<mu1005_congo_profile.image_count);
  assert(!strcmp(name,mu1005_congo_images[i].name));
  if(f->missing==i+1)return 0;
+ assert(strlen(mu1005_congo_images[i].sha256)==64);
  memcpy(out,mu1005_congo_images[i].sha256,65);
  if(f->bad==i+1)out[0]=out[0]=='0'?'1':'0';
  return 1;
