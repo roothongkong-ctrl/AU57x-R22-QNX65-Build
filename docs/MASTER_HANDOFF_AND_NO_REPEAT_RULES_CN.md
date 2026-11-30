@@ -6,6 +6,8 @@
 状态：**SOURCE REVIEW ONLY / NO INSTALL / NOT VEHICLE VERIFIED**
 
 ## 最新接续快照（2026-11-30，覆盖旧版下一任务）
+- R424 防重复实车测试记录（用户明确确认）：R416/R417 之前已经尝试通过绿屏/MIB执行，用户确认未生成R417_RESULT.txt，禁止再询问该文件是否存在或要求原样重跑；失败原因未知，不等于芯片故障。此前建议backup/logs/路径未核实，不再要求盲找。已重新核对R106实车报告（58项/20快照、原厂BT进程、2.4G热点实际关联、USB触发CARPLAYVERIFIED、屏幕READY和音频）；用户确认蓝牙自动连接、Wi-Fi连接、有线CarPlay均已完成，不再重复这些测试。R196已针对真实pidin格式修复trial.sh，R419/R422/R423 CI已成功，不重做。原厂认证硬件路径和库已定位，真实无线iAP2/MFi授权、无线DIO首连仍无成功证据。实际车无SSH，仅SD/绿屏；用户在车上愿意提供新证据，但若要采集须先确认不同于已失败入口、能实际得到新增信息，不要求用户自己操作芯片。优先复用已有日志，最终尽量一次性实车验收。本轮仅记录用户确认及复核历史，未新建CI或修改运行源码。NO INSTALL。
+
 - R423 run46374383187 三项SUCCESS（job141698355382 原厂、141698355882 Congo、141698355936 LuKa）；已读实际日志。原厂stage1 startup.sh:83/display-starter.sh:21引用i2c-tegra2，stage2 medialauncher.json:148引用check_auth_chip，usblauncher_otg.lua:318/320原厂mm-ipod使用/dev/i2c8；配置存在不是运行授权。Congo wcp-boot.sh:67/68等设备节点、:78启动无线服务；已有R395/419 supervisor覆盖该基本条件，无需重复实现。进一步阅读LuKa固定20c94f51 hook/wireless/build_pairing.py（私有receiver pairing SDK归档）与IAP2_DAEMON.md：mfi_stock.c原厂API适配用于receiver pairing，不能把它误认为蓝牙iAP2 daemon已直接接通该API；后者仍用独立真实硬件adapter且上游明确未验证物理操作。三个路线不是三个已接通的实现，不能混用两阶段认证。当前原厂固件静态证据已收敛，停止重复提取、重复接口扫描或无硬件QEMU；首连仍需原厂运行时owner/真实MFi/手机会话及可恢复验收。R417只读报告如已存在优先复用；无报告及实体硬件访问时不能宣称接通。未改运行源码、未开新CI。NO INSTALL。
 
 - R422 run46373562504/job141695748111 SUCCESS，artifact15355343315。原厂app70/stage1/stage2实际扫描6483/91/423文件、零读取错误；原厂libairplay指纹完全匹配，发现check_auth_chip.sh及auth_chip_diagnostic、stage1 i2c-tegra2/i2cioc和startup.sh、stage2 medialauncher及usblauncher配置。4处设备路径引用（文件计数），6处driver引用含元数据，不能当实际驱动加载或独占证明。R423 新三路独立CI并行：原厂启动引用/参数/顺序仅提取boot及system（不重扫app70）；Congo固定原版shell启动契约；LuKa固定源码实际provider构建引用。仅导出固定关键词/位置和参数摘要，无原厂二进制、认证调用或模拟芯片。等待真实CI结果；最多20并发，避免无意义重复。NO INSTALL。
