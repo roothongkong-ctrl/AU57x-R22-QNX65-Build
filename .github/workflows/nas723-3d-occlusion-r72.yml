@@ -1,0 +1,137 @@
+name: NAS 3.723 R72 actual 3D occlusion investigation (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/nas723-3d-occlusion-r72.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        image: [stage2, app70]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 86baa108ec490e0863f49bf15eb7a8b95cbb311d
+          sparse-checkout: tools
+          persist-credentials: false
+      - name: Reuse retained firmware artifact
+        run: |
+          mkdir -p firmware report
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          test -s firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          7z t firmware/*.7z > /dev/null
+      - name: Prepare previously used read-only extraction tools
+        run: |
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv /tmp/extract-venv
+          /tmp/extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+          git clone --depth 1 https://github.com/tfourj/MIB2-Patcher.git jxe-tools
+      - name: Extract the selected stock image in runner temporary storage
+        run: |
+          set -euo pipefail
+          src=firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          if [ "$IMAGE" = app70 ]; then
+            python3 tools/mu1005_extract_app70.py "$src" "$RUNNER_TEMP/app70/app.img"
+            /tmp/extract-venv/bin/python extractor/tools/extract_firmware.py --source "$RUNNER_TEMP/app70/app.img" --output "$RUNNER_TEMP/hmi-tree" --variant 70 --qnxmount-root "$PWD/qnxmount" >/dev/null
+          else
+            /tmp/extract-venv/bin/python tools/mu1005_extract_stage2.py "$src" "$RUNNER_TEMP/hmi-tree" --toolkit extractor --qnxmount qnxmount --report "$RUNNER_TEMP/stage2-summary.json"
+          fi
+      - name: Inspect actual stock compositor only (no existing tests)
+        if: matrix.image == 'stage2'
+        run: |
+          set -euo pipefail
+          git init converter
+          git -C converter remote add origin https://github.com/luka-dev/jxe2jar.git
+          git -C converter fetch --depth 1 origin 9eeb45bbf14bf8afe3452c7be96a4d1f0206a286
+          git -C converter checkout --detach FETCH_HEAD
+          JXE=$(find "$RUNNER_TEMP/hmi-tree/filesystems" -type f -name lsd.jxe -print -quit)
+          test "$(sha256sum "$JXE" | cut -d' ' -f1)" = a5979e98eb765c942f8b2e2beca36c74ad4b4db31a08c1bf64e4b4f1da3d2787
+          python3 converter/src/jxe2jar.py "$JXE" "$RUNNER_TEMP/stock.jar" >/dev/null
+          export STOCK="$RUNNER_TEMP/stock.jar"
+          python3 - <<'PY'
+          import os,re,subprocess,pathlib,json
+          classes={
+              'de.audi.tghu.hmi.view.DecoratorWidget':['initializeDefaultComposite','render','connected','setModulateColor','setDecoratorType'],
+              'de.audi.tghu.hmi.view.AbstractWidget':['initializeDefaultComposite','setOpacity','connected'],
+              'de.audi.tghu.hmi.view.ScreenWidget':['paint','render','add','initializeDefaultComposite'],
+              'de.audi.tghu.hmi.view.HWGManager':['addDrawable','getComposite'],
+              'de.audi.tghu.hmi.view.mibhigh.integration3d.ScreenWidget3D':['paint','render','has3DBackground'],
+              'fi.hybrid.hwg.Composite':['setOpacity','setModulateColor','addDrawable'],
+          }
+          report={}
+          for c,methods in classes.items():
+              r=subprocess.run(['javap','-classpath',os.environ['STOCK'],'-p','-c',c],text=True,capture_output=True)
+              if r.returncode:report[c]={'error':r.stderr};continue
+              blocks=re.split(r'(?m)(?=^  (?:public|protected|private|static|final|native|abstract) )',r.stdout)
+              # Retain only small, selected bytecode call/branch summaries, no original class binaries.
+              items=[]
+              for b in blocks:
+                  sig=b.splitlines()[0] if b else ''
+                  if not any(re.search(r'\b'+m+r'\(',sig) for m in methods):continue
+                  calls=[line.strip() for line in b.splitlines() if re.search(r'// (?:Method|InterfaceMethod|Field).*?(?:Opacity|opacity|Modulate|modulate|composite|Composite|depth|Depth|[Rr]ender|[Pp]aint|[Cc]onnect|[Bb]ackground|[Dd]rawable|[Tt]ype)',line)]
+                  items.append({'method':sig.strip(),'selected_operations':calls})
+              report[c]=items
+              print('R72_COMPOSITOR',c,len(items))
+          pathlib.Path('report/compositor.json').write_text(json.dumps(report,indent=2))
+          PY
+      - name: Map native scene background dependencies and sharing (read only)
+        if: matrix.image == 'app70'
+        run: |
+          set -euo pipefail
+          git init upstream
+          git -C upstream remote add origin https://github.com/Toprr/audi-a6-a7-c7-mib2-high-diy-info-database-carplay-cockpit-overlay-vehicle-data-3d-car-model-kzb-mods.git
+          git -C upstream fetch --depth 1 origin 9585ea88907411958a58ebb01e89b3c452abc73c
+          git -C upstream checkout --detach FETCH_HEAD
+          KZB=$(find "$RUNNER_TEMP/hmi-tree/filesystems" -name content.kzb -type f -print -quit)
+          test "$(sha256sum "$KZB" | cut -d' ' -f1)" = c5206df5814e48e5f521203ac18cc72ed136afaa06f7fef8f285e64a42a2111e
+          export KZB
+          python3 upstream/tools/kzb/kzb_dir.py "$KZB" "$RUNNER_TEMP/kzb-dir.json"
+          python3 - <<'PY'
+          import os,pathlib,json,re,struct,collections
+          d=pathlib.Path(os.environ['KZB']).read_bytes()
+          es=json.loads(pathlib.Path(os.environ['RUNNER_TEMP'],'kzb-dir.json').read_text())['files']
+          ix={i+1:e for i,e in enumerate(es)}
+          ordered=sorted(es,key=lambda e:e['off'])
+          bound={a['off']:b['off'] for a,b in zip(ordered,ordered[1:])};bound[ordered[-1]['off']]=len(d)
+          def payload(e):
+              o=e['off'];n=struct.unpack_from('<I',d,o)[0];end=o+4+n+e['size']
+              if n>65536 or end>bound[o]:return b''
+              return d[o+4+n:end]
+          candidates={i:e for i,e in ix.items() if e['type'] in (10,1121,2020) and re.search(r'background|car.?menue|wizard',e['path'],re.I) and not re.search(r'thumbnail|wizardicons|selector|label|button|charge|reflection|ring',e['path'],re.I)}
+          reverse=collections.defaultdict(list)
+          for i,e in ix.items():
+              if e['type'] not in (110,120,170,1121,2020):continue
+              b=payload(e)
+              for o in range(0,len(b)-3,4):
+                  k=struct.unpack_from('<I',b,o)[0]
+                  if k in candidates:reverse[k].append({'path':e['path'],'type':e['type'],'relative_offset':o})
+          rows=[{'index':i,'path':e['path'],'type':e['type'],'aligned_reference_candidates':reverse[i]} for i,e in candidates.items()]
+          scenes=sorted({e['path'].split('/')[2] for e in es if e['path'].startswith('/Scenes/') and re.search(r'wizard|main.?group|charisma',e['path'],re.I)})
+          pathlib.Path('report/native-background-review.json').write_text(json.dumps({'candidates':rows,'scene_names':scenes,'note':'aligned references are hypotheses; no shared mesh or material edits, no 3D geometry changes'},indent=2))
+          print('R72_NATIVE_CANDIDATES',len(rows),'SCENES',len(scenes))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nas723-r72-${{ matrix.image }}
+          path: report/
+          if-no-files-found: error
+          retention-days: 14
