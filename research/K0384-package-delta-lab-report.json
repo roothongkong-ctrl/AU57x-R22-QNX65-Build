@@ -1,0 +1,102 @@
+{
+  "passed": 20,
+  "workers": 20,
+  "cases": [
+    {
+      "case": "color0",
+      "passed": true
+    },
+    {
+      "case": "color1",
+      "passed": true
+    },
+    {
+      "case": "color2",
+      "passed": true
+    },
+    {
+      "case": "color3",
+      "passed": true
+    },
+    {
+      "case": "color4",
+      "passed": true
+    },
+    {
+      "case": "color5",
+      "passed": true
+    },
+    {
+      "case": "wrong_train",
+      "passed": true
+    },
+    {
+      "case": "wrong_stock",
+      "passed": true
+    },
+    {
+      "case": "wrong_action",
+      "passed": true
+    },
+    {
+      "case": "restore_stock",
+      "passed": true
+    },
+    {
+      "case": "bad_image",
+      "passed": true
+    },
+    {
+      "case": "corrupt_image",
+      "passed": true
+    },
+    {
+      "case": "corrupt_block",
+      "passed": true
+    },
+    {
+      "case": "forged_hash",
+      "passed": true
+    },
+    {
+      "case": "missing_block",
+      "passed": true
+    },
+    {
+      "case": "extra_path",
+      "passed": true
+    },
+    {
+      "case": "duplicate",
+      "passed": true
+    },
+    {
+      "case": "truncated",
+      "passed": true
+    },
+    {
+      "case": "tampered_live",
+      "passed": true
+    },
+    {
+      "case": "wrong_manifest",
+      "passed": true
+    }
+  ],
+  "mh_lab_bytes": 21499,
+  "hf_lab_bytes": 20313,
+  "mh_sha256": "1061434b4ec2aca9427da03b242f492751e0a331a133d40b508fae30581ae06b",
+  "hf_sha256": "1d835e596e8810a9ec1d78d86380caab4b4d742a9923459607680dda4c3f442e",
+  "stock_sha256": "aee761ec18c05a5410cd1dfa420bccb46db8a8f6c6753add02a9b148c4d5864b",
+  "candidate_sha256": "d36efc2fbead7517b331d3e69e78105492faaf52515774b2edfdaf34a6bfcb1f",
+  "blocks": [
+    0,
+    1985,
+    1994,
+    2023,
+    2025,
+    3323
+  ],
+  "scope": "Actual OEM wrapped JXE; host-only ZIP delta generation and application in memory; no SD launcher, no QNX runtime, no install or display verification. No production changes. Existing files reused; sample PNGs are solid colors; no rotation or crop verification in this run.",
+  "release_allowed": false
+}
