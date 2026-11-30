@@ -1,0 +1,61 @@
+name: NAS 3.723 R31 exact image lookup path only (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/nas723-loader-r31.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  lookup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        focus: [ImageLoaderMIBHigh, ImageLoader, HWGManager, HMITerminalImpl]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      FOCUS: ${{ matrix.focus }}
+    steps:
+      - name: Inspect retained exact stock disassembly, no rebuild
+        run: |
+          set -euo pipefail
+          mkdir -p stock report
+          gh run download 46222280974 --repo "$GITHUB_REPOSITORY" -n MediaSkin-R70-HWG-cache-audit-NO-INSTALL -D stock
+          python3 - <<'PY'
+          from pathlib import Path
+          import os,re,json
+          focus=os.environ['FOCUS']
+          selected=[]
+          for p in Path('stock').rglob('*'):
+              if not p.is_file():continue
+              if p.suffix not in ('.txt','.log'):continue
+              data=p.read_text(errors='replace')
+              if not re.search(r'(?:class|interface)\s+[\w.$/]*[./]'+re.escape(focus)+r'(?:\s|\{|$)',data):continue
+              selected.append((p,data))
+          if not selected:
+              raise SystemExit('Exact retained class disassembly not found: '+focus)
+          keywords=re.compile(r'getImage|getBitmap|getResource|loadBitmap|loadImage|getFileName|getFilename|resourceLocator|\.png|/eso/|/fs/|getPermanentBitmap|createBitmap|ImageLoader',re.I)
+          lines=[]
+          for p,data in selected:
+              blocks=re.split(r'(?m)(?=^  (?:public|private|protected|static|final|synchronized|native)\b)',data)
+              for b in blocks:
+                  if keywords.search(b):
+                      lines.append('SOURCE '+p.name+'\n'+b)
+          assert lines, 'No relevant method bodies'
+          result='\n'.join(lines)
+          Path('report/lookup.txt').write_text(result)
+          # Retain complete method bodies in artifact, print only relevant instructions.
+          print('CLASS',focus,'METHOD_BLOCKS',len(lines))
+          for line in result.splitlines():
+              if keywords.search(line) and (': ' in line or '(' in line):print(line[:300])
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nas723-r31-${{ matrix.focus }}-lookup
+          path: report/
+          retention-days: 14
