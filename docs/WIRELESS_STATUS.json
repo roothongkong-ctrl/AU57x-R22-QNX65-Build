@@ -55,8 +55,8 @@
   ],
   "first_connection": "manual",
   "history_preserved": true,
-  "latest_review": "R459 interop submitted; no production code change",
-  "next_action": "检查两种真实协议交互日志；成功后接 QNX ARM guest，实际硬件依然待验证",
+  "latest_review": "R460 QNX ARM preparation submitted; R459 host protocol exchange still pending",
+  "next_action": "Read R459 results; resolve any protocol error before guest interop; R460 builds ARM artifacts using cached C image plus pinned upstream Rust port.",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
     "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
@@ -149,6 +149,8 @@
     "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
     "scope": "reference simulator, independent protocol decoding, probe build; no real OEM hardware authentication or car connection",
     "run": 46462237160,
-    "next_run_scope": "R459 actual AU57x host control implementation vs unchanged independent phone, test-only hardware stand-ins"
+    "next_run_scope": "R459 actual AU57x host control implementation vs unchanged independent phone, test-only hardware stand-ins",
+    "qnx_arm": "R460_SUBMITTED_PENDING",
+    "qnx_scope": "Both actual control and independent phone cross-compiled separately, not yet run together; use QNX loopback, no physical RF/MFi"
   }
 }

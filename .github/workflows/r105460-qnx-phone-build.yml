@@ -1,0 +1,81 @@
+name: R460 independent phone ARM QNX toolchain (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105460-qnx-phone-build.yml','lab/mu1005_phone_qnx/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  independent-phone-arm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - name: Fetch exact upstream source and compiler port
+        run: |
+          set -euxo pipefail
+          git init toolchain
+          git -C toolchain fetch --depth 1 https://github.com/luka-dev/qnx65-armv7-toolchain.git baa45224f18ae6b13c2e9c77c6663bb8181eb6a1
+          git -C toolchain checkout --detach FETCH_HEAD
+          test "$(git -C toolchain rev-parse HEAD)" = baa45224f18ae6b13c2e9c77c6663bb8181eb6a1
+          git init luka
+          git -C luka fetch --depth 1 https://github.com/luka-dev/mib2q-carplay-rgi.git 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          git -C luka checkout --detach FETCH_HEAD
+          test "$(git -C luka rev-parse HEAD)" = 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          mkdir -p evidence out
+      - name: Reuse cached C compiler and add only upstream Rust QNX port
+        run: |
+          set -euxo pipefail
+          docker build --target rust-build --build-arg BASE=base-8.5 -t r460-rust-source:locked toolchain 2>&1 | tee evidence/rust-image.log
+          docker build --pull=false -f lab/mu1005_phone_qnx/Dockerfile -t r460-qnx-phone:locked lab/mu1005_phone_qnx 2>&1 | tee evidence/combined-image.log
+      - name: Cross compile the unmodified independent phone to ARM QNX
+        run: |
+          set -euxo pipefail
+          docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src -e CARGO_TARGET_DIR=/src/out/rust-target r460-qnx-phone:locked /opt/rust/qnx-cargo build --locked --manifest-path luka/wireless/daemon/Cargo.toml --features qemu-probe --bin phone-qemu-probe 2>&1 | tee evidence/phone-build.log
+          cp out/rust-target/armv7-unknown-nto-qnx650/release/phone-qemu-probe out/phone-qemu-probe
+          readelf -h -l -d out/phone-qemu-probe | tee evidence/phone-elf.log
+          grep -Eq 'Machine:.*ARM' evidence/phone-elf.log
+          grep -F '/usr/lib/ldqnx.so.2' evidence/phone-elf.log
+          sha256sum out/phone-qemu-probe | tee evidence/phone.sha256
+          echo 'QNX_ARM_INDEPENDENT_PHONE_BUILT_NOT_EXECUTED' | tee evidence/scope.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R460-qnx-independent-phone-NO-INSTALL
+          path: |
+            evidence/
+            out/phone-qemu-probe
+          if-no-files-found: error
+  actual-control-arm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - name: Build actual control stack and test-only harness for QNX ARM
+        run: |
+          set -euxo pipefail
+          mkdir -p out evidence
+          docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 bash -ec '
+            c=project/source/src
+            b=project/source/legacy_mu1005/bluetooth
+            arm-unknown-nto-qnx6.5.0eabi-gcc -std=gnu99 -D_QNX_SOURCE -O2 -Wall -Wextra -Werror -Wl,-E -I"$c" -I"$b" lab/mu1005_phone_interop/control_host.c "$c"/{cp_wcp_r45_remote,cp_wcp_autoconnect,cp_step04_socket_io,cp_step04_tcp_bridge,cp_step04_session,cp_step04_link,cp_step04_iap2_auth,cp_step04_stock_mfi,cp_wireless,cp_oem_boundary,cp_csm,cp_event}.c "$b/mu1005_rf_ingress.c" -lsocket -lc -o out/control-lab
+          ' 2>&1 | tee evidence/control-build.log
+          readelf -h -l -d out/control-lab | tee evidence/control-elf.log
+          grep -Eq 'Machine:.*ARM' evidence/control-elf.log
+          grep -F '/usr/lib/ldqnx.so.2' evidence/control-elf.log
+          sha256sum out/control-lab | tee evidence/control.sha256
+          echo 'QNX_ARM_CONTROL_LAB_BUILT_NOT_EXECUTED' | tee evidence/scope.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R460-qnx-control-lab-NO-INSTALL
+          path: |
+            evidence/
+            out/control-lab
