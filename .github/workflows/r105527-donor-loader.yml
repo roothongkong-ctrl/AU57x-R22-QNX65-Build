@@ -1,4 +1,4 @@
-name: R528 fix isolated QNX boot and receiver version test (NO INSTALL)
+name: R529 prompt-driven isolated QNX receiver smoke (NO INSTALL)
 on:
   push:
     branches: [mu1005-si-cprx-real-review]
@@ -15,7 +15,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - run: |
-          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context=r528/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" -f "description=Run $GITHUB_RUN_ID"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context=r529/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" -f "description=Run $GITHUB_RUN_ID"
   receiver-loader:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -58,12 +58,44 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y -qq qemu-system-arm
+          sudo apt-get install -y -qq qemu-system-arm python3-pexpect
           git init -q "$RUNNER_TEMP/toolchain"
           git -C "$RUNNER_TEMP/toolchain" remote add origin https://github.com/luka-dev/qnx65-armv7-toolchain.git
           git -C "$RUNNER_TEMP/toolchain" fetch --depth 1 origin baa45224f18ae6b13c2e9c77c6663bb8181eb6a1
           git -C "$RUNNER_TEMP/toolchain" checkout -q --detach FETCH_HEAD
           test "$(git -C "$RUNNER_TEMP/toolchain" rev-parse HEAD)" = baa45224f18ae6b13c2e9c77c6663bb8181eb6a1
+          cat > "$RUNNER_TEMP/r529-console.py" <<'CONSOLE'
+          import sys, pexpect, pathlib
+          bios, fat, log = sys.argv[1:]
+          args = ["-M","virt","-m","256","-cpu","cortex-a15","-bios",bios,
+                  "-drive","if=none,id=qnx_disk,file=fat:rw:"+fat+",format=raw,media=disk",
+                  "-device","virtio-blk-device,drive=qnx_disk","-nic","none",
+                  "-display","none","-monitor","none","-serial","stdio"]
+          with open(log,"wb") as f:
+              child=pexpect.spawn("qemu-system-arm",args,timeout=35,encoding=None)
+              child.logfile_read=f
+              child.delaybeforesend=0
+              try:
+                  which=child.expect([b"Hit any key to stop autoboot",b"=> "])
+                  if which==0:
+                      child.send(b"\r")
+                      child.expect_exact(b"=> ")
+                  for cmd in (b"virtio scan",b"fatload virtio 0:1 0x40200000 ifs.bin"):
+                      child.sendline(cmd)
+                      child.expect_exact(b"=> ")
+                      if cmd.startswith(b"fatload") and b"bytes read" not in child.before:
+                          raise RuntimeError("IFS not loaded; inspect full console")
+                  child.sendline(b"go 0x40200000")
+                  child.expect_exact(b"@@QNXRUN-START@@",timeout=45)
+                  child.expect_exact(b"@@QNXRUN-END@@",timeout=45)
+                  try:
+                      child.expect(pexpect.TIMEOUT,timeout=2)
+                  except pexpect.EOF:
+                      pass
+              finally:
+                  child.close(force=True)
+                  f.flush()
+          CONSOLE
           python3 - "$RUNNER_TEMP/toolchain/tests/qemu-run.sh" <<'PY'
           from pathlib import Path
           import sys
@@ -75,8 +107,9 @@ jobs:
           once('cp "$BIN" "$WORK/$NAME"\n','cp "$BIN" "$WORK/$NAME"\ncp "$DONOR_DIR/libv75-transport.so" "$DONOR_DIR/libomonob-wireless-maps.so" "$WORK/"\n')
           once('    $NAME\n    display_msg "@@QNXRUN-END@@"','    LD_PRELOAD=/proc/boot/libv75-transport.so:/proc/boot/libomonob-wireless-maps.so /proc/boot/$NAME --version\n    display_msg "@@QNXRUN-END@@"')
           once('devc-serdebug\n$NAME\nEOF','devc-serdebug\n[data=copy] $NAME\n[data=copy] libv75-transport.so\n[data=copy] libomonob-wireless-maps.so\nEOF')
-          once('-display none -serial stdio','-nic none -display none -serial stdio')
-          once("( printf '\\n'; sleep 4\n  printf 'virtio scan\\n'; sleep 2\n  printf 'fatload virtio 0:1 0x40200000 ifs.bin\\n'; sleep 3\n  printf 'go 0x40200000\\n'; sleep \"${QEMU_RUN_SECS:-20}\" )","( for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do printf '\\n'; sleep 0.3; done\n  printf '\\003\\n'; sleep 1\n  printf 'virtio scan\\n'; sleep 2\n  printf 'fatload virtio 0:1 0x40200000 ifs.bin\\n'; sleep 3\n  printf 'go 0x40200000\\n'; sleep \"${QEMU_RUN_SECS:-20}\" )")
+          start=s.index("( printf ")
+          end=s.index("\n\nif ! grep -q '@@QNXRUN-START@@'",start)
+          s=s[:start]+' /usr/bin/python3 "$RUNNER_TEMP/r529-console.py" "$Q/u-boot.bin" "$WORK/fat" "$LOG" || true'+s[end:]
           once("if ! grep -q '@@QNXRUN-START@@' \"$LOG\"; then","[ -n \"${QEMU_KEEP_LOG:-}\" ] && cp \"$LOG\" \"$QEMU_KEEP_LOG\"\nif ! grep -q '@@QNXRUN-START@@' \"$LOG\"; then")
           p.with_name("r527-version.sh").write_text(s)
           PY
@@ -86,7 +119,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: R528-isolated-loader-evidence
+          name: R529-isolated-loader-evidence
           path: r527/evidence/
           if-no-files-found: warn
   finish:
@@ -99,4 +132,4 @@ jobs:
       - run: |
           state=failure
           if test "${{ needs.receiver-loader.result }}" = success; then state=success; fi
-          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f "state=$state" -f context=r528/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" -f "description=Isolated evidence only; run $GITHUB_RUN_ID"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f "state=$state" -f context=r529/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" -f "description=Isolated evidence only; run $GITHUB_RUN_ID"
