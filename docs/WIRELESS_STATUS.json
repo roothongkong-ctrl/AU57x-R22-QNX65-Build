@@ -17,7 +17,7 @@
       "id": 1,
       "name": "蓝牙iAP2接入",
       "status": "PARTIAL",
-      "blocker": "真实 MU1005 BluetoothServices 对象、原厂线程/生命周期授权、回收证明；现有适配器的实际调用方缺失",
+      "blocker": "Real OEM Bluetooth owner and raw transport initialization still unbound. QNX phone-to-bridge verified, original mm-ipod does not reach transport without physical ACP prerequisite.",
       "runs": [
         46452054536,
         46452874971,
@@ -29,7 +29,7 @@
       "id": 2,
       "name": "原厂MFi无线认证",
       "status": "PARTIAL",
-      "blocker": "真实原厂 libairplay 句柄所属进程/会话及有线优先的认证租约；静态 APSMFiSAP_Exchange 调用图不等于 iAP2 认证接通",
+      "blocker": "Actual original ACP startup requires device open/devctl before driver/transport. Real owner/session and wired arbitration still missing; physical MFi test deferred to vehicle, no synthetic authorization.",
       "runs": [
         46456037163,
         46464248618
@@ -58,8 +58,8 @@
   ],
   "first_connection": "manual",
   "history_preserved": true,
-  "latest_review": "R480 four fixed bridge regressions pass; original startup ACP/driver boundary remains unbound",
-  "next_action": "Check updated joint run and exact ACP startup evidence. If confirmed physical chip prerequisite, stop same hardware-free original startup reruns. Do not invent auth success or require repeated user files.",
+  "latest_review": "R481 stop automatic identical hardware-free joint reruns; retain passed protocol and bridge results; require real new OEM interface evidence",
+  "next_action": "Use existing exact-MU1005 owner integration candidate and legitimate runtime provider evidence from supported source or same-model bench; do not substitute synthetic authentication for production. Existing R466 optional read-only tool retained, do not ask user to repeat R417 files. Once real provider is available, verify software interfaces, sole-owner teardown, SD test and rollback.",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
     "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
@@ -330,7 +330,7 @@
     "scope": "existing regression, not live OEM binding"
   },
   "joint_lab": {
-    "status": "R475_SUBMITTED",
+    "status": "HARDWARE_PREREQUISITE_CONFIRMED_STATIC_RUNTIME_TRANSPORT_NOT_REACHED",
     "scope": "single QNX guest original pinned mm-ipod and ACP/driver, corrected diagnostic Type-3 stream adapter, actual project RFCOMM queue, unchanged independent phone; no synthetic MFi in original driver route",
     "expectation": "First broken boundary is measured, not assume start; no production authorization or installation",
     "r475": {
@@ -373,17 +373,20 @@
     "r479": {
       "run": 46481293372,
       "related_joint_run": 46481293377,
-      "status": "FOUR_HOST_TESTS_PASS_UPDATED_JOINT_RUNNING",
+      "status": "FOUR_HOST_TESTS_PASS_JOINT_REPEAT_SAME_BLOCKER",
       "jobs": {
         "idle": 142069009123,
         "stale": 142069009616,
         "partial_timeout": 142069009724,
         "fragmented": 142069015780
-      }
+      },
+      "joint_job": 142069014699
     },
     "r480": {
-      "status": "SUBMITTED",
-      "scope": "one targeted exact ACP module startup call evidence check; no QNX boot, no direct chip access or auth bypass"
+      "run": 46481982566,
+      "job": 142071466664,
+      "status": "EXACT_ACP_STATIC_DEPENDENCY_PASS",
+      "scope": "Pinned original ipod_i2c_init imports open/devctl; original ipod_main calls ACP before driver/transport. Consistent with absent physical /dev/i2c8 in R477 and R479; exact runtime errno not retained. No authentic owner binding proven."
     }
   }
 }

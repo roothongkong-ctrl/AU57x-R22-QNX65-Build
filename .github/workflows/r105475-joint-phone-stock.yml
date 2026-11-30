@@ -1,9 +1,13 @@
 name: R475 joint independent phone bridge original firmware (NO INSTALL)
 on:
-  push:
-    branches: [mu1005-si-cprx-real-review]
-    paths: ['.github/workflows/r105475-joint-phone-stock.yml','lab/mu1005_joint_r475/**']
+  # R480: identical hardware-free guest cannot prove original ACP readiness.
+  # Only dispatch after an actionable new OEM boundary or suitable test environment is available.
   workflow_dispatch:
+    inputs:
+      new_evidence:
+        description: 'New OEM interface evidence or changed test environment (not a repeat)'
+        required: true
+        type: string
 permissions:
   contents: read
   actions: read
