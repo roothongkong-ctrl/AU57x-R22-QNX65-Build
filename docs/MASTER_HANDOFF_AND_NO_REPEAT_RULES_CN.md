@@ -6,6 +6,8 @@
 状态：**研发中 / NO INSTALL / 无线首连未验收**
 
 ## 新对话先读：R451 接续卡（覆盖下方历史任务及旧进度）
+- R451首次 run46449087498 两job均失败：官方Ghidra ZIP及donor SHA实际OK，原厂固件归档SHA OK并已定位目标；Ghidra分析后脚本编译错误，getReferencesTo返回ReferenceIterator不是Reference[]，未生成反编译结果。已针对确切错误改用迭代器，workflow新增有限函数/调用摘要日志方便复核，重新执行同一R451，不另起外围测试。未修改车机运行代码；六项不减。
+
 
 - 用户要求下载开源项目并反编译已成功的无线蓝牙库；R451新使用NSA官方开源Ghidra11.4.3（release SHA256 b22a8baebb14339f19903c54363ba7e01781930cc43ab430539aabce0d58547a），两个独立GitHub job并行，真实下载原版omonob libbtwcp.so（固定commit及SHA）及从既有MU1005原始固件归档提取精确btstack。Java headless postscript输出有限关键函数反编译片段、字符串引用、初始化槽和调用者/被调用者，不生成/修改/安装OEM二进制。与R444字符串及指令扫描不同，此次实际反编译。CI待验收，不能称已下载/反编译成功直到实际结果。下一轮必须看真实结果，不重复外围扫描。R450单接收器包保留但用户明确避免单独上车，仍6项；无首连实车包。
 

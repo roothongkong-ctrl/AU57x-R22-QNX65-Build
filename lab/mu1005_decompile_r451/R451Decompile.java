@@ -18,8 +18,9 @@ public class R451Decompile extends GhidraScript {
     }
     private void references(Address addr,String why,int depth) {
         if(depth<0)return;
-        Reference[] refs=currentProgram.getReferenceManager().getReferencesTo(addr);
-        for(Reference ref:refs) {
+        ReferenceIterator refs=currentProgram.getReferenceManager().getReferencesTo(addr);
+        while(refs.hasNext()) {
+            Reference ref=refs.next();
             Function f=currentProgram.getFunctionManager().getFunctionContaining(ref.getFromAddress());
             if(f!=null)add(f,why);
             else if(depth>0 && currentProgram.getMemory().contains(ref.getFromAddress()))
