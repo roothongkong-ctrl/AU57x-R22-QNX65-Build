@@ -202,3 +202,8 @@
 ## 32. R66通过与R67单项空间续装修正
 - R66 run46359011335/job141649660210 success，目标JXE checkrefs 0 problem(s)，df、ls、sync、chmod、mv及j9文件存在。复用已有QNX文件操作及R61-R65测试，仍属静态兼容证据，实际J9运行、df输出和Kanzi显示待实车。
 - R67修复完整目标暂存文件已存在仍需额外60000KB空间的问题，仅对已验证目标暂存文件放行，其余保护不变。源码fdd89c65da43dd0f06c627c38e0804fcf55ec2fa，workflow 1dfc91a14cbad15bfbd17ba10e988b5dd1de7f6f，run46359605633成功，仅新增低空间续装分支及拒绝未知暂存检查，不重跑旧测试。未生成最终包。
+
+## 33. R68 配套验收候选实际打包（2026-11-30）
+- 使用本地实际 R52 mh/hf、R50 combined JAR（229124 bytes）、R61 artifact15348522239 的18个替换槽（201073 bytes）及 R65 固定基线集成脚本；四PNG原样保留。R67 hook及4个Java源码逐一与GitHub blob SHA匹配，编译4个class并设major46，沿用R66静态ABI及R63-67测试证据。没有重跑旧测试、没有写车机。两包共用同一manifest/helper/hook/transaction/core，hf仅用车机备份、不携带18个新槽。保留原SWDL组和marker及校验，发布识别改R68，FinalScriptMaxTime从300增至900以容纳大资源校验（实车耗时及接受性未验证）。
+- 本地实际生成 /mnt/data/r68_final/mh.zip（1999209 bytes，SHA256 e4fbf73144f623dd6aa00633785d334fda2694ebc9a99939cd8cf871504fcd14）及 hf.zip（47655 bytes，SHA256 be7ea2c08c4f5193716d11d1147fdcd93fc7a183f7bc487f13a7535cbbb17987）。R68_PACKAGE_PAIR_PASS 18 201073：ZIP CRC、实际增改范围、helper class版本、shell语法、SWDL final脚本与marker SHA1、18槽长度及哈希、两包清单/脚本一致性通过，非完整实车流程测试。原R52和旧包未覆盖。
+- R68仅限 MHI2_CN_AU57x_K1006_2 / MU1005 固定JXE/KZB指纹，配套候选，非正式发布。真实J9执行、QNX df/权限行为、Kanzi图标/背景显示、全断电恢复未验证；不完整备份或暂存将拒绝执行，需保留日志和文件、不可强制安装或混用旧hf。需要至少60000KB临时空间（完整目标暂存可复用）。停车保持供电，单独解压空白SD卡；成功日志后取卡重启。用户最终仅需一次实车验收，异常应停止并回传日志。保留原车3D模型/驾驶控制、CarPlay和仪表投屏代码，不声称真实显示已经成功。
