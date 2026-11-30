@@ -6,6 +6,8 @@
 状态：**研发中 / NO INSTALL / 无线首连未验收**
 
 ## 新对话先读：R447 接续卡（覆盖下方历史任务及旧进度）
+- R447 run46425472839/job141871183570 实际 SUCCESS，artifact15381390833（28796 bytes，未过期）包含 libmu1005_omonob_control_REVIEW_ONLY.so、ELF导出检查、SHA、NO_INSTALL，已完成QNX6.5 ARM链接。R385 native BT runtime已有独立产物；R447不能当成已绑定原厂事件线程。复核实际 native_binding.h、BT_QUEUE_BOOTSTRAP_CN、BT_NOTIFY_BINDING_CN：仍无真实 BluetoothServices this、真实 libcomm load bias/owner lease、接收端原厂MFi句柄归属及回收提供者。不要重复编译、空跑模拟、硬填回调或改 donor 指纹；当前没有能安全执行的首连SD安装包。优先取得 MU1005 适配源码/组件或受控同版本台架运行时访问，才能进行实际接线。用户只要求首连，不把画面/声音/自动重连云端完整验收当作前置。固定六项仍未全部完成，本轮仅确认目标产物及同步记录，无新运行代码/新CI。原厂有线和仪表不动。
+
 - R447 run46425472839/job141871183570 实际 SUCCESS：目标 QNX ARM 控制共享库链接、导出检查、产物上传均通过。artifact15381390833，28796 bytes，未过期，名称 R105447-QNX-ARM-CONTROL-NO-INSTALL。现有R385蓝牙库和R447控制库都只是研究模块；缺 MU1005 原厂btstack运行时owner入口、授权MFi调用及独立安全退出，不能将其他固件闭源蓝牙库强装。此次确认产物并记录，不重跑编译或模拟，不新增版本。下一步需要原作者适配MU1005/提供可移植蓝牙接口，或可控目标台架实际运行并验证已有原厂入口；用户已提供蓝牙、热点、认证设备节点等观察，勿重复索取。可准备给作者的精确兼容性请求（未经用户确认不公开发帖）。仍6项未完成，3/4实车验证为主。尚无可安全执行的SD无线测试包。
 
 
