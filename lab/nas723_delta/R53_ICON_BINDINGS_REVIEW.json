@@ -1,0 +1,114 @@
+{
+  "status": "review only; no resource replacement or event modifications",
+  "source": "R52 original mainGroupsWizard disassembly; 14 ButtonWidget3D instances; 9 chosen icons",
+  "sharedBitmap": 8047,
+  "buttons": [
+    {
+      "name": "car",
+      "design": "car",
+      "originalBitmapIds": [
+        8047,
+        8993,
+        8994,
+        8995,
+        8995
+      ]
+    },
+    {
+      "name": "breakdown",
+      "design": "assistance",
+      "originalBitmapIds": [
+        8047,
+        9165,
+        9166,
+        9167,
+        9167
+      ]
+    },
+    {
+      "name": "smartphone",
+      "design": "phone_interface",
+      "originalBitmapIds": [
+        8047,
+        9213,
+        9214,
+        9215,
+        9215
+      ]
+    },
+    {
+      "name": "tone",
+      "design": "sound",
+      "originalBitmapIds": [
+        8047,
+        8777,
+        8778,
+        8779,
+        8779
+      ]
+    },
+    {
+      "name": "tuner",
+      "design": "radio",
+      "originalBitmapIds": [
+        8047,
+        8774,
+        8775,
+        8776,
+        8776
+      ]
+    },
+    {
+      "name": "media",
+      "design": "media",
+      "originalBitmapIds": [
+        8047,
+        8771,
+        8772,
+        8773,
+        8773
+      ]
+    },
+    {
+      "name": "nav",
+      "design": "navigation",
+      "originalBitmapIds": [
+        8047,
+        8768,
+        8769,
+        8770,
+        8770
+      ]
+    },
+    {
+      "name": "online",
+      "design": "connect",
+      "originalBitmapIds": [
+        8047,
+        8702,
+        8703,
+        8704,
+        8704
+      ]
+    },
+    {
+      "name": "tel",
+      "design": "telephone",
+      "originalBitmapIds": [
+        8047,
+        8762,
+        8763,
+        8764,
+        8764
+      ]
+    }
+  ],
+  "keepStock": [
+    "charge",
+    "info",
+    "carPlay",
+    "androidAuto",
+    "baiduCarlife"
+  ],
+  "note": "Original state array semantics and actual 3D icon rendering not yet proven; do not replace shared bitmaps or static screen coordinates."
+}
