@@ -10,9 +10,66 @@
   "deployment_status": "NO_GO",
   "safe_to_flash": false,
   "vehicle_wireless_verified": false,
-  "remaining": 6,
+  "remaining": 4,
   "max_cloud_parallel": 20,
   "steps": [
+    {
+      "id": 1,
+      "name": "蓝牙iAP2接入",
+      "status": "PARTIAL",
+      "blocker": "真实 MU1005 BluetoothServices 对象、原厂线程/生命周期授权、回收证明；现有适配器的实际调用方缺失",
+      "runs": [
+        46452054536,
+        46452874971
+      ]
+    },
+    {
+      "id": 2,
+      "name": "原厂MFi无线认证",
+      "status": "PARTIAL",
+      "blocker": "真实原厂 libairplay 句柄所属进程/会话及有线优先的认证租约；静态 APSMFiSAP_Exchange 调用图不等于 iAP2 认证接通",
+      "runs": [
+        46456037163
+      ]
+    },
+    {
+      "id": 3,
+      "name": "整合已有启动模块、接收器、SD测试包和恢复包",
+      "status": "PARTIAL",
+      "blocker": "接通第1、2项后，绑定真实会话及接收器身份、实际端口和就绪状态，整合安全退出和恢复；无需重写启动指令或普通Wi-Fi",
+      "runs": [
+        46424190263,
+        46438577476,
+        46438578115,
+        46437399411,
+        46446236477
+      ]
+    },
+    {
+      "id": 4,
+      "name": "实车首次连接及恢复验收",
+      "status": "PENDING",
+      "blocker": "完整首连测试包待整合；无线会话、画面声音触控及恢复待停车验证",
+      "runs": []
+    }
+  ],
+  "routes": [
+    "A: OEM first",
+    "B: omonob compatible components",
+    "C: Congo/LuKa portable components"
+  ],
+  "first_connection": "manual",
+  "history_preserved": true,
+  "latest_review": "R456 existing startup reuse; consolidate into integration; no vehicle code change",
+  "next_action": "取得 MU1005 适配组件或受控同版本台架的真实运行接口证据；不重跑同类静态或无硬件测试",
+  "upstream_review": {
+    "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
+    "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
+    "congo": "223b42f90bf7c15fbbbef23259da36caa9bd4994",
+    "new_compatible_release_found": false
+  },
+  "next_action_doc": "docs/R455_NATIVE_BINDING_NEXT_CN.md",
+  "previous_six_step_ledger": [
     {
       "id": 1,
       "name": "蓝牙iAP2接入",
@@ -67,20 +124,20 @@
       "runs": []
     }
   ],
-  "routes": [
-    "A: OEM first",
-    "B: omonob compatible components",
-    "C: Congo/LuKa portable components"
-  ],
-  "first_connection": "manual",
-  "history_preserved": true,
-  "latest_review": "R455 interface readiness review; no vehicle code change",
-  "next_action": "取得 MU1005 适配组件或受控同版本台架的真实运行接口证据；不重跑同类静态或无硬件测试",
-  "upstream_review": {
-    "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
-    "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
-    "congo": "223b42f90bf7c15fbbbef23259da36caa9bd4994",
-    "new_compatible_release_found": false
-  },
-  "next_action_doc": "docs/R455_NATIVE_BINDING_NEXT_CN.md"
+  "development_remaining": 3,
+  "reuse_startup": {
+    "status": "EXISTING_CLOUD_TESTED_NOT_VEHICLE_VERIFIED",
+    "source": [
+      "project/source/src/cp_csm.c",
+      "project/source/src/cp_wireless.c",
+      "project/source/src/cp_step04_session.c",
+      "lab/mu1005_omonob_session/cp_omonob_session.c"
+    ],
+    "runs": [
+      46424190263,
+      46438577476,
+      46438578115
+    ],
+    "note": "Congo/LuKa 同类启动协议；现有 DiPlay-derived encoder 复用。不同接收器身份字段不可盲用。"
+  }
 }
