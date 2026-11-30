@@ -1,0 +1,69 @@
+name: K0384 selective EFS inventory (read only)
+on:
+  push:
+    branches: [research/firmware-skin-fingerprints]
+    paths: [.github/workflows/k0384-selective-efs.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Compare recorded archive metadata for variants 41 and 51
+        run: |
+          mkdir -p input report
+          gh run download 46469512823 --repo "$GITHUB_REPOSITORY" --name K0384-legacy-directory-report --dir input
+          python3 - <<'PY'
+          import pathlib,re,json
+          data=pathlib.Path("input/K0384-archive-directory.txt").read_text(errors="replace")
+          rows=[]
+          for block in re.split(r"\n\s*\n",data):
+              f=dict(line.split(" = ",1) for line in block.splitlines() if " = " in line)
+              if re.fullmatch(r"3GPCN384AU3G/MU9498/(efs-system|efs-extended|ifs-root)/(41|51)/default/[^/]+",f.get("Path","")):
+                  rows.append({k:f.get(k) for k in ("Path","Size","CRC","Encrypted","Method")})
+          assert len(rows)==6, rows
+          pairs={}
+          for kind in ("efs-system","efs-extended","ifs-root"):
+              a,b=sorted([x for x in rows if "/"+kind+"/" in x["Path"]],key=lambda x:x["Path"])
+              pairs[kind]={"same_size":a["Size"]==b["Size"],"same_crc":bool(a["CRC"] and b["CRC"] and a["CRC"]==b["CRC"]),"note":"Archive CRC is preliminary, not SHA-256 proof"}
+          result={"entries":rows,"variant_comparison":pairs,"status":"Metadata only; archive encryption still requires valid password"}
+          pathlib.Path("report/variant-comparison.json").write_text(json.dumps(result,indent=2))
+          print(json.dumps(result,indent=2))
+          PY
+      - name: Selectively extract and inventory if an authorized password is configured
+        env:
+          ARCHIVE_PASSWORD: ${{ secrets.K0384_ARCHIVE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$ARCHIVE_PASSWORD" ]; then
+            echo 'BLOCKED: no authorized archive password configured' | tee report/extraction-status.txt
+            exit 0
+          fi
+          mkdir -p firmware extracted
+          gh run download 46358088503 --repo "$GITHUB_REPOSITORY" --name Audi-K0384-original --dir firmware
+          src=$(find firmware -type f -iname '*.rar' -print -quit)
+          test -n "$src"
+          for v in 41 51; do
+            target="3GPCN384AU3G/MU9498/efs-system/$v/default/efs-system.efs"
+            7z x -y "-p$ARCHIVE_PASSWORD" -oextracted "$src" "$target" > /dev/null
+            test "$(stat -c %s "extracted/$target")" = 49283072
+            sha256sum "extracted/$target" >> report/efs-sha256.txt
+          done
+          git clone --depth 1 https://github.com/dspl1236/MMI3G-Toolkit.git toolkit
+          git -C toolkit rev-parse HEAD > report/toolkit-commit.txt
+          for v in 41 51; do
+            python3 toolkit/tools/walk_f3s_efs.py "extracted/3GPCN384AU3G/MU9498/efs-system/$v/default/efs-system.efs" --format detailed > "report/efs-$v-list.txt"
+          done
+          echo 'EFS inventoried; music background not yet verified' > report/extraction-status.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: K0384-selective-efs-report
+          path: report/
+          retention-days: 14
+          if-no-files-found: error
