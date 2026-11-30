@@ -44,14 +44,18 @@ def test_native_adopt_dispatch_never_creates_socket():
         assert not re.search(r"\bpoll\s*\(",code),name
     common=code_only(body("adopt_stock_common"))
     assert "au98_adopt_with_ack(" in common and "au98_adopt(" in common
-    assert "mu_bt_native_attach_ack_context" in common
+    assert re.search(r"alternate\s*\?\s*au98_adopt_with_ack\([^;]*?,\s*alternate\s*\)",common)
+    assert "mu_bt_native_attach_ack_context" in code_only(body("au98_drive_stock_native_ack"))
+    assert "NativeDispatch d={proof,o,verified,ctx,attach}" in code_only(body("au98_drive_stock_native_wire"))
+    assert "au98_guard_published_daemon" in code_only(body("au98_drive_stock_native_wire"))
     ready=code_only(body("socket_ready"))
     assert re.search(r"\bpoll\s*\(\s*&p\s*,\s*1\s*,\s*0\s*\)",ready)
     assert "MSG_PEEK" in ready
-    for name in ("au98_drive_stock_native","au98_drive_stock_native_ack"):
+    for name in ("au98_drive_stock_native","au98_drive_stock_native_ack","au98_drive_stock_native_wire"):
         code=code_only(body(name))
         assert "au98_drive(" in code and "adopt_dispatch" in code
         assert "au98_publish(" not in code and "au98_bind_stock_native(" not in code
+        assert not re.search(r"\b(?:socket|connect|connected|poll|au98_prepare_daemon_socket)\s*\(",code),name
 
 def test_blocking_connect_is_worker_only_api():
     b=code_only(body("au98_prepare_daemon_socket"))
