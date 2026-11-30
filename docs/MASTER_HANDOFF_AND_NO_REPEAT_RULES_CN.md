@@ -6,6 +6,8 @@
 状态：**研发中 / NO INSTALL / 无线首连未验收**
 
 ## 新对话先读：R444 接续卡（覆盖下方历史任务及旧进度）
+- R444 run46420536550/job141854235429 SUCCESS，实际日志原版 libbtwcp 导出 pthread_cond_timedwait、pthread_cond_wait、pthread_setname_np，导入 dlsym/devctl 等，含 MU1102/bench-896c9d58、MU1440/d2b55046 (MU1102 +8)、CarPlayStart、WiFiInfo、MFi、RFCOMM、BTWCP_PK 等字符串；直接 literal branch 候选为空，不能反推无固定地址或可直接移植。用户确认原作者首次手动蓝牙+热点方案，不要求自动重连。原版 receiver/配对数据已成功，保留其原样；本车蓝牙适配须有实际可复用的目标 owner 或原作者可移植源代码，不以替换哈希/强制启用代替。R103 已有 LinkEngine、R98原厂蓝牙适配研究，不能把 Congo 专用通信接口直接交给 omonob receiver；不重新实现已存在协议，也不重开旧扫描。此轮仅确认结果、锁定手动方案和同步记录，无新运行代码或CI，尚无可执行实车包。原厂有线及仪表投屏不动。
+
 
 - R443 run46419286285/job141849947937 实际日志 PAIR_DIR_WRITABLE、原版接收器启动、配对身份 pi/pk 生成、PAIR_PUBLIC_KEY_FILE_CREATED、等待手机、8秒仍运行，未见 kWriteErr；CI在 grep -Fx 成功标记处失败（疑似串口行尾，未证具体），属于结果匹配故障，不重跑已获证据的存储/启动。日志中有隔离guest生成的公开身份和公钥，不代表车主密钥或手机认证。多播加入仍因隔离环境失败。R444 新增精确 donor libbtwcp 与本车原始 btstack 的只读候选调用/初始化/导入导出比对，区别于 R307/R440 已完成的基础库扫描，不启动 QNX，不改二进制、不写车。原作者只发布蓝牙库成品，harman-f e3161d169ee4354852958d6277d592f4957945eb 原型虽有源代码，但 owner hook 固定 MU1440 地址且官方明确未实车验证，不能直接替代。R444 候选扫描不能证明调用 ABI、不能据候选地址盲改。唯一重点是本车蓝牙桥；未生成实车包，缺真实手机认证及恢复证据。若无法从实际代码得到可移植入口，须明确阻塞，不循环新增泛化审计。
 
