@@ -2,10 +2,14 @@
 
 更新：2026-11-30 16:09（用户当地时间）
 研发分支：`mu1005-si-cprx-real-review`
-最新交接：**R433（R432 结果与路线调整）**
+最新交接：**R435（R434 有线/空闲实车证据确认）**
 状态：**研发中 / NO INSTALL / 无线首连未验收**
 
-## 新对话先读：R433 接续卡（覆盖下方历史任务及旧进度）
+## 新对话先读：R435 接续卡（覆盖下方历史任务及旧进度）
+
+- R434 实车两组证据已经取得，不再重测：第一次用户明确未插USB、未连CarPlay，IPOD ABSENT/ABSENT、DIO ABSENT/ABSENT；第二次按插USB要求操作后照片 IPOD SEEN/NO_NAME、DIO NO_PATH/SEEN；两次 SI、BT、CONN 都是 NO_PATH/NO_NAME，R434 DONE。2026-11-30 实际复核 R434.zip（SHA256 56ca7aa3e60353513df9b2b2b23011e8721301b04e1130c0fce5b2d873de0c24；ZIP完整性通过），mod/custom.sh SHA256 22f837eb57ac15f700adbf8043d5dd8d7d46ba5b4fe3dc0ecd8cf8b5853e0f5b。脚本用pidin ar匹配实际进程名称，pidin -p PID fds包含/dev/i2c8则SEEN，mem包含libairplay.so则SEEN。证实USB状态下mm-ipod有设备路径匹配、DIO映射库名；不是内核独占证明，也不表示空闲时DIO原厂库句柄仍可借用。NO_PATH/NO_NAME仅查询成功未匹配字串，不能推出系统其他进程不占用。用户已被告知拔线，暂不再上车测试。
+- R435 重新核对现有 R41 stock MFi 与 R72/73/85：已有原厂单一接收器及有线抢占恢复代码，仍需要真实OEM owner回调、会话授权、真实退出与恢复；R434不提供这些。不要直接将mm-ipod缺席当作许可、不要另外加载一份原厂库来冒充已接线，不杀原厂进程，不动仪表投屏。当前不能仅凭云端或只读快照完成真实无线认证。若需要继续原车纯软件，必须取得可执行的真实原厂生命周期接入证据及受控验证环境；不能为了进度再做同样的诊断、重复静态扫描或只增加fixture。若用户优先实际能用且原厂有线稳定，可另行讨论兼容有线CarPlay的正规无线转换器，非原车纯软件完成。R435仅核实实车数据和现有源码、更新交接，未修改运行代码，未启动新CI，NO INSTALL。
+
 
 - R432 run46380930473：factory-driver job141719578453 SUCCESS，原厂 stage1 i2c-tegra2 SHA256 2187fbb01c554a5fe132b3d54e5f6ab10551be9800b83227c623da361acce772，i2cioc SHA256 ced68bdeb90d79f83603416eaf8a30e133c4dcaa8439a6bf744f9820a62644a6；两者无可用命名符号，i2c-tegra2仅iofunc_devctl字符串，不足以确认LOCK/UNLOCK。native-i2c-header job141719578913 FAILURE，实际编译器缺hw/i2c.h，不是车机驱动不支持的证据。R433 核实 QNX 6.5 SP1 官方 I2C framework https://www.qnx.com/developers/docs/6.5.0SP1.update/com.qnx.doc.neutrino_technotes/i2c_framework.html ：标准单线程resource manager逐次处理事务，支持命令列表未列LOCK/UNLOCK；旧6.3.2文档 https://www.qnx.com/developers/docs/6.3.2/neutrino/technotes/i2c_framework.html 明确锁仅多线程版本支持。因此不能把LuKa锁当成MU1005必然支持，禁止用手写常量编译通过冒充兼容，也不继续反复测试无硬件guest。优先原厂已有API和原厂owner；缺真实运行时授权和安全退场，现需讨论最小实车新增取证（仅观察原厂FD或已有日志，非授权/签名；若需调用原厂诊断须先确认其副作用及恢复）或经验证的独立硬件方案。此次仅结果/官方文档核实与交接，无新代码/CI/安装包。
 
