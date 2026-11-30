@@ -1,0 +1,156 @@
+name: NAS 3.723 R83 full size texture, icon alpha and hash speed (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/nas723-r83-visual-proof.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        image: [app70]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 86baa108ec490e0863f49bf15eb7a8b95cbb311d
+          sparse-checkout: tools
+          persist-credentials: false
+      - name: Reuse retained firmware artifact
+        run: |
+          mkdir -p firmware report
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          test -s firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          7z t firmware/*.7z > /dev/null
+      - name: Prepare previously used read-only extraction tools
+        run: |
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv /tmp/extract-venv
+          /tmp/extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+          git clone --depth 1 https://github.com/tfourj/MIB2-Patcher.git jxe-tools
+      - name: Extract the selected stock image in runner temporary storage
+        run: |
+          set -euo pipefail
+          src=firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          if [ "$IMAGE" = app70 ]; then
+            python3 tools/mu1005_extract_app70.py "$src" "$RUNNER_TEMP/app70/app.img"
+            /tmp/extract-venv/bin/python extractor/tools/extract_firmware.py --source "$RUNNER_TEMP/app70/app.img" --output "$RUNNER_TEMP/hmi-tree" --variant 70 --qnxmount-root "$PWD/qnxmount" >/dev/null
+          else
+            /tmp/extract-venv/bin/python tools/mu1005_extract_stage2.py "$src" "$RUNNER_TEMP/hmi-tree" --toolkit extractor --qnxmount qnxmount --report "$RUNNER_TEMP/stage2-summary.json"
+          fi
+      - name: Check exact R82 state and test R83 candidate paths without touching any car
+        run: |
+          set -euo pipefail
+          git init upstream
+          git -C upstream remote add origin https://github.com/Toprr/audi-a6-a7-c7-mib2-high-diy-info-database-carplay-cockpit-overlay-vehicle-data-3d-car-model-kzb-mods.git
+          git -C upstream fetch --depth 1 origin 9585ea88907411958a58ebb01e89b3c452abc73c
+          git -C upstream checkout --detach FETCH_HEAD
+          KZB=$(find "$RUNNER_TEMP/hmi-tree/filesystems" -name content.kzb -type f -print -quit)
+          export KZB
+          python3 upstream/tools/kzb/kzb_dir.py "$KZB" "$RUNNER_TEMP/kzb-dir.json"
+          gh run download 46355953112 --repo "$GITHUB_REPOSITORY" --name nas723-r61-icon-merge --dir "$RUNNER_TEMP/prior61"
+          gh run download 46367704695 --repo "$GITHUB_REPOSITORY" --name nas723-r75-native-delta --dir "$RUNNER_TEMP/prior75"
+          python3 -m venv "$RUNNER_TEMP/fit"
+          "$RUNNER_TEMP/fit/bin/pip" -q install pillow
+          "$RUNNER_TEMP/fit/bin/python" - <<'PY'
+          import os,pathlib,hashlib,json,struct,io,zlib,base64,subprocess,time
+          from PIL import Image,ImageFilter
+          root=pathlib.Path(os.environ['RUNNER_TEMP']); out=pathlib.Path('report')
+          d=pathlib.Path(os.environ['KZB']).read_bytes(); sha=lambda b:hashlib.sha256(b).hexdigest()
+          assert sha(d)=='c5206df5814e48e5f521203ac18cc72ed136afaa06f7fef8f285e64a42a2111e'
+          es=json.loads((root/'kzb-dir.json').read_text())['files']
+          prior=json.loads((root/'prior61/result.json').read_text())
+          r82=bytearray(d); rows=[]
+          for x in prior['ranges']:
+              name=pathlib.Path(x['path']).name; a=x['offset']; n=x['length']
+              b=(root/'prior61'/(name+'.slot')).read_bytes(); assert len(b)==n
+              r82[a:a+n]=b;rows.append((a,n,name))
+          e=es[5278]; assert e['path']=='/Resource Files/Images/MIB1_WizardRing.png' and e['size']==22989
+          a=e['off']+4;n=e['size'];r82[a:a+n]=(root/'prior75/main-native.png.slot').read_bytes();rows.append((a,n,'MIB1_WizardRing.png'))
+          assert sha(r82)=='320631c09b5bbc68d1f4909cde9823e028e4597e3ff65bbbbed133ae619abc35'
+          print('R83_R82_EXACT',sha(r82),len(r82))
+          def png(im):
+              f=io.BytesIO();im.save(f,format='PNG',optimize=True);return f.getvalue()
+          def pad(b,n):
+              assert len(b)+20<=n
+              t=b'tEXtComment\0'+b' '*(n-len(b)-20)
+              return b[:-12]+struct.pack('>I',len(t)-4)+t+struct.pack('>I',zlib.crc32(t)&0xffffffff)+b[-12:]
+          def image(b):
+              im=Image.open(io.BytesIO(b));im.load();return im
+          fixed=bytearray(r82);icons=[]
+          for stem in ('media','nav'):
+              name='d4_wizard_maingroups_'+stem+'_enabled.png'
+              hl='d4_wizard_maingroups_'+stem+'_highlighted.png'
+              i=next(x for x in es if pathlib.Path(x['path']).name==name)
+              j=next(x for x in es if pathlib.Path(x['path']).name==hl)
+              x=i['off']+4; y=j['off']+4
+              prev=image(r82[x:x+i['size']]); h=image(r82[y:y+j['size']])
+              assert prev.mode=='RGB' and h.mode=='RGBA' and prev.size==h.size
+              # Reuse the existing icon silhouette and its antialiased alpha;
+              # do not change dimensions, placement, selection or menu behavior.
+              white=Image.new('RGBA',h.size,(245,245,245,255));white.putalpha(h.getchannel('A'))
+              b=pad(png(white),i['size']); assert image(b).mode=='RGBA' and image(b).getchannel('A').getextrema()==(0,255)
+              fixed[x:x+i['size']]=b; (out/(name+'.slot')).write_bytes(b)
+              icons.append(dict(name=name,offset=x,length=len(b),old_sha256=sha(r82[x:x+len(b)]),new_sha256=sha(b),stock_mode=image(d[x:x+len(b)]).mode,target_mode='RGBA',size=white.size))
+          # Existing 18 icon offsets and menu geometry remain unchanged.
+          # Test large texture relocation with the prior approved source (only
+          # 160x96 here). It is NOT the final original 800x480 photo.
+          src=image(base64.b64decode('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABcQERQRDhcUEhQaGBcbIjklIh8fIkYyNSk5UkhXVVFIUE5bZoNvW2F8Yk5QcptzfIeLkpSSWG2grJ+OqoOPko3/2wBDARgaGiIeIkMlJUONXlBejY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY3/wAARCABgAKADASIAAhEBAxEB/8QAGgAAAwEBAQEAAAAAAAAAAAAAAAECAwQFBv/EADQQAAEEAAQCBgkEAwAAAAAAAAEAAgMRBBIhMSJREzJBYXGRFDNSgZKhwdHhI0JTcgWCsf/EABcBAQEBAQAAAAAAAAAAAAAAAAABAgP/xAAcEQEBAQEAAgMAAAAAAAAAAAAAAREhAjESMlH/2gAMAwEAAhEDEQA/APl6TpNCBITTQJJUhUJJUhQJUHc0kUgsUdk6WdKw4jfVFUraSFIo7JqK7oXxzxdBP1Ts7taeYXBiMO/DymN9X2EbEcwtGml2MczFQ9DKaI6j/ZP2WPq17eS5t0toY+FpPtUnJE6GUxvFOBW0QDcLmd/J9UtJHZKAx07W0OAfVeNIS5jT+0UPFembxeLk1IjyX/b8LlkiJhiAG4as+PGvLrlpNNFLs4lSaaKVCpFJ0hAkUmikCpOk6RSBUilVIpAqVBxHelSKUGjXAqg7KVjSeqmLrrfJHPGGSENe3qv+h7lyGQmHoz1Q6/FQ+7AvRas6P0cgk5848KWcxrdepgxGyUumdQMQoDfcrnxGKAwUUUbGtrKSe00rGHz4hwilY/gB61dp5rmlw8jMJHI4U05aNhc5JrdvHIAnSscLgQdR2q2Nzv4rdz1XdxZUilq5gBPK0so5oM6RS0IvYJZUEUnSrKjKgmkUryoyoqKTpWGqgxDGVIpbZDyUkDUDcIIpFIzSA9VnvVcbn0zKe2qTTNYyjqqf2+9bvie7rNylvzSMLhGSWkcQU2L8bCaS15okadilz39E0ZjWmi2MZEpHIBYP6gHgnDph9aaX4LqwrozJxvLf9b+q5RG29Zh7mlaxsiz6yu9zfyiNpZYczQG+Lg2ifmoxDoWv4C8+ICzIiz7vPuH3RL0Jdwh/mEAJGBo1de50/KQezQG9O5K4q9Wfi/CA5n8Y95KosSNy2Sb17EhK2tQbS6Rv8bPI/dAkrZkfwhBrG6Mtt5cN9h3KOlF6bd6pmIcG7N+EJdPJ7RHgoNOlaTwsO/K1oHNNU2T4LWPTyV13eapk7w4cR80xdTjC5rraXtaOqCKWWSV3t34rqmnc+TNetK5Jy6Jo5dynR5wNk0TQ61lDWSSguDS4bWusTEHsXbg5QeuGHxbaW4smvFp7XhmUhx7Oa9CPDTPwuVzS0h+zQD71visR+twBo07G0o9MkEdDTVZu1ZkaegvbK4W4gtu3M31K45MFI3Dseb1y2Kortjx0oIJJ3Uu/yEpoZjWik1rjyAVQKi0wV1cVE6oJU9qCgaEkWgadqbRaC70Ram0Wgu0wdVFp2g0zWU3PsAarK0703RV2t4ZSFyhaMUqxUzy56mzlQWOc6mgk8gt24OXJx1GObzX5U2RfbG1JJXW6PDRdaUyHkwV8z9li/EsHq4WDvdxH5qSljgtNTaLW2FIU2i0FItK0Wgaam0IKTSC2hw0s5qKNz/6i0VmmF1DBBnrpoo+7NmPkE7wcWwkmPecg+VlZ1ccwaSuiPAzyNzNjdl9o6DzKPT3MP6LI4v6N18zqspcXLKbfI5x7zadXjo9Ghj9diGX7MYzHz2QJ8NEeCEv75HfQLhLydypzJn6a7ZMfKbDCI28mDL/xc/SE7nVYkphyuJrVz7WZKRKm0TX/2Q==')).convert('RGB')
+          sharp=src.resize((800,480),Image.Resampling.LANCZOS).filter(ImageFilter.UnsharpMask(radius=1.1,percent=90,threshold=2))
+          large=png(sharp); assert len(large)>n and image(large).size==(800,480)
+          (out/'main-relocation-preview.png').write_bytes(large)
+          # Keep existing resources and indexes intact; relocate only one image blob.
+          # Record all header fields that could be file length / resource data length.
+          hd=[dict(offset=k,big=struct.unpack_from('>I',d,k)[0],little=struct.unpack_from('<I',d,k)[0]) for k in range(0,60,4)]
+          # A relocation proof is structural, not confirmation of Kanzi loader support.
+          # Do not automatically rewrite unknown header words.
+          assert d[e['off']:e['off']+4]==b'\0'*4
+          oldentry=bytes(fixed[e['entry']:e['entry']+16])
+          newoff=(len(fixed)+3)&~3
+          enlarged=bytearray(fixed)+b'\0'*(newoff-len(fixed))+b'\0'*4+large
+          struct.pack_into('>II',enlarged,e['entry'],newoff,len(large))
+          # Parse the modified directory, compare all entries, prove complete byte reversal.
+          test=root/'r83-large-candidate.kzb';test.write_bytes(enlarged)
+          subprocess.run(['python3','upstream/tools/kzb/kzb_dir.py',str(test),str(root/'r83-dir.json')],check=True)
+          got=json.loads((root/'r83-dir.json').read_text())['files'];assert len(got)==len(es)
+          for k,(before,after) in enumerate(zip(es,got)):
+              if k==5278:
+                  assert after==dict(before,off=newoff,size=len(large))
+                  assert image(enlarged[newoff+4:newoff+4+len(large)]).tobytes()==sharp.tobytes()
+              else:assert before==after
+          reverse=bytearray(enlarged[:len(d)]);reverse[e['entry']:e['entry']+16]=oldentry
+          for x,y,name in rows:reverse[x:x+y]=d[x:x+y]
+          assert reverse==d
+          # Native/Java hashing performance is measured on host; actual QNX tools
+          # must still be verified. Do not skip any original checks.
+          t=time.monotonic();h=subprocess.check_output(['sha256sum',os.environ['KZB']],text=True).split()[0];elapsed=time.monotonic()-t;assert h==sha(d)
+          files=pathlib.Path(root/'hmi-tree/filesystems')
+          native_tools=[str(p.relative_to(files)) for p in files.rglob('*') if p.is_file() and p.name in ('sha256sum','openssl','sha1sum')]
+          report=dict(r82_sha256=sha(r82),icon_changes=icons,relocation=dict(old_slot=n,new_png=len(large),old_offset=e['off'],new_offset=newoff,entry=e['entry'],old_length=len(d),new_length=len(enlarged),header=hd,host_directory_roundtrip=True,stock_reversal_exact=True,source='prior low-resolution image, enlarged structural proof only'),host_native_hash_seconds=elapsed,app_native_hash_tools=native_tools,scope='NO INSTALL; alpha format change and appended PNG require target runtime validation')
+          (out/'r83-proof.json').write_text(json.dumps(report,indent=2))
+          print('R83_ALPHA_HOST_OK',len(icons),'R83_RELOCATION_STRUCTURAL_OK',n,len(large),'R83_STOCK_RESTORE_EXACT')
+          print('R83_HASH_HOST',elapsed,'APP_TOOL_CANDIDATES',native_tools)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nas723-r83-visual-proof
+          path: report/
+          if-no-files-found: error
+          retention-days: 14
