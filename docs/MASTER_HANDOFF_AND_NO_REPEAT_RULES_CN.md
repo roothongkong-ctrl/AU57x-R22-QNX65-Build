@@ -1,9 +1,34 @@
 # 无线 CarPlay｜唯一主交接入口
 
-更新：2026-11-27（本轮文档交接）
+更新：2026-11-30 16:09（用户当地时间）
 研发分支：`mu1005-si-cprx-real-review`
-最近已验收的功能研发基线：**R105.156 / 88b0ceace9e8da91b03f33188eb61f9271a2cc95**；R105.157 静态测试通过（run 46004940954）；R105.158 四路静态检查及四路集成回归已通过；实际配置读取未闭环
-状态：**SOURCE REVIEW ONLY / NO INSTALL / NOT VEHICLE VERIFIED**
+最新交接：**R429（汇总 R428 实车证据）**
+状态：**研发中 / NO INSTALL / 无线首连未验收**
+
+## 新对话先读：R429 接续卡（覆盖下方历史任务及旧进度）
+
+**目标**：2017 Audi A6L C7 / MHI2_CN_AU57x_K1006_2（MU1005，QNX 6.5 ARM/Tegra）实现无线 CarPlay 首连；保留原厂有线 CarPlay 和现有仪表投屏，不要求先完成全部扩展功能。先成功的安全路线优先；允许灵活换方案。独立云端任务最多20路，不凑数、不重复。
+
+### 已完成，不再重测
+- 原厂蓝牙自动连接、2.4GHz Wi-Fi 关联、有线 CarPlay 画面/声音：已有用户确认及 R106 实车记录。
+- R427 实车照片：`MFI LOCAL=YES MMX=YES`、`CTX=LOCAL PIDIN=OK`、`I2C=3 BT=1 IPOD=0 DIO=0`、`WCP=0 PAIR=0 FD=NOT_CHECKED`、`R427 DONE - PHOTO ONLY`。原厂 /dev/i2c8 节点存在，驱动进程可见；仅该时刻候选进程未运行，不能证明芯片全局独占、签名成功或无线认证完成。
+- MIB 入口已证：用户实车使用 **omonob 修改版 M.I.B. V3.8.0 CarPlay Maps VC，GEM 4.12s**；无 SSH，仅 SD1 + 绿屏 Advanced Settings → Run Custom Script。已真实执行 /net/mmx/fs/sda0/mod/custom.sh。上游 Mr-MIBonk 的 V3.8.0 下载地址未核实，不再提供该猜测链接。
+- R425 的 printf cannot execute 已在 R426/R427 修复，R427 echo 屏幕输出成功；R417/R426 未生成 SD 报告，不再索取或重复运行；新增取证优先屏幕短输出，不依赖 printf/date 或 SD 写报告。若用户需要完整绿屏包，须先取得并核实其 omonob 3.8.0 原始包，再只替换 mod/custom.sh；目前尚无完整原包。
+- R419 软件诊断/门禁/ARM 编译 3/3；R422 固件三域检查；R423 原厂启动/Congo/LuKa 静态检查 3/3。以上不等于实车无线认证。
+
+### 下一步（仅剩核心目标）
+1. 优先复用 Congo 已有原版启动和 R395/396/419 适配，核实原厂运行时 owner/认证授权、真实子进程及监听；原厂 API 和 LuKa 作为备选，区别 iAP2 认证与 receiver pairing，不混用未经 ABI 验证的库。
+2. 在合法真实芯片认证、原厂有线优先、恢复路径已证实的前提下验证无线首连。R427 的节点存在不能直接替代 auth_device_owned，不能以假的签名、监听或模拟授权充数。
+3. 现阶段不需要用户再上车重复采集；确实有新且必要的取证才给出经过检查的最小文件和操作。未完成认证接入不得宣称可安装。
+
+### 快速读取入口
+- 原厂固件归档：run45923122041 / artifact15166526723（R422 时确认未过期）；SHA及提取方式见 R422 workflow。
+- R419：run46372382466；R415：run46365280228（无实体芯片，wcppaird监听，wcpd认证初始化失败，不再重复此模拟）。
+- R422：run46373562504；R423：run46374383187。
+- 原厂接口：docs/R41_STOCK_MFI_INTEGRATION_CN.md；上游对照：docs/R105420_UPSTREAM_REAL_MFI_REUSE_CN.md。
+- 现有启动模块：lab/mu1005_congo_final/congo_daemon_start.c、congo_first_start.c、congo_native_wire.c；优先阅读和复用，避免重写。
+- 本轮 R429 仅文档接续，未新增功能代码或 CI。最新运行源码/任务状态以实际 GitHub head、Actions 和日志核实为准。
+- 给用户汇报简洁：完成项、剩余项、真实阻塞、下一步；不要把文档或模拟通过称为实车成功。
 
 ## 最新接续快照（2026-11-30，覆盖旧版下一任务）
 - R428 新实车证据，2026-11-30：R425照片出现printf cannot execute；R426/R427屏幕明确完成，MIB菜单实际调用/net/mmx/fs/sda0/mod/custom.sh已验证，禁止重复调查入口或要求R417/R426报告。用户R427两张照片与实际ZIP mod/custom.sh交叉核对：MFI LOCAL=YES MMX=YES（/dev/i2c8及网络别名存在，不表示两颗芯片），CTX=LOCAL PIDIN=OK，I2C=3（按命令名i2c-tegra2计数）、BT=1、IPOD=0 DIO=0 WCP=0 PAIR=0、FD=NOT_CHECKED（四个候选进程均为0，不是空闲租约证据）。MIB V3.8.0 CarPlay Maps VC omonob版，GEM4.12s；非上游Mr-MIBonk官方V3.8标签已核实的声明，不再让用户下载错误版本。真实设备路径门槛已满足；无需重复节点、基础蓝牙、Wi-Fi、USB、有线媒体测试；当前仅确认一时刻候选进程未出现，不代表全局独占或真实无线认证。R395/419已有设备检查和原版进程启动适配，R295/R41原厂接口已有，禁止以设备存在直接将auth_device_owned置1，禁止重复无芯片QEMU。下一步原厂owner运行时授权和真实首连；若需要额外实车取证，仅新增有针对性、屏幕简洁输出（echo，无printf/date依赖），不依赖SD报告。保持原厂有线与仪表投屏，NO INSTALL。本轮实际交接，不新增运行源码或CI。
