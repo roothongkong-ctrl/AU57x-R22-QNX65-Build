@@ -1,0 +1,100 @@
+name: R539 original Audi PIC and relocation-aware start caller search (read-only)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105539-audi-pic-caller.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+jobs:
+  startup-caller:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context=r539/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+      - uses: ./.github/actions/mu1005-oem-elf
+        id: oem
+        with:
+          require-cache: 'true'
+          github-token: ${{ github.token }}
+      - name: Resolve original service table references through PIC and relocations
+        env:
+          OEM: ${{ steps.oem.outputs.root }}
+        run: |
+          set -euo pipefail
+          python3 -m venv /tmp/r538
+          /tmp/r538/bin/pip install -q capstone==5.0.3 pyelftools==0.31
+          mkdir -p evidence
+          /tmp/r538/bin/python - "$OEM" <<'PY'
+          import sys,struct,json
+          from pathlib import Path
+          sys.path.insert(0,"lab/mu1005_first_link_matrix")
+          from probe import Binary,load
+          from capstone import Cs,CS_ARCH_ARM,CS_MODE_ARM
+          from capstone.arm import ARM_OP_REG,ARM_OP_MEM,ARM_REG_PC
+          b=Binary(load(Path(sys.argv[1]).resolve(),"btstack"))
+          md=Cs(CS_ARCH_ARM,CS_MODE_ARM);md.detail=True
+          assert b.word(0x2be500)==0x11e9b0
+          assert b.word(0x11ec98)==0xe5c531b0
+          assert b.word(0x125968)==0xeb055604
+          assert b.word(0x11de34)==0xeb0574d1
+          # Use the previously validated ARM PIC constant propagation.
+          # Prior literal-only scan had zero hits; address tables may be
+          # reached through GOT slots and relative address construction.
+          from trace import trace,selftest
+          selftest()
+          tables={0x2be500:"BluetoothServices_start_table",0x11e9b0:"startBtStack",
+                  0x125908:"service_stop",0x27b180:"OSAPI_stop"}
+          # Generic BtJobStartService is not evidence of SDK startup.
+          # Include exact service/stop methods and relocation-adjusted
+          # pointer slots only.
+          for n in range(-8,12,4):
+              tables.setdefault(0x2be500+n,"BluetoothServices_table_relative")
+          slots={}
+          for sec in b.e.iter_sections():
+              if not sec["sh_flags"]&2 or sec["sh_flags"]&4 or sec["sh_type"]=="SHT_NOBITS":continue
+              data=sec.data();base=int(sec["sh_addr"])
+              for off in range(0,len(data)-3,4):
+                  a=base+off;v=struct.unpack_from("<I",data,off)[0]
+                  values={v}|{(x["symbol_va"]+(x["addend"] if x["addend"] is not None else v))&0xffffffff for x in b.reloc.get(a,[])}
+                  matches=values&tables.keys()
+                  if matches:slots[a]="slot:"+",".join(tables[x] for x in sorted(matches))
+          hits=trace(b.code,b.va,b.word,{**tables,**slots})
+          def context(addr):
+              a=int(addr,16)
+              out=[]
+              for p in range(a-16,a+65,4):
+                  w=b.word(p)
+                  if w is None:continue
+                  ins=next(md.disasm(w.to_bytes(4,"little"),p,count=1),None)
+                  if ins:out.append({"address":hex(p),"instruction":ins.mnemonic+" "+ins.op_str})
+              return out
+          for h in hits:h["owner"]=b.owner(int(h["va"],16));h["window"]=context(h["va"])
+          direct=[]
+          from probe import prel_branch
+          for off in range(0,len(b.code)-3,4):
+              a=b.va+off
+              target=prel_branch(struct.unpack_from("<I",b.code,off)[0],a)
+              if target in (0x11e9b0,0x125908,0x27b180):
+                  direct.append({"site":hex(a),"target":hex(target),"owner":b.owner(a)})
+          report={"scope":"AUDI_PIC_RELOCATION_CANDIDATES","pointer_slots":{hex(k):v for k,v in slots.items()},
+                  "references":hits,"direct_calls":direct,"startup_store":"0x11ec98",
+                  "actual_virtual_target_proven":False,"runtime_lease_proven":False,"installable":False}
+          Path("evidence/R539.json").write_text(json.dumps(report,indent=2)+"\n")
+          print("R539_PIC_REFERENCES",len(hits),"POINTER_SLOTS",len(slots),"DIRECT_CALLS",len(direct))
+          for h in hits[:100]:print("R539_REFERENCE",h["va"],h["marker"],h["owner"])
+          for h in direct:print("R539_DIRECT",h)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R539-Audi-pic-caller-evidence
+          path: evidence/
+          if-no-files-found: warn
+      - if: always()
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=${{ job.status == 'success' && 'success' || 'failure' }} -f context=r539/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
