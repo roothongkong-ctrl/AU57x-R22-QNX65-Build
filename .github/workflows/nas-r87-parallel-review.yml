@@ -1,0 +1,68 @@
+name: R87 parallel progress API and native icon review
+on:
+  push:
+    branches: [nas-r86-cloud-review]
+    paths: ['.github/workflows/nas-r87-parallel-review.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  progress:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        repo: [MacsInSpace/mib-cluster-map, jilleb/mib2-toolbox, harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit]
+    steps:
+      - name: Inventory public source for actual SWDL progress interfaces
+        env:
+          SOURCE: ${{ matrix.repo }}
+        run: |
+          set -eu
+          git clone --depth 1 "https://github.com/$SOURCE.git" upstream
+          mkdir report
+          git -C upstream rev-parse HEAD > report/commit.txt
+          git -C upstream grep -inE 'SWDLScript.Result|SWDL.*[Pp]rogress|[Pp]rogress.*SWDL|FinalScript.*[Pp]rogress|[Pp]ercent.*[Ss][Ww][Dd][Ll]' -- '*.sh' '*.py' '*.cpp' '*.c' '*.h' '*.txt' '*.md' > report/progress.txt || test $? = 1
+          cat report/progress.txt
+          echo 'Source inventory only; no verified active percentage interface.' > report/scope.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: progress-${{ strategy.job-index }}
+          path: report
+          retention-days: 14
+  icon:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Audit existing native icon slot alpha and corner pixels
+        run: |
+          set -eu
+          mkdir -p prior61 prior83 priornav report
+          gh run download 46355953112 --repo "$GITHUB_REPOSITORY" --name nas723-r61-icon-merge --dir prior61
+          gh run download 46377292243 --repo "$GITHUB_REPOSITORY" --name nas723-r83-visual-proof --dir prior83
+          gh run download 46380357244 --repo "$GITHUB_REPOSITORY" --name nas723-r83-nav-alpha --dir priornav
+          python3 -m venv /tmp/iconvenv
+          /tmp/iconvenv/bin/pip -q install pillow
+          /tmp/iconvenv/bin/python - <<'PY'
+          import pathlib,json
+          from PIL import Image
+          out=[]
+          for folder in ['prior61','prior83','priornav']:
+              for p in sorted(pathlib.Path(folder).rglob('*.slot')):
+                  with Image.open(p) as im:
+                      a=im.convert('RGBA').getchannel('A')
+                      w,h=a.size
+                      hist=a.histogram()
+                      out.append(dict(file=str(p),mode=im.mode,size=[w,h],corners=[a.getpixel(x) for x in [(0,0),(w-1,0),(0,h-1),(w-1,h-1)]],transparent=hist[0],opaque=hist[255],pixels=w*h))
+          assert out
+          pathlib.Path('report/icon-alpha.json').write_text(json.dumps(out,indent=2))
+          print(json.dumps(out,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: r87-icon-alpha-inventory
+          path: report
+          retention-days: 14
