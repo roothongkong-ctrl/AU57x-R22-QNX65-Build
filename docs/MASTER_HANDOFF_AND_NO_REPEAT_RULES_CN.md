@@ -6,6 +6,8 @@
 状态：**研发中 / NO INSTALL / 无线首连未验收**
 
 ## 新对话先读：R451 接续卡（覆盖下方历史任务及旧进度）
+- R451修复工作流后实际 run46450776538 双job SUCCESS，stock job141960393329 7函数（artifact15391914182），donor job141960393784 27函数（artifact15394032097），实际日志已读取；Ghidra原厂基址0x100000，donor基址0x10000，donor函数0x23770 pthread_setname_np、0x23a78 cond_wait、0x23d34 timedwait均有实际反编译，cond共用0x23c14且含RegServer/SDP/iAP2启动标记，RF回调0x2bcac，原厂0x11e9b0 startup、0x278448 notifyCallback、0x279d44引用。地址为Ghidra基址后的地址，不直接当运行地址。R452按startup/RFCOMM/MFi三路并行，直接读取已经生成的两份反编译报告，提取有界函数片段及调用关系，不再次下载固件或执行Ghidra；待实际结果，不能声称接口已打通。最多20路是上限，不为凑数开无关任务。六项不减、无新增运行代码，不动原厂和仪表。
+
 - R451首次 run46449087498 两job均失败：官方Ghidra ZIP及donor SHA实际OK，原厂固件归档SHA OK并已定位目标；Ghidra分析后脚本编译错误，getReferencesTo返回ReferenceIterator不是Reference[]，未生成反编译结果。已针对确切错误改用迭代器，workflow新增有限函数/调用摘要日志方便复核，重新执行同一R451，不另起外围测试。未修改车机运行代码；六项不减。
 
 

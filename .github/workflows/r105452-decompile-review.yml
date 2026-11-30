@@ -1,0 +1,33 @@
+name: R452 parallel targeted review of actual R451 decompilations
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105452-decompile-review.yml','lab/mu1005_decompile_r451/review.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        area: [startup, rfcomm, mfi]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reuse completed R451 artifacts without rerunning Ghidra
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          mkdir -p reports evidence
+          gh run download 46450776538 --repo "$GITHUB_REPOSITORY" --name R451-donor-decompile-review --dir reports/donor
+          gh run download 46450776538 --repo "$GITHUB_REPOSITORY" --name R451-stock-decompile-review --dir reports/stock
+          python3 lab/mu1005_decompile_r451/review.py reports "${{ matrix.area }}" | tee evidence/review.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R452-${{ matrix.area }}-static-review
+          path: evidence/review.txt
