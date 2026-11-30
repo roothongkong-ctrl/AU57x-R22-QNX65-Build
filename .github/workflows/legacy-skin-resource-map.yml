@@ -1,0 +1,44 @@
+name: Legacy 3G skin resource map (read only)
+on:
+  push:
+    branches: [research/firmware-skin-fingerprints]
+    paths: [.github/workflows/legacy-skin-resource-map.yml]
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  resource-map:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Reuse completed directory report, not firmware archive
+        run: |
+          mkdir -p input report
+          gh run download 46469512823 --repo "$GITHUB_REPOSITORY" --name K0384-legacy-directory-report --dir input
+          python3 - <<'PY'
+          import pathlib, json, re, collections
+          src=pathlib.Path("input/K0384-archive-directory.txt")
+          rows=[]
+          for block in re.split(r"\n\s*\n",src.read_text(errors="replace")):
+              fields=dict(line.split(" = ",1) for line in block.splitlines() if " = " in line)
+              p=fields.get("Path","")
+              if not p.startswith("3GPCN384AU3G/"): continue
+              if fields.get("Folder")=="+" or fields.get("Attributes","").startswith("D"):continue
+              rows.append(dict(path=p,size=fields.get("Size"),encrypted=fields.get("Encrypted")=="+"))
+          patterns=r'(?i)(?:ifs-root|efs-system|lsd|hmi|skin|graphic|splash|mmi3gmedia|mmi3gapplication|resource|\.jxe$|\.kzb$|\.ifs$|\.efs$|metainfo2\.txt$)'
+          candidates=[x for x in rows if re.search(patterns,x["path"])]
+          groups=collections.Counter("/".join(x["path"].split("/")[:3]) for x in rows)
+          result=dict(source_run=46469512823,source_artifact=15401619216,archive_variant="3GPCN384AU3G",exact_K0380_verified=False,entries=len(rows),candidate_entries=len(candidates),candidate_encrypted=sum(x["encrypted"] for x in candidates),groups=dict(groups.most_common()),candidates=candidates,status="directory evidence only; no music-background resource or installation compatibility certified")
+          pathlib.Path("report/legacy-skin-map.json").write_text(json.dumps(result,indent=2))
+          print(json.dumps({**result,"candidates":candidates[:60]},indent=2))
+          assert rows
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: K0384-legacy-skin-resource-map
+          path: report/
+          retention-days: 14
+          if-no-files-found: error
