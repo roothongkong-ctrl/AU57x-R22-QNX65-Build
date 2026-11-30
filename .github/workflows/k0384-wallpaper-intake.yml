@@ -20,9 +20,31 @@ jobs:
           mkdir -p firmware report
           gh run download 46357888342 --repo "$GITHUB_REPOSITORY" --name Audi-K0384-original --dir firmware
           sha256sum -c firmware/K0384.sha256
-          7z t firmware/K0384.rar > "$RUNNER_TEMP/archive-test.txt"
-          tail -n 6 "$RUNNER_TEMP/archive-test.txt"
-          7z l -slt firmware/K0384.rar > "$RUNNER_TEMP/k0384-list.txt"
+          # Preserve diagnostics even when a decoder cannot open the archive.
+          7z l -slt -p- firmware/K0384.rar </dev/null > "$RUNNER_TEMP/k0384-list.txt" 2>report/archive-list-errors.txt || {
+            cat report/archive-list-errors.txt
+            tail -n 25 "$RUNNER_TEMP/k0384-list.txt"
+            exit 1
+          }
+          grep -E '^(Type|Method|Encrypted|Solid|Volumes|Physical Size) = ' "$RUNNER_TEMP/k0384-list.txt" | sort -u > report/archive-format.txt || true
+          if 7z t -p- firmware/K0384.rar </dev/null > report/archive-test.txt 2>&1; then
+            tail -n 10 report/archive-test.txt
+          else
+            tail -n 35 report/archive-test.txt
+            # An encrypted archive requires the real password; never guess it.
+            if grep -Eqi 'wrong password|password is incorrect|encrypted archive|enter password' report/archive-test.txt || grep -q '^Encrypted = +' "$RUNNER_TEMP/k0384-list.txt"; then
+              echo 'K0384_ARCHIVE_PASSWORD_REQUIRED'
+              exit 1
+            fi
+            # Use the alternative RAR decoder if present; no unverified extraction.
+            if command -v unrar >/dev/null 2>&1; then
+              unrar t -p- firmware/K0384.rar </dev/null > report/unrar-test.txt 2>&1 || { tail -n 35 report/unrar-test.txt; exit 1; }
+              tail -n 10 report/unrar-test.txt
+            else
+              echo 'K0384_RAR_DECODER_FAILURE: see saved archive test log'
+              exit 1
+            fi
+          fi
       - name: Identify firmware train and resource image locations
         run: |
           set -euo pipefail
