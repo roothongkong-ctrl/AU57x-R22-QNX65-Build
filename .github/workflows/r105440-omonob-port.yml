@@ -1,0 +1,81 @@
+name: R105.440 omonob exact binary portability comparison (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105440-omonob-port.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  exact-donor-dependencies:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reuse archived app70 and stage2 original firmware
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          mkdir firmware original-tools evidence
+          mkdir -p "$RUNNER_TEMP/original"
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          archive="$PWD/firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z"
+          echo "6946216d1f87f073aefc873a4252b9b952d261e3b9fd2fedf403d26ea2f2db94  $archive" | sha256sum -c -
+          git fetch --depth 1 origin 713fddea9bb11acfdb1df7eff02ca645011ad6d6
+          git archive FETCH_HEAD tools/mu1005_extract_app70.py | tar -x -C original-tools
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv /tmp/extract-venv
+          /tmp/extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+          python3 original-tools/tools/mu1005_extract_app70.py "$archive" "$RUNNER_TEMP/app70/app.img"
+          /tmp/extract-venv/bin/python extractor/tools/extract_firmware.py --source "$RUNNER_TEMP/app70/app.img" --output "$RUNNER_TEMP/original/app70" --variant 70 --qnxmount-root "$PWD/qnxmount" > /tmp/app-summary.json
+          /tmp/extract-venv/bin/python tools/mu1005_extract_stage2.py "$archive" "$RUNNER_TEMP/original/stage2" --toolkit extractor --qnxmount qnxmount --report /tmp/stage2-summary.json
+          /tmp/extract-venv/bin/python lab/mu1005_congo_final/recover_stage1.py "$archive" "$RUNNER_TEMP/original" extractor
+      - name: Compare actual donor ELF dependencies against target file inventory
+        run: |
+          set -euxo pipefail
+          git init omonob
+          git -C omonob remote add origin https://github.com/omonob/VW-MHI2-Wireless-Carplay-Maps
+          git -C omonob fetch --depth 1 origin aec37f5b1c87a0d961d16fe4328ac3638d0a833e
+          git -C omonob checkout --detach FETCH_HEAD
+          python3 - "$RUNNER_TEMP/original" <<'PY' | tee evidence/omonob-compat.txt
+          import pathlib,sys,subprocess,re,hashlib,collections
+          target=pathlib.Path(sys.argv[1])
+          root=pathlib.Path('omonob/standalone/SD_ROOT/carplay/payload/wireless')
+          pins={'common/ota/libbtwcp.so':'9f0a0a3e17f94c926677832d18e5a39d96d27f34','common/runtime/libv75-transport.so':'fc504cb175ba5aba8ff28e75595b0e0876d5d3a9','profiles/AID12.3/wcp_receiver':'c487c46351cd2f0ba0129b98b0864545cf017131','profiles/AID12.3/wireless-receiver-exec':'aa96dcac9fb962c50356df3abe32f451dbda9266'}
+          inventory=collections.defaultdict(set)
+          for f in target.rglob('*'):
+              if not f.is_file() or '.so' not in f.name: continue
+              with f.open('rb') as fp: head=fp.read(20)
+              if head[:6]==b'\x7fELF\x01\x01' and head[18:20]==b'\x28\x00':
+                  inventory[f.name].add(hashlib.sha256(f.read_bytes()).hexdigest())
+          assert inventory
+          for name,pin in pins.items():
+              f=root/name
+              blob=f.read_bytes()
+              assert hashlib.sha1(b'blob '+str(len(blob)).encode()+b'\0'+blob).hexdigest()==pin,name
+              print('DONOR',name,'SHA256',hashlib.sha256(blob).hexdigest())
+              elf=subprocess.check_output(['readelf','-h','-d','--dyn-syms','-W',str(f)],text=True)
+              for line in elf.splitlines():
+                  if 'Machine:' in line or 'Class:' in line:print(line.strip())
+              for dep in re.findall(r'Shared library: \[([^\]]+)\]',elf):
+                  hashes=inventory.get(dep,set())
+                  print('NEEDED',dep,'TARGET_CANDIDATES',len(hashes),'DONOR_PACK_CANDIDATES',sum(p.is_file() for p in root.rglob(dep)))
+              symbols=[line.split()[-1] for line in elf.splitlines() if re.search(r'\bUND\b',line) and len(line.split())>=8]
+              print('UNDEFINED_DYNAMIC_SYMBOLS',len(symbols))
+              print('MFI_BT_SYMBOLS',sorted(set(x for x in symbols if re.search(r'MFi|I2C|iap2|Bluetooth|RFCOMM|BlueSDK',x,re.I))))
+          print('STATIC_ONLY: name presence does not prove ABI, MFi, owner, or install compatibility')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R105440-omonob-dependency-evidence-NO-INSTALL
+          path: evidence/
