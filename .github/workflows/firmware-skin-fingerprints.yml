@@ -9,7 +9,18 @@ permissions:
 jobs:
   download-and-inventory:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - label: K0730
+            filename: MHI2_CN_AUG22_K0730_MU0729_4M0906961EH.7z
+          - label: K1006-2
+            filename: MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+    env:
+      FIRMWARE_FILE: ${{ matrix.filename }}
     steps:
       - name: Prepare browser and archive utilities
         run: |
@@ -24,17 +35,39 @@ jobs:
           python - <<'PY'
           from playwright.sync_api import sync_playwright
           from pathlib import Path
+          import os, re
+          filename=os.environ["FIRMWARE_FILE"]
           with sync_playwright() as p:
               browser=p.chromium.launch(headless=True)
               page=browser.new_page(accept_downloads=True)
-              page.goto("https://mibvault.com/firmware/MHI2_CN_AUG22_K0730",wait_until="domcontentloaded",timeout=90000)
-              page.get_by_role("button",name="Download",exact=True).first.click(timeout=30000)
-              with page.expect_download(timeout=120000) as dl:
-                  page.get_by_text("Download now at 50 Mbps",exact=True).click(timeout=30000)
-              download=dl.value
-              download.save_as("firmware.7z")
-              print("Downloaded",download.suggested_filename,Path("firmware.7z").stat().st_size)
-              browser.close()
+              try:
+                  response=page.goto("https://mibvault.com/files/MHI2%20-%20HARMAN/Firmware/Audi/CN",wait_until="domcontentloaded",timeout=90000)
+                  print("HTTP",response.status,"title",page.title())
+                  page.get_by_text(filename,exact=True).first.wait_for(timeout=45000)
+                  print("Found",filename)
+                  page.screenshot(path="report/before.png")
+                  node=page.get_by_text(filename,exact=True).first
+                  row=node.locator("xpath=ancestor::*[.//*[self::button or self::a][contains(translate(normalize-space(concat(@aria-label,' ',@title,' ',string(.))),'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz'),'download')]][1]")
+                  button=row.get_by_role("button",name=re.compile("download",re.I))
+                  link=row.get_by_role("link",name=re.compile("download",re.I))
+                  action=button.or_(link)
+                  if action.count()!=1:
+                      action=row.locator("button[title*='Download' i], a[title*='Download' i], button[aria-label*='Download' i], a[aria-label*='Download' i]")
+                  if action.count()!=1:
+                      raise RuntimeError("Could not uniquely identify download control for target file")
+                  action.click(timeout=30000)
+                  with page.expect_download(timeout=180000) as dl:
+                      page.get_by_text(re.compile(r"Download now at 50 Mbps",re.I)).first.click(timeout=30000)
+                  download=dl.value
+                  download.save_as("firmware.7z")
+                  print("Downloaded",download.suggested_filename,Path("firmware.7z").stat().st_size)
+              finally:
+                  try:
+                      Path("report/page.txt").write_text(page.locator("body").inner_text(timeout=5000))
+                      page.screenshot(path="report/after.png")
+                  except Exception:
+                      pass
+                  browser.close()
           PY
       - name: Inventory and extract only target files
         shell: bash
@@ -62,6 +95,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: K0730-resource-fingerprint-report
+          name: ${{ matrix.label }}-resource-fingerprint-report
           path: report/
           retention-days: 7
