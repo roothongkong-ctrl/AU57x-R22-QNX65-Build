@@ -194,3 +194,7 @@
 - R64 run46357849194/job141646017320 success：R64_HOOK_MOCK_PASS、R64_BACKUP_VERIFIED、R64_BAD_BACKUP_REFUSED。仅模拟钩子和合成备份验证器，不是QNX实机验证。
 - 本地读取实际R52 mh/hf ZIP，确认两者 transaction.sh SHA256均为675d947ea4d72ffb9faa11748a9ea11da29531f62a4ec14a4e97cbe653a0b538、transaction_core.sh SHA256均为0db91b5020cc37cebcd7b5b1a42f0fad40f6465c6b01b0e670e78e548c4e055a。R65集成脚本提交ed96de09914bdcc646dc5556ac17c8b21b6eb5e4，固定基线和锚点，预检KZB、legacy恢复拒绝未知组合、prepare、在原R32 journal/disable/asset verify后且receipt/enable前提交KZB。只生成本地审查目录，sh -n通过，未改R52原包。原驱动模式R50候选JAR复用229124字节，原Java校验器生成新清单，四PNG不变。未把R65脚本写入可安装SD包。
 - 本轮专项模拟实际R52已安装快照和实际R50候选JAR，使用原事务核心、新增接入点、模拟KZB提交后端，测试提交前失败后继续、提交后失败后继续、提交后失败后恢复三种情形均输出 R65_NEW_SEAM_PASS，确认失败时journal保留且HMI启动注入禁用、继续/恢复后符合目标状态且无关文件不变。初次测试夹具的原厂启动锚点顺序错误，已改用原edit_bootclasspath.sh生成夹具后通过；不属于车机错误。此轮未重跑旧资源校验及R63算法。仍缺实际J9/文件系统行为（特别是df、ls权限、暂存残留及配套恢复路径）与3D实际显示证据，不能当作完整车机安装验证。无新可安装包。下一轮应只做真实适配边界和配套包审核，不再增加无关的模拟轮次。
+
+## 31. R66 目标车机兼容性专项
+- 用户要求先完成车机兼容性，不重复已验证资源。重新查 R28 run46328972792：flash job141554160754 success，真实QNX 6.5模拟内核文件读写、fsync、锁及rename通过；两个block任务失败，不能把flash结果当作实际车辆/mnt/app文件系统全验证。本轮不重编QNX或重跑这些检查。
+- R66 workflow提交fae446dce73932a01d8f22cb9e332dd6faf92223，实际run46359011335已启动。仅取目标中国版stage2/JXE，编译四个新增Java类并核对实际JXE引用，列出新增依赖df/ls及J9等文件的存在证据。先前R63/64/65主机验证不再执行。结果只能证明静态兼容/命令资源证据，不能宣称真机J9执行、df实际输出或Kanzi渲染。原R52包未改，尚未交付新安装包。
