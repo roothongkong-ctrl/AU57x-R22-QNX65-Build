@@ -1,0 +1,33 @@
+{
+  "passed": 20,
+  "cases": [
+    "real_image_0",
+    "real_image_1",
+    "real_image_2",
+    "real_image_3",
+    "r85_mh",
+    "r85_hf",
+    "stock_final_crc",
+    "recovery_fixed",
+    "deterministic",
+    "no_swdl",
+    "wrong_train",
+    "bad_add",
+    "bad_restore",
+    "bad_png",
+    "bad_size",
+    "rotation_refused",
+    "no_registration",
+    "old_profile",
+    "no_public_install",
+    "no_public_restore"
+  ],
+  "max_workers": 20,
+  "source_spk_sha256": "392e5723dc787703c1f455b7f7a75ebb6af1de2cd755afb5b52cb82167b7b7cf",
+  "review_mh_bytes": 485050,
+  "review_hf_bytes": 20313,
+  "runtime_verified": false,
+  "published": false,
+  "rotation_supported": false,
+  "notes": "Actual website normalization and actual R85 PNGs applied to actual K0384 wrapped file; production downloads unchanged; SWDL metadata and native rendering still unverified. SPK external resource bundle absent from extracted package, full MIB2 generator not run. Local tests, not GitHub runner."
+}
