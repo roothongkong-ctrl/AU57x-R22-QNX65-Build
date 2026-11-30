@@ -184,3 +184,8 @@
 - R63新增独立 SHA256（96213a1787f8860db49de2ed0202da66782b9654），本地主机将class版本设为46后经 java -Xverify:all 验证14组输入与标准SHA256完全一致。改用已通过R62的 staging逻辑，固定原厂与目标完整指纹（e18443148757879a548fe5a8eac937d0b10f8294）。无需假定老J9存在SHA256 provider。class版本和主机验证不能等同实际J9 ABI兼容。
 - 新增 KzbUndoR63（2a9654ca73ba22d1fd190a1f6d9ddb54d1c5cd88）：备份18个原厂槽共201073字节而非53MB原文件；核验完整原厂哈希与每槽哈希，恢复只生成新临时文件，要求完整备份标记与最终原厂哈希。尚未接入车机事务。
 - R63 workflow提交9e59facfdd007da3b02d0b48c025cbf1e33ccc8b，只测试新增旧格式类、紧凑备份/逆向恢复及损坏备份拒绝，复用R61既有槽。运行状态 [{"id":46357252941,"status":"queued","conclusion":null,"url":"https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46357252941"}]。仍需QNX文件系统事务、原厂菜单遮挡和驾驶模式真实显示验证，未生成安装包。用户要求避免重复测试，后续只检查新增及受影响部分。
+
+## 29. R63实际通过与R64新增事务接入审查
+- R63 run46357252941/job141644124765 success：major version 46 三个类，R63_BACKUP_OK、R63_STAGE_OK、R63_UNDO_OK、R63_COMPACT_RESTORE_EXACT、R63_CORRUPT_AND_INCOMPLETE_BACKUP_REFUSED。主机以实际固件验证201073字节槽备份和完整原厂还原，未验证实际J9运行。已有资源及恢复算法不重测。
+- R64 新增 KzbVerifyBackupR64.java（7cb44902b8a44cdaff81c841d74805bcdf7246fb）验证既有紧凑备份；kzb_transaction_r64.sh（f18d1fbf1568f1a631480f4dba225bedbc4eb923）仅为待审查固定路径接入钩子，原厂/目标哈希、备份、临时空间、文件权限/所有者与原子重命名保护。拟在原R52预检后执行preflight、可写挂载后prepare、原R32 journal/disable/asset verify后且receipt/enable前commit。现有R52安装/恢复ZIP未改，legacy remove分支、断电时残留不完整备份/临时文件、真实QNX df与ls输出、最终跨组件事务和真实J9仍需解决；故不发安装包。恢复后保留紧凑备份证据。不能用旧hf单独恢复新KZB。
+- R64 workflow 5182ab801f0dcc65d7b0918689eee56209140ba9 只验证新增shell钩子模拟及新备份验证器的合成数据，不下载固件、不重复运行R63或先前资源检查。真实运行状态 [{"id":46357849194,"status":"queued","conclusion":null,"url":"https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46357849194"}]。车辆3D实际渲染仍未验证，保持原厂提示及控制不改。
