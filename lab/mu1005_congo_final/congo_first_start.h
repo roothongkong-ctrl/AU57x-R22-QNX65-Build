@@ -22,4 +22,8 @@ int mu_congo_first_tick(MuCongoFirstStart*,uint64_t,int(*)(void*),void*);
 /* Caller must arrange actual controlled child shutdown after owner retirement.
  * No forced kill or reset. 1 children still live, 0 retired, -1 uncertain. */
 int mu_congo_first_retire(MuCongoFirstStart*,int(*)(void*),void*);
+/* Manual stop: real native owner retired first, then independently proven
+ * hardware/receiver quiescence, then bounded direct child stop. 0 means
+ * children gone only, never OEM restore or authenticated session. */
+int mu_congo_first_stop_tick(MuCongoFirstStart*,uint64_t,int(*)(void*),int(*)(void*),void*);
 #endif

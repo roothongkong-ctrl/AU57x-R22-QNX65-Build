@@ -69,3 +69,18 @@ int mu_congo_first_retire(MuCongoFirstStart*s,int(*retired)(void*),void*ctx){
  if(s->bt.start.worker.running&&mu_direct_bt_retire(&s->bt.start,retired,ctx))return -1;
  return mu_congo_daemon_reap(&s->daemon);
 }
+
+/* Manual first-link stop: withdraw native transport before stopping the
+ * exact wireless children. Never infer OEM release from a process snapshot.
+ * Supervisor thread only; caller keeps all owner contexts alive. */
+int mu_congo_first_stop_tick(MuCongoFirstStart*s,uint64_t now,
+ int(*retired)(void*),int(*released)(void*),void*ctx){
+ if(!s||!s->phase||!retired||!released)return -1;
+ revoke(s);s->phase=-1;
+ if(retired(ctx)!=1)return 1;
+ if(s->bt.start.worker.running&&mu_direct_bt_retire(&s->bt.start,retired,ctx))return -1;
+ /* Reaping only checks direct children; does not signal any process. */
+ if(mu_congo_daemon_reap(&s->daemon)<0)return -1;
+ if(released(ctx)!=1)return 1;
+ return mu_congo_daemon_stop_tick(&s->daemon,now,released,ctx);
+}
