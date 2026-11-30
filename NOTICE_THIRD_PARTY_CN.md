@@ -1,5 +1,7 @@
 # 开源来源与许可提示
 
+本 AU57x 适配项目作者及维护署名：**匆匆那年**。署名范围为本项目原创适配、维护与整合；所有第三方原作者、版权和许可证保持不变。统一软件版本信息见 `project/software-info.json`。
+
 本仓库中的研究源码由不同历史版本的用户研发代码与开源协议参考整合而来。部分 C 文件明确标注 **GPL-3.0-only**，本仓库的发行许可证为 GPL-3.0。该许可证不能消除第三方代码本身的额外归属和上游出处义务。
 
 - [shihabal3amri/DiPlay](https://github.com/shihabal3amri/DiPlay)：研究中的 iAP2 CSM 控制消息编码/状态处理，现有 `cp_csm.c`、`cp_wireless.c` 等文件已有 DiPlay 派生标注。应保留其原著作权与 GPL 许可。
