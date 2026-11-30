@@ -82,7 +82,11 @@
         "stock_child_exit": 0,
         "scope": "original driver startup exited before observed transport init; no root cause log retained"
       },
-      "r469": "SUBMITTED_PENDING"
+      "r469": "SUBMITTED_PENDING",
+      "r470": {
+        "status": "SUBMITTED",
+        "scope": "two independent real 32-bit host PTY I/O and observable lifecycle/capability behavior of unchanged upstream plugin; no physical BT, no OEM call, no production modifications"
+      }
     }
   },
   "next_action_doc": "docs/R455_NATIVE_BINDING_NEXT_CN.md",

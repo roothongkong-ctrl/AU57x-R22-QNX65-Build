@@ -1,0 +1,43 @@
+name: R470 independent Type-3 transport I-O and lifecycle audit (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105470-harman-transport-contract.yml','lab/mu1005_harman_contract/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test-real-endpoint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        case: [io, contract]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build exact upstream source with 32-bit host ABI
+        run: |
+          set -euxo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-multilib libc6-dev-i386
+          git init harman
+          git -C harman fetch --depth 1 https://github.com/harman-f/mhi2_altscreen_carplay.git e3161d169ee4354852958d6277d592f4957945eb
+          git -C harman checkout --detach FETCH_HEAD
+          test "$(git -C harman rev-parse HEAD)" = e3161d169ee4354852958d6277d592f4957945eb
+          p=harman/docs/research/mhi2-native-wireless-2026-10/prototype/probe/transport-btstream
+          mkdir evidence stage
+          gcc -m32 -std=gnu99 -Wall -Wextra -Werror -shared -fPIC "$p/ipod_transport_btstream.c" -o stage/upstream.so
+          gcc -m32 -std=gnu99 -Wall -Wextra -Werror -I"$p" lab/mu1005_harman_contract/test_pty.c -ldl -lutil -o stage/test_pty
+      - name: Exercise independent transport boundary
+        env:
+          CASE: ${{ matrix.case }}
+        run: |
+          set -euo pipefail
+          timeout 15 stage/test_pty "$PWD/stage/upstream.so" "$CASE" | tee evidence/result.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R470-transport-${{ matrix.case }}-NO-INSTALL
+          path: evidence/
