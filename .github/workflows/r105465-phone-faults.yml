@@ -1,0 +1,74 @@
+name: R465 independent phone negative paths and receiver readiness (HOST ONLY)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105465-phone-faults.yml','lab/mu1005_phone_faults/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  phone-interop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        fault: [unpaired, wired-during-cert, owner-during-sign, receiver-delay]
+      max-parallel: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build unmodified LuKa synthetic phone and actual AU57x control service
+        run: |
+          set -euxo pipefail
+          mkdir evidence
+          git init luka
+          git -C luka fetch --depth 1 https://github.com/luka-dev/mib2q-carplay-rgi.git 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          git -C luka checkout --detach FETCH_HEAD
+          test "$(git -C luka rev-parse HEAD)" = 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          cargo build --offline --locked --manifest-path luka/wireless/daemon/Cargo.toml --features qemu-probe --bin phone-qemu-probe --target-dir "$RUNNER_TEMP/luka-target" 2>&1 | tee evidence/build-phone.log
+          SRC=project/source/src
+          BT=project/source/legacy_mu1005/bluetooth
+          cc -std=c99 -O1 -g -Wall -Wextra -Werror -rdynamic -I"$SRC" -I"$BT" lab/mu1005_phone_faults/control_host.c "$SRC"/{cp_wcp_r45_remote,cp_wcp_autoconnect,cp_step04_socket_io,cp_step04_tcp_bridge,cp_step04_session,cp_step04_link,cp_step04_iap2_auth,cp_step04_stock_mfi,cp_wireless,cp_oem_boundary,cp_csm,cp_event}.c "$BT/mu1005_rf_ingress.c" -ldl -o /tmp/au57x-control-host
+      - name: Cross implementation TCP iAP2 handshake and isolated fixture auth
+        env:
+          MHI2Q_PHONE_QEMU_HOLD_MEDIA: '1'
+          MHI2Q_PHONE_QEMU_AUTH_FIRST: '0'
+          AU57X_LAB_FAULT: ${{ matrix.fault }}
+        run: |
+          set -euxo pipefail
+          sudo install -d -m 0700 -o "$(id -u)" -g "$(id -g)" /dev/shmem
+          stdbuf -oL -eL /tmp/au57x-control-host > evidence/control.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          set +e
+          timeout 75 "$RUNNER_TEMP/luka-target/debug/phone-qemu-probe" > evidence/phone.log 2>&1
+          phone_rc=$?
+          wait "$server"; server_rc=$?
+          set -e
+          cat evidence/control.log evidence/phone.log
+          test "$server_rc" = 0
+          grep -Fx "R465_FAULT_CASE_PASS $AU57X_LAB_FAULT" evidence/control.log
+          if test "$AU57X_LAB_FAULT" = receiver-delay; then
+            test "$phone_rc" = 0
+            grep -Fx R465_RECEIVER_OFFER_HELD evidence/control.log
+            grep -Fx R465_RECEIVER_READY_RELEASED evidence/control.log
+            grep -Fx AU57X_TEST_START_4301_ACKED evidence/control.log
+            grep -F '[phone-qemu] CarPlayStartSession=1' evidence/phone.log
+          else
+            test "$phone_rc" = 1
+            grep -F "R465_EXPECTED_DENIAL $AU57X_LAB_FAULT" evidence/control.log
+            grep -F 'daemon closed bridge' evidence/phone.log
+            ! grep -F 'CarPlayStartSession=1' evidence/phone.log
+            ! grep -F AU57X_TEST_AUTH_TRANSCRIPT_COMPLETE evidence/control.log
+            ! grep -F AU57X_TEST_START_4301_QUEUED evidence/control.log
+            case "$AU57X_LAB_FAULT" in
+              unpaired) ! grep -F 'iap2 normal=1' evidence/phone.log ;;
+              wired-during-cert) ! grep -F 'certificate=1' evidence/phone.log ;;
+              owner-during-sign) grep -F 'certificate=1' evidence/phone.log; ! grep -F 'signature=1' evidence/phone.log ;;
+            esac
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R465-phone-fault-${{ matrix.fault }}
+          path: evidence/

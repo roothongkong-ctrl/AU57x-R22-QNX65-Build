@@ -58,8 +58,8 @@
   ],
   "first_connection": "manual",
   "history_preserved": true,
-  "latest_review": "R464 read-only RTSP request framing corrected using upstream client sequence; R463 actual TCP and OPTIONS 200, INFO 455",
-  "next_action": "Check R464 response; if state rejection persists, retain it as legitimate receiver requirement and do not bypass. Physical OEM Bluetooth and MFi still pending.",
+  "latest_review": "R465 four independent real phone-probe lifecycle negative paths; R464 455 retained",
+  "next_action": "Read four actual test outcomes. Receiver state rejection is not a request-format problem; real OEM owner and hardware still required. No repeat format retries.",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
     "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
@@ -187,7 +187,8 @@
         142008451070
       ],
       "scope": "real QNX ARM loopback with independent simulated phone, mock auth and hardware assertions only"
-    }
+    },
+    "r465": "SUBMITTED_PENDING_4_INDEPENDENT_CASES"
   },
   "receiver_lab": {
     "r463": {
@@ -198,6 +199,14 @@
       "status": "TCP_REACHABLE_INFO_REJECTED",
       "artifact": 15398789414
     },
-    "r464": "SUBMITTED_PENDING"
+    "r464": {
+      "run": 46465864914,
+      "job": 142014233594,
+      "options": 200,
+      "rtsp_info": 455,
+      "http_info": 455,
+      "status": "STATE_REJECTED_STOP_FORMAT_RETRIES",
+      "artifact": 15401490784
+    }
   }
 }
