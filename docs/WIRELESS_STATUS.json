@@ -17,7 +17,7 @@
       "id": 1,
       "name": "蓝牙iAP2接入",
       "status": "PARTIAL",
-      "blocker": "真实原厂owner及会话绑定",
+      "blocker": "真实 MU1005 BluetoothServices 对象、原厂线程/生命周期授权、回收证明；现有适配器的实际调用方缺失",
       "runs": [
         46452054536,
         46452874971
@@ -27,7 +27,7 @@
       "id": 2,
       "name": "原厂MFi无线认证",
       "status": "PARTIAL",
-      "blocker": "真实认证会话及有线仲裁",
+      "blocker": "真实原厂 libairplay 句柄所属进程/会话及有线优先的认证租约；静态 APSMFiSAP_Exchange 调用图不等于 iAP2 认证接通",
       "runs": [
         46456037163
       ]
@@ -73,5 +73,14 @@
     "C: Congo/LuKa portable components"
   ],
   "first_connection": "manual",
-  "history_preserved": true
+  "history_preserved": true,
+  "latest_review": "R455 interface readiness review; no vehicle code change",
+  "next_action": "取得 MU1005 适配组件或受控同版本台架的真实运行接口证据；不重跑同类静态或无硬件测试",
+  "upstream_review": {
+    "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
+    "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
+    "congo": "223b42f90bf7c15fbbbef23259da36caa9bd4994",
+    "new_compatible_release_found": false
+  },
+  "next_action_doc": "docs/R455_NATIVE_BINDING_NEXT_CN.md"
 }
