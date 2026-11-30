@@ -131,3 +131,8 @@
 - 本轮重新核对实际R52 JAR与既有R50合并审查JAR：仅CarScreenBag1改变，新增CarScreenBag9及NasCarDecorationR48两个类，其他类无差异，229124字节，CRC通过。仍不代表车辆界面可见性验证。未发布安装包。
 - 实际mainGroupsWizard有14个ButtonWidget3D，九个目标身份为car/breakdown/smartphone/tone/tuner/media/nav/online/tel。charge/info/carPlay/androidAuto/baiduCarlife保持原厂。所有按钮共享8047，charge与car还共享其余数组；不能把这些位图直接视为独立图标或盲目覆盖。新增R53_ICON_BINDINGS_REVIEW.json记录实际身份及原始位图数组，动态选中状态和3D绘制路径仍需核实，不使用固定坐标模拟。
 - R53 workflow b7c77f48687438d645206e47dcedd57a8aa7d860 / run 46349115078，stage2和app70并行检查原厂场景资源与真实图标绘制入口，只输出元数据，不发布原厂二进制。不重新编译QNX基础，不改已成功功能。R53尚在运行，未声称通过。
+
+## 18. R53 结果及 R54 定向资源检查
+- R53 run 46349115078 两个任务成功（app70 job 141618276771：6484个文件、127个匹配路径；stage2 job 141618276967：423个文件）。从实际报告确认 ButtonWidget3D.render 未调用任何位图绘制方法，WizardWidget3D.render 调用标签、选择框、提示相关方法，IEngine3DWizard 提供 initializeWizard/updateFunctionState/setFocusedFunction，但未发现自定义图标纹理接口；普通 ButtonWidget.getCurrentImage 路线不能直接套用。原生引擎资源位置与格式仍待确认，不能视为图标修复完成。
+- app70 实际报告存在 mainGroups9AsiaCnASI.wlc、charisma5_MIBHigh3D 等系列布局（具体运行时选择尚未确定），资源统计包含 kzb、3ds、scs、esd 等格式。本地实际验证 R52 icons_design.zip 的九个身份、正常/选中、48/96两种尺寸共36张 RGBA PNG，尺寸和透明角、ZIP CRC通过，未接入车机。
+- R54 提交 bdcb60bb64d63f4e091a86d0f032aa687e57973b，单独检查 app70 场景容器头和目标布局结构，不重编QNX，不上传原厂二进制，不修改车辆控制代码。尚未获得运行结果；没有新安装包，仍按一次性验收目标。
