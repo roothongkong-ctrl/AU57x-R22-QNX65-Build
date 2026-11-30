@@ -10,6 +10,8 @@ typedef struct {
  CongoDirectStart bt;
  MuBtNotifyBinding notify;
  MuBtQueuePulseBinding queue;
+ Au98DispatchPolicy original_policy;
+ unsigned admission; /* atomic: once revoked, never re-enable */
  unsigned ticks;
  int phase;
 } MuCongoFirstStart;

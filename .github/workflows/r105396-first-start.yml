@@ -2,12 +2,20 @@ name: R105.396 consolidated first-connect startup (NO INSTALL)
 on:
   push:
     branches: [mu1005-si-cprx-real-review]
-    paths: ['.github/workflows/r105396-first-start.yml','lab/mu1005_congo_final/congo_daemon_start.*','lab/mu1005_congo_final/congo_first_start.*','lab/mu1005_congo_final/congo_child_exec.c']
+    paths: ['.github/workflows/r105396-first-start.yml','lab/mu1005_congo_final/congo_daemon_start.*','lab/mu1005_congo_final/congo_first_start.*','lab/mu1005_congo_final/congo_child_exec.c','lab/mu1005_congo_final/test_first_revocation.c']
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
 jobs:
+  new-admission-gate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -eux
+          cc -std=gnu99 -Wall -Wextra -Werror -O2 -Iproject/source/legacy_mu1005/bluetooth -Iproject/source/src -Ilab/mu1005_route4_5 -Ilab/mu1005_stock_reconnect -Ilab/mu1005_paired_start lab/mu1005_congo_final/congo_first_start.c lab/mu1005_congo_final/test_first_revocation.c -o /tmp/first-revoke
+          /tmp/first-revoke
   native-first-start:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
