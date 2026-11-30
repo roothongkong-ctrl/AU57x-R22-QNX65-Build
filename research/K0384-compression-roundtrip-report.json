@@ -1,0 +1,53 @@
+{
+  "original_wrapper_sha256": "aee761ec18c05a5410cd1dfa420bccb46db8a8f6c6753add02a9b148c4d5864b",
+  "candidate_wrapper_sha256": "d36efc2fbead7517b331d3e69e78105492faaf52515774b2edfdaf34a6bfcb1f",
+  "original_decoded_sha256": "ff56fcb45e68bbbfe1889f0b4244d80fcbdf6ed41948a0e3ed1672ef24cd5e02",
+  "candidate_decoded_sha256": "29c83f9ace0b09a4c7125ff8babbc5d27ce7737d6ecb03e342a6b84d52403dd6",
+  "original_size": 10413029,
+  "candidate_size": 10414050,
+  "total_blocks": 3328,
+  "changed_blocks": [
+    {
+      "index": 0,
+      "old_compressed": 6834,
+      "new_compressed": 6857,
+      "verified": true
+    },
+    {
+      "index": 1985,
+      "old_compressed": 3005,
+      "new_compressed": 3314,
+      "verified": true
+    },
+    {
+      "index": 1994,
+      "old_compressed": 2237,
+      "new_compressed": 2497,
+      "verified": true
+    },
+    {
+      "index": 2023,
+      "old_compressed": 2475,
+      "new_compressed": 2695,
+      "verified": true
+    },
+    {
+      "index": 2025,
+      "old_compressed": 2165,
+      "new_compressed": 2331,
+      "verified": true
+    },
+    {
+      "index": 3323,
+      "old_compressed": 2796,
+      "new_compressed": 2839,
+      "verified": true
+    }
+  ],
+  "unchanged_blocks": 3322,
+  "full_decode_matches_candidate": true,
+  "stock_rebuild_byte_identical": true,
+  "scope": "Actual locally retained K0384 compressed JXE, six changed blocks processed with ThreadPoolExecutor(max_workers=20). Initial greedy encoder exceeded block bound at block 0; revised two-byte match encoding passed. Full candidate and original independently compared to decoded expected bytes using existing Python decoder; no native QNX loader or live graphics test. Original files unchanged. No production package.",
+  "runtime_verified": false,
+  "release_allowed": false
+}
