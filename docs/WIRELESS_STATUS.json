@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "baseline": "R454",
+  "branch": "mu1005-si-cprx-real-review",
+  "vehicle": {
+    "firmware": "MHI2_CN_AU57x_K1006_2",
+    "mu": "1005",
+    "os": "QNX 6.5 ARMv7"
+  },
+  "deployment_status": "NO_GO",
+  "safe_to_flash": false,
+  "vehicle_wireless_verified": false,
+  "remaining": 6,
+  "max_cloud_parallel": 20,
+  "steps": [
+    {
+      "id": 1,
+      "name": "蓝牙iAP2接入",
+      "status": "PARTIAL",
+      "blocker": "真实原厂owner及会话绑定",
+      "runs": [
+        46452054536,
+        46452874971
+      ]
+    },
+    {
+      "id": 2,
+      "name": "原厂MFi无线认证",
+      "status": "PARTIAL",
+      "blocker": "真实认证会话及有线仲裁",
+      "runs": [
+        46456037163
+      ]
+    },
+    {
+      "id": 3,
+      "name": "手机Wi-Fi会话",
+      "status": "PARTIAL",
+      "blocker": "真实手机无线会话",
+      "runs": [
+        46438578115
+      ]
+    },
+    {
+      "id": 4,
+      "name": "画面声音触控",
+      "status": "PARTIAL",
+      "blocker": "无线媒体与输入实际接通",
+      "runs": [
+        46437399411
+      ]
+    },
+    {
+      "id": 5,
+      "name": "SD测试及恢复包",
+      "status": "PARTIAL_RECEIVER_ONLY",
+      "blocker": "完整首连包及恢复尚未整合",
+      "runs": [
+        46446236477
+      ]
+    },
+    {
+      "id": 6,
+      "name": "实车验收",
+      "status": "PENDING",
+      "blocker": "尚无完整首连测试包",
+      "runs": []
+    }
+  ],
+  "routes": [
+    "A: OEM first",
+    "B: omonob compatible components",
+    "C: Congo/LuKa portable components"
+  ],
+  "first_connection": "manual",
+  "history_preserved": true
+}

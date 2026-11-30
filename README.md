@@ -1,3 +1,5 @@
+> **当前唯一研发入口（R454后统一）**：[无线 CarPlay 统一主计划](docs/WIRELESS_MASTER_CN.md) · [六项状态账本](docs/WIRELESS_STATUS.json) · [历史成果索引](docs/WIRELESS_HISTORY_INDEX_CN.md)。下方保留历史 README，不代表当前进度。
+
 > **主交接入口（2026-11-26）**：后续研发先读 [`docs/MASTER_HANDOFF_AND_NO_REPEAT_RULES_CN.md`](docs/MASTER_HANDOFF_AND_NO_REPEAT_RULES_CN.md)。该文件统一 22 步主计划、已有成果、GitHub/实车测试边界、CI 去重规则和下一任务；禁止从旧聊天摘要猜测进度。
 
 # R103: 上游原版 iAP2 链路引擎和 AU57x RFCOMM 帧桥（源码版禁止装车）
