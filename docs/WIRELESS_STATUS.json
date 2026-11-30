@@ -58,8 +58,8 @@
   ],
   "first_connection": "manual",
   "history_preserved": true,
-  "latest_review": "R490 exact evidence reviewed; R491 all 7 pass; R492 fixes identity race. Original config one-field delta already verified R105.109/119; do not repeat.",
-  "next_action": "Read actual R492 results. No native USB-assisted wireless pairing/save provider proven; generic enableIap setting not proof of CarPlay. Need supported native pairing interface or real runtime evidence; no installation-ready package.",
+  "latest_review": "R492 all 10 actual jobs pass (7 host handoff scenarios, 1 paired-start host regression, 2 QNX ARM build jobs). R490 native USB pairing/save support still not established. R105.109/119 configuration delta and restore already verified; do not repeat.",
+  "next_action": "Continue only with new evidence of a genuine MU1005 native wireless pairing/save provider and actual wireless start/owner session binding, or a supported compatible upstream component. USB-assisted coordinator is ready as software only. Do not repeat passing R492 or original configuration delta tests; no installation-ready package.",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
     "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
@@ -541,7 +541,13 @@
       "run": 46491778612
     },
     "r492": {
-      "status": "SUBMITTED",
+      "status": "ALL_10_JOBS_PASS",
+      "runs": [46492443148, 46492443169],
+      "commit": "83cce7e6b21a41821d4b7fa3fb1e5c7d4360a7db",
+      "passed": {"handoff_host": 7, "paired_start_host": 1, "qnx_arm_build": 2},
+      "artifacts": [15412827359, 15411333617],
+      "original_pairing_provider_verified": false,
+      "vehicle_verified": false,
       "scope": "bind original USB pairing handoff to same expected ACL generation across wired-idle and original teardown callbacks; adds real callback race host fixture; preserve legacy API"
     }
   },
