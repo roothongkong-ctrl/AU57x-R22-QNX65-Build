@@ -1,0 +1,41 @@
+name: R505 targeted QNX C++ codec compatibility retry (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105505-qnx-codec-retry.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  allplay-qnx-arm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash integration/r504_upstream_codecs/fetch_allplay.sh
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - name: Build optional upstream codec for original QNX target
+        run: |
+          set -euxo pipefail
+          mkdir -p output
+          docker run --rm -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 bash -ec '
+            C=arm-unknown-nto-qnx6.5.0eabi-g++
+            R=arm-unknown-nto-qnx6.5.0eabi-readelf
+            "$C" -std=c++17 -D_QNX_SOURCE -O2 -Wall -Wextra -Werror -Wno-error=ignored-attributes -fPIC -shared -Wl,--no-undefined -Wl,--hash-style=sysv -Iproject/source/src -Iupstream-allplay/core/projection/carplay integration/r504_upstream_codecs/adapter.cpp upstream-allplay/core/projection/carplay/iap2/wire.cpp -o output/libmu1005_allplay_codec_REVIEW_ONLY.so
+            "$R" -h -dW -sW output/*.so > output/elf.txt
+            grep -E "Machine:.*ARM" output/elf.txt
+            for sym in cp_allplay_wifi_5703 cp_allplay_start_4301; do
+              grep -E "GLOBAL.*DEFAULT.*[0-9]+ +$sym$" output/elf.txt
+            done
+            grep -E "NEEDED" output/elf.txt > output/runtime-dependencies.txt
+            sha256sum output/*.so > output/SHA256SUMS
+            echo R505_QNX_ARM_CODEC_LINK_PASS
+          '
+          cp upstream-allplay/LICENSE output/AllPlay-LICENSE
+          printf '%s\n' 'AllPlay source: https://github.com/UnmetDecade/AllPlay/tree/9086b0d52c22e3cde3ff8e80872d9fba4590fb71 ; review only, no live OEM binding' > output/SOURCE.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R505-ARM-allplay-codec-NO-INSTALL
+          path: output/
