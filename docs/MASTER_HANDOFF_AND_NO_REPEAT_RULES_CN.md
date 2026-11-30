@@ -6,6 +6,8 @@
 状态：**研发中 / NO INSTALL / 无线首连未验收**
 
 ## 新对话先读：R440 接续卡（覆盖下方历史任务及旧进度）
+- R440 run46410284628/job141819111870 SUCCESS，实际四个 donor ELF ARM32，libbtwcp、libv75-transport、receiver-exec 仅依赖 libc.so.3；receiver 依赖 libc.so.3/libm.so.2/libsocket.so.3，目标固件各库均唯一候选，无缺失DT_NEEDED。此结果不验证内部固定地址或动态加载。已复核 lab/mu1005_classic_receiver/STATUS_CN.md：R307 已证本车 btstack/connectionmanager 与三组 donor 原厂基线均不匹配；R308/309/310 已做过旧接收器基础研究，不再重复。omonob 官方 V3.2 明确未知基线必须停止，原版蓝牙 wrapper 注入非本车匹配库不可直接试装。用户已批准停车实车优先，不要求云端证明首连；但无可安全执行的本车蓝牙适配/原厂撤回入口，不能把只读脚本或原包改校验值当成临时实车包。当前未制作安装包。尝试通过 GitHub fetch 读取 donor 原始 blob 被工具拒绝（仅UTF-8），不据此推断文件损坏。实际结果和限制如实告知；不再开启重复依赖或无芯片模拟。需要真实本车适配入口或可控测试台，另行选择适用的正规 USB 无线转换器为不同方案。
+
 
 - R439 run46409366484 四项实际SUCCESS。用户要求成熟方案直接复用、停止复杂自研，优先omonob整套核心，Congo备选。R440 新独立专项：固定omonob aec37f5b1c87a0d961d16fe4328ac3638d0a833e 的四个实际二进制（libbtwcp、libv75-transport、AID12.3 receiver及exec），核对git blob、ELF依赖与真实MU1005库候选、MFi/BT相关动态导入，不运行、不发布二进制、不改原厂、不开旧QEMU。原作者native-baselines只支持MU1102/1367/1440，wrapper涉及预加载与持久路径，不能直接照搬或启用nomfi。不把依赖名匹配当作ABI或实车认证。此新专项只为识别必须改的差异；结果未出，不是完成移植。原厂硬件基础已实车确认，勿重复检测。NO INSTALL。
 
