@@ -1,0 +1,140 @@
+name: NAS 3.723 R56 upstream KZB icon compatibility and in-place proof (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/nas723-kzb-upstream-r56.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        image: [app70]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 86baa108ec490e0863f49bf15eb7a8b95cbb311d
+          sparse-checkout: tools
+          persist-credentials: false
+      - name: Reuse retained firmware artifact
+        run: |
+          mkdir -p firmware report
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          test -s firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          7z t firmware/*.7z > /dev/null
+      - name: Prepare previously used read-only extraction tools
+        run: |
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv /tmp/extract-venv
+          /tmp/extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+          git clone --depth 1 https://github.com/tfourj/MIB2-Patcher.git jxe-tools
+      - name: Extract the selected stock image in runner temporary storage
+        run: |
+          set -euo pipefail
+          src=firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          if [ "$IMAGE" = app70 ]; then
+            python3 tools/mu1005_extract_app70.py "$src" "$RUNNER_TEMP/app70/app.img"
+            /tmp/extract-venv/bin/python extractor/tools/extract_firmware.py --source "$RUNNER_TEMP/app70/app.img" --output "$RUNNER_TEMP/hmi-tree" --variant 70 --qnxmount-root "$PWD/qnxmount" >/dev/null
+          else
+            /tmp/extract-venv/bin/python tools/mu1005_extract_stage2.py "$src" "$RUNNER_TEMP/hmi-tree" --toolkit extractor --qnxmount qnxmount --report "$RUNNER_TEMP/stage2-summary.json"
+          fi
+      - name: Reuse upstream parser on the Chinese firmware and test actual icon slots
+        run: |
+          set -euo pipefail
+          git init upstream
+          git -C upstream remote add origin https://github.com/Toprr/audi-a6-a7-c7-mib2-high-diy-info-database-carplay-cockpit-overlay-vehicle-data-3d-car-model-kzb-mods.git
+          git -C upstream fetch --depth 1 origin 9585ea88907411958a58ebb01e89b3c452abc73c
+          git -C upstream checkout --detach FETCH_HEAD
+          KZB=$(find "$RUNNER_TEMP/hmi-tree/filesystems" -name content.kzb -type f -print -quit)
+          test -s "$KZB"
+          export KZB
+          python3 upstream/tools/kzb/kzb_dir.py "$KZB" "$RUNNER_TEMP/kzb-dir.json"
+          python3 -m venv "$RUNNER_TEMP/icon-venv"
+          "$RUNNER_TEMP/icon-venv/bin/pip" -q install pillow cairosvg
+          "$RUNNER_TEMP/icon-venv/bin/python" - <<'PY'
+          import os,pathlib,json,struct,zlib,io,hashlib,re
+          from PIL import Image
+          import cairosvg
+          p=pathlib.Path(os.environ['KZB']); original=p.read_bytes()
+          directory=json.loads(pathlib.Path(os.environ['RUNNER_TEMP'],'kzb-dir.json').read_text())
+          entries=directory['files']; ordered=sorted(entries,key=lambda e:e['off'])
+          assert all(a['off']+a['size']<=b['off'] for a,b in zip(ordered,ordered[1:]))
+          assert directory['dir_end']<=ordered[0]['off']
+          sig=b'\x89PNG\r\n\x1a\n'
+          targets=[e for e in entries if '/WizardIcons/Main Wizard/2D/' in e['path'] and e['path'].lower().endswith('.png')]
+          bg=[{k:e[k] for k in ('path','off','size','type')} for e in entries if re.search(r'charisma|drive.?select|background',e['path'],re.I) and e['path'].lower().endswith('.png')]
+          assets=[]
+          for e in targets:
+              b=original[e['off']:e['off']+e['size']]
+              if b[4:12]!=sig:continue
+              with Image.open(io.BytesIO(b[4:])) as im:
+                  im.load()
+                  assets.append({'path':e['path'],'size':e['size'],'width':im.width,'height':im.height,'mode':im.mode,'alpha_bbox':im.convert('RGBA').getchannel('A').getbbox()})
+          report={'firmware_sha256':hashlib.sha256(original).hexdigest(),'source_commit':'9585ea88907411958a58ebb01e89b3c452abc73c','entry_count':len(entries),'menu_assets':assets,'background_candidates':bg,'proof':[]}
+          pathlib.Path('report/kzb-inventory.json').write_text(json.dumps(report,indent=2))
+          # Upstream's exact proven car icon names only. No guessing at other identifiers.
+          changed=bytearray(original)
+          def chunk(kind,payload):
+              return struct.pack('>I',len(payload))+kind+payload+struct.pack('>I',zlib.crc32(kind+payload)&0xffffffff)
+          for state,color in [('enabled','#F5F5F5'),('highlighted','#E7AA45')]:
+              name='d4_wizard_maingroups_car_'+state+'.png'
+              matches=[e for e in targets if e['path'].rsplit('/',1)[-1]==name]
+              assert len(matches)==1,(name,len(matches))
+              e=matches[0]; off=e['off']; n=e['size']; raw=original[off:off+n]
+              assert raw[:4]==b'\0'*4 and raw[4:12]==sig
+              old=raw[4:]
+              assert old[-12:]==b'\0\0\0\0IEND\xaeB\x60\x82'
+              assert old[24:26]==b'\x08\x06' # require original 8-bit RGBA
+              im=Image.open(io.BytesIO(old)); im.load(); assert im.mode=='RGBA'
+              box=im.getchannel('A').getbbox(); assert box
+              svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48"><g fill="none" stroke="'+color+'" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 22l5-10h22l5 10v13H8z M8 22h32 M12 28h6m12 0h6 M11 35v5m26-5v5"/></g></svg>'
+              icon=Image.open(io.BytesIO(cairosvg.svg2png(bytestring=svg.encode(),output_width=192,output_height=192))).convert('RGBA')
+              icon=icon.crop(icon.getchannel('A').getbbox())
+              icon.thumbnail((box[2]-box[0],box[3]-box[1]),Image.Resampling.LANCZOS)
+              canvas=Image.new('RGBA',im.size)
+              canvas.paste(icon,(box[0]+(box[2]-box[0]-icon.width)//2,box[3]-icon.height))
+              buf=io.BytesIO();canvas.save(buf,format='PNG',optimize=True); new=buf.getvalue()
+              assert new[16:29]==old[16:29]
+              deficit=len(old)-len(new); assert deficit>=20,(name,deficit)
+              padded=new[:-12]+chunk(b'tEXt',b'Comment\0'+b' '*(deficit-20))+new[-12:]
+              assert len(padded)==len(old)
+              chk=Image.open(io.BytesIO(padded));chk.load();assert chk.tobytes()==canvas.tobytes()
+              changed[off+4:off+n]=padded
+              canvas.save('report/'+name)
+              report['proof'].append({'path':e['path'],'off':off+4,'length':len(padded),'old_sha256':hashlib.sha256(old).hexdigest(),'new_sha256':hashlib.sha256(padded).hexdigest(),'size':im.size})
+          assert len(changed)==len(original) and changed[:directory['dir_end']]==original[:directory['dir_end']]
+          last=0
+          for x in sorted(report['proof'],key=lambda x:x['off']):
+              assert changed[last:x['off']]==original[last:x['off']]
+              last=x['off']+x['length']
+          assert changed[last:]==original[last:]
+          candidate=pathlib.Path(os.environ['RUNNER_TEMP'],'review-only.kzb');candidate.write_bytes(changed)
+          pathlib.Path('report/kzb-inventory.json').write_text(json.dumps(report,indent=2))
+          print('R56_INPLACE_PROOF',len(report['proof']),'menu assets',len(assets),'background candidates',len(bg))
+          PY
+          python3 upstream/tools/kzb/kzb_dir.py "$RUNNER_TEMP/review-only.kzb" "$RUNNER_TEMP/review-dir.json"
+          cmp "$RUNNER_TEMP/kzb-dir.json" "$RUNNER_TEMP/review-dir.json"
+          echo R56_DIRECTORY_UNCHANGED_NO_INSTALL
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nas723-r56-kzb-proof
+          path: report/
+          if-no-files-found: error
+          retention-days: 14
