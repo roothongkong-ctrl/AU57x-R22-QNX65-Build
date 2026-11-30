@@ -1,0 +1,74 @@
+name: R504 direct reusable upstream codecs with target ABI (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105504-upstream-codecs.yml','integration/r504_upstream_codecs/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  allplay-host:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch only exact upstream wire implementation and license
+        run: bash integration/r504_upstream_codecs/fetch_allplay.sh
+      - name: Compare actual C ABI backend to existing target encoder
+        run: |
+          set -euxo pipefail
+          s=project/source/src
+          p=integration/r504_upstream_codecs
+          gcc -std=c99 -Wall -Wextra -Werror -I"$s" -c "$s/cp_csm.c" -o original.o
+          gcc -std=c99 -Wall -Wextra -Werror -I"$s" -I"$p" -c "$p/test.c" -o test.o
+          g++ -std=c++17 -Wall -Wextra -Werror -I"$s" -Iupstream-allplay/core/projection/carplay "$p/adapter.cpp" upstream-allplay/core/projection/carplay/iap2/wire.cpp original.o test.o -o check
+          ./check
+  allplay-qnx-arm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash integration/r504_upstream_codecs/fetch_allplay.sh
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - name: Build optional upstream codec for original QNX target
+        run: |
+          set -euxo pipefail
+          mkdir -p output
+          docker run --rm -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 bash -ec '
+            C=arm-unknown-nto-qnx6.5.0eabi-g++
+            R=arm-unknown-nto-qnx6.5.0eabi-readelf
+            "$C" -std=c++17 -D_QNX_SOURCE -O2 -Wall -Wextra -Werror -fPIC -shared -Wl,--no-undefined -Wl,--hash-style=sysv -Iproject/source/src -Iupstream-allplay/core/projection/carplay integration/r504_upstream_codecs/adapter.cpp upstream-allplay/core/projection/carplay/iap2/wire.cpp -o output/libmu1005_allplay_codec_REVIEW_ONLY.so
+            "$R" -h -dW -sW output/*.so > output/elf.txt
+            grep -E "Machine:.*ARM" output/elf.txt
+            grep -E "cp_allplay_wifi_5703|cp_allplay_start_4301" output/elf.txt
+          '
+          cp upstream-allplay/LICENSE output/AllPlay-LICENSE
+          printf '%s\n' 'AllPlay source: https://github.com/UnmetDecade/AllPlay/tree/9086b0d52c22e3cde3ff8e80872d9fba4590fb71 ; review only, no live OEM binding' > output/SOURCE.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R504-ARM-allplay-codec-NO-INSTALL
+          path: output/
+  livi-protocol:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch only dependency-free upstream CSM source
+        run: |
+          set -euxo pipefail
+          git init upstream-livi
+          git -C upstream-livi remote add origin https://github.com/f-io/LIVI.git
+          git -C upstream-livi sparse-checkout init --no-cone
+          printf '%s\n' '/LICENSE' '/NOTICE' '/native/crates/iap2-csm/src/' | git -C upstream-livi sparse-checkout set --no-cone --stdin
+          git -C upstream-livi fetch --depth 1 --filter=blob:none origin 4619cca86a13ddc1a17d4b5e9d52b13442d286e5
+          git -C upstream-livi checkout --detach FETCH_HEAD
+          test "$(git -C upstream-livi rev-parse HEAD)" = 4619cca86a13ddc1a17d4b5e9d52b13442d286e5
+      - name: Compare original LIVI codec to target fixture frames
+        run: |
+          set -euxo pipefail
+          mkdir -p output
+          gcc -std=c99 -Wall -Wextra -Werror -Iproject/source/src project/source/src/cp_csm.c integration/r504_upstream_codecs/fixture.c -o fixture
+          ./fixture
+          rustc --edition=2024 --crate-type=rlib --crate-name iap2_csm upstream-livi/native/crates/iap2-csm/src/lib.rs -o output/libiap2_csm.rlib
+          rustc --edition=2024 --extern iap2_csm=output/libiap2_csm.rlib integration/r504_upstream_codecs/livi_compare.rs -o check
+          ./check
