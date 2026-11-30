@@ -1,0 +1,135 @@
+name: NAS 3.723 R75 native main texture delta and drive isolation review (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/nas723-native-delta-r75.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        image: [app70]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 86baa108ec490e0863f49bf15eb7a8b95cbb311d
+          sparse-checkout: tools
+          persist-credentials: false
+      - name: Reuse retained firmware artifact
+        run: |
+          mkdir -p firmware report
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          test -s firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          7z t firmware/*.7z > /dev/null
+      - name: Prepare previously used read-only extraction tools
+        run: |
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv /tmp/extract-venv
+          /tmp/extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+          git clone --depth 1 https://github.com/tfourj/MIB2-Patcher.git jxe-tools
+      - name: Extract the selected stock image in runner temporary storage
+        run: |
+          set -euo pipefail
+          src=firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          if [ "$IMAGE" = app70 ]; then
+            python3 tools/mu1005_extract_app70.py "$src" "$RUNNER_TEMP/app70/app.img"
+            /tmp/extract-venv/bin/python extractor/tools/extract_firmware.py --source "$RUNNER_TEMP/app70/app.img" --output "$RUNNER_TEMP/hmi-tree" --variant 70 --qnxmount-root "$PWD/qnxmount" >/dev/null
+          else
+            /tmp/extract-venv/bin/python tools/mu1005_extract_stage2.py "$src" "$RUNNER_TEMP/hmi-tree" --toolkit extractor --qnxmount qnxmount --report "$RUNNER_TEMP/stage2-summary.json"
+          fi
+      - name: Verify only new native background slot and inspect scene-local drive references
+        run: |
+          set -euo pipefail
+          git init upstream
+          git -C upstream remote add origin https://github.com/Toprr/audi-a6-a7-c7-mib2-high-diy-info-database-carplay-cockpit-overlay-vehicle-data-3d-car-model-kzb-mods.git
+          git -C upstream fetch --depth 1 origin 9585ea88907411958a58ebb01e89b3c452abc73c
+          git -C upstream checkout --detach FETCH_HEAD
+          KZB=$(find "$RUNNER_TEMP/hmi-tree/filesystems" -name content.kzb -type f -print -quit)
+          export KZB
+          python3 upstream/tools/kzb/kzb_dir.py "$KZB" "$RUNNER_TEMP/kzb-dir.json"
+          mkdir -p "$RUNNER_TEMP/prior61"
+          gh run download 46355953112 --repo "$GITHUB_REPOSITORY" --name nas723-r61-icon-merge --dir "$RUNNER_TEMP/prior61"
+          python3 -m venv "$RUNNER_TEMP/fit"
+          "$RUNNER_TEMP/fit/bin/pip" -q install pillow
+          "$RUNNER_TEMP/fit/bin/python" - <<'PY'
+          import os,pathlib,json,struct,io,zlib,hashlib,base64,re
+          from PIL import Image
+          d=pathlib.Path(os.environ['KZB']).read_bytes()
+          def sha(b):return hashlib.sha256(b).hexdigest()
+          assert sha(d)=='c5206df5814e48e5f521203ac18cc72ed136afaa06f7fef8f285e64a42a2111e'
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])
+          es=json.loads((root/'kzb-dir.json').read_text())['files'];ix={i+1:e for i,e in enumerate(es)}
+          prior=json.loads((root/'prior61/result.json').read_text());assert prior['roundtrip_exact'] and len(prior['ranges'])==18
+          # Reconstruct exact installed R71 icon state without repeating old icon design tests.
+          live=bytearray(d)
+          for row in prior['ranges']:
+              p=root/'prior61'/(pathlib.Path(row['path']).name+'.slot')
+              b=p.read_bytes();assert len(b)==row['length'];off=row['offset'];live[off:off+len(b)]=b
+          assert sha(live)==prior['candidate_sha256']=='6c3bfe5710aa0d056f7580ea320f2fc8d7ec9d38b27e5b7c8a06da5bb7d75404'
+          e=ix[5279];assert e['path']=='/Resource Files/Images/MIB1_WizardRing.png' and e['size']==22989
+          off=e['off']+4;n=e['size'];old=d[off:off+n]
+          assert live[off:off+n]==old
+          a=Image.open(io.BytesIO(old));a.load();assert a.size==(800,480) and a.mode=='RGB'
+          # Reduced-resolution source derived from user-approved Scheme A system image.
+          # This is a native-slot fitting candidate, not the original full-resolution wallpaper.
+          src=Image.open(io.BytesIO(base64.b64decode('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABcQERQRDhcUEhQaGBcbIjklIh8fIkYyNSk5UkhXVVFIUE5bZoNvW2F8Yk5QcptzfIeLkpSSWG2grJ+OqoOPko3/2wBDARgaGiIeIkMlJUONXlBejY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY3/wAARCABgAKADASIAAhEBAxEB/8QAGgAAAwEBAQEAAAAAAAAAAAAAAAECAwQFBv/EADQQAAEEAAQCBgkEAwAAAAAAAAEAAgMRBBIhMSJREzJBYXGRFDNSgZKhwdHhI0JTcgWCsf/EABcBAQEBAQAAAAAAAAAAAAAAAAABAgP/xAAcEQEBAQEAAgMAAAAAAAAAAAAAAREhAjESMlH/2gAMAwEAAhEDEQA/APl6TpNCBITTQJJUhUJJUhQJUHc0kUgsUdk6WdKw4jfVFUraSFIo7JqK7oXxzxdBP1Ts7taeYXBiMO/DymN9X2EbEcwtGml2MczFQ9DKaI6j/ZP2WPq17eS5t0toY+FpPtUnJE6GUxvFOBW0QDcLmd/J9UtJHZKAx07W0OAfVeNIS5jT+0UPFembxeLk1IjyX/b8LlkiJhiAG4as+PGvLrlpNNFLs4lSaaKVCpFJ0hAkUmikCpOk6RSBUilVIpAqVBxHelSKUGjXAqg7KVjSeqmLrrfJHPGGSENe3qv+h7lyGQmHoz1Q6/FQ+7AvRas6P0cgk5848KWcxrdepgxGyUumdQMQoDfcrnxGKAwUUUbGtrKSe00rGHz4hwilY/gB61dp5rmlw8jMJHI4U05aNhc5JrdvHIAnSscLgQdR2q2Nzv4rdz1XdxZUilq5gBPK0so5oM6RS0IvYJZUEUnSrKjKgmkUryoyoqKTpWGqgxDGVIpbZDyUkDUDcIIpFIzSA9VnvVcbn0zKe2qTTNYyjqqf2+9bvie7rNylvzSMLhGSWkcQU2L8bCaS15okadilz39E0ZjWmi2MZEpHIBYP6gHgnDph9aaX4LqwrozJxvLf9b+q5RG29Zh7mlaxsiz6yu9zfyiNpZYczQG+Lg2ifmoxDoWv4C8+ICzIiz7vPuH3RL0Jdwh/mEAJGBo1de50/KQezQG9O5K4q9Wfi/CA5n8Y95KosSNy2Sb17EhK2tQbS6Rv8bPI/dAkrZkfwhBrG6Mtt5cN9h3KOlF6bd6pmIcG7N+EJdPJ7RHgoNOlaTwsO/K1oHNNU2T4LWPTyV13eapk7w4cR80xdTjC5rraXtaOqCKWWSV3t34rqmnc+TNetK5Jy6Jo5dynR5wNk0TQ61lDWSSguDS4bWusTEHsXbg5QeuGHxbaW4smvFp7XhmUhx7Oa9CPDTPwuVzS0h+zQD71visR+twBo07G0o9MkEdDTVZu1ZkaegvbK4W4gtu3M31K45MFI3Dseb1y2Kortjx0oIJJ3Uu/yEpoZjWik1rjyAVQKi0wV1cVE6oJU9qCgaEkWgadqbRaC70Ram0Wgu0wdVFp2g0zWU3PsAarK0703RV2t4ZSFyhaMUqxUzy56mzlQWOc6mgk8gt24OXJx1GObzX5U2RfbG1JJXW6PDRdaUyHkwV8z9li/EsHq4WDvdxH5qSljgtNTaLW2FIU2i0FItK0Wgaam0IKTSC2hw0s5qKNz/6i0VmmF1DBBnrpoo+7NmPkE7wcWwkmPecg+VlZ1ccwaSuiPAzyNzNjdl9o6DzKPT3MP6LI4v6N18zqspcXLKbfI5x7zadXjo9Ghj9diGX7MYzHz2QJ8NEeCEv75HfQLhLydypzJn6a7ZMfKbDCI28mDL/xc/SE7nVYkphyuJrVz7WZKRKm0TX/2Q=='))).convert('RGB')
+          choices=[]
+          for w,h,colors in [(800,96,32),(400,96,48),(160,240,24),(160,96,32)]:
+              b=src.resize((w,h),Image.Resampling.BILINEAR).quantize(colors=colors,dither=Image.Dither.NONE).convert('RGB').resize((800,480),Image.Resampling.NEAREST)
+              buf=io.BytesIO();b.save(buf,format='PNG',optimize=True);new=buf.getvalue()
+              if new[16:29]==old[16:29] and len(new)+20<=n:choices.append((b,new,w,h,colors))
+          assert choices
+          b,new,w,h,colors=choices[0];b.save('report/main-native-preview.png')
+          assert new[-12:]==b'\0\0\0\0IEND\xaeB\x60\x82'
+          pad=n-len(new)-20;t=b'tEXtComment\0'+b' '*pad
+          new=new[:-12]+struct.pack('>I',len(t)-4)+t+struct.pack('>I',zlib.crc32(t)&0xffffffff)+new[-12:]
+          assert len(new)==n
+          chk=Image.open(io.BytesIO(new));chk.load();assert chk.tobytes()==b.tobytes()
+          candidate=bytearray(live);candidate[off:off+n]=new
+          assert candidate[:off]==live[:off] and candidate[off+n:]==live[off+n:]
+          restore=bytearray(candidate);restore[off:off+n]=old;assert restore==live
+          pathlib.Path('report/main-native.png.slot').write_bytes(new)
+          report={'prior_installed_sha256':sha(live),'candidate_sha256':sha(candidate),'native_delta':{'path':e['path'],'offset':off,'length':n,'old_sha256':sha(old),'new_sha256':sha(new),'sample_width':w,'sample_height':h,'colors':colors},'roundtrip_to_r71_exact':True,'scope':'host candidate only; no final package or 3D visibility claim'}
+          # Inspect only scene-local nodes for existing property structure. Do not
+          # rewrite a shared mesh/material, change driving controls or guess an override.
+          nodes=[]
+          for i,e in ix.items():
+              if e['type']!=120 or not re.search(r'^/Scenes/AU571(?:_S)?_PA_CharismaView_(?:Left|Right)sided/Root Node/CarLocator/CarMenuBackground$',e['path']):continue
+              o=e['off'];n0=struct.unpack_from('<I',d,o)[0];p=d[o+4+n0:o+4+n0+e['size']]
+              assert len(p)>=4 and struct.unpack_from('<I',p,len(p)-4)[0]==580
+              headers=[]
+              for k in range(0,len(p)-15,4):
+                  size,prop,kind,z=struct.unpack_from('<4I',p,k)
+                  if 16<=size<=len(p)-k and size%4==0 and 0<prop<4096 and kind<=32 and z==0:
+                      headers.append({'relative_offset':k,'length':size,'property_id':prop,'value_type':kind})
+              nodes.append({'path':e['path'],'mesh':580,'possible_property_headers':headers})
+          report['drive_nodes']=nodes
+          report['drive_limitation']='No proven per-scene material override; retain OEM shared mesh/material and use overlay-off fallback unless isolated route is established.'
+          pathlib.Path('report/result.json').write_text(json.dumps(report,indent=2))
+          print('R75_NATIVE_MAIN_DELTA_OK',off,len(new),w,h,colors)
+          print('R75_DRIVE_NODE_REVIEW',len(nodes))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nas723-r75-native-delta
+          path: report/
+          if-no-files-found: error
+          retention-days: 14
