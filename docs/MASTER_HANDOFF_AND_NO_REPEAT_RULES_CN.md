@@ -27,6 +27,8 @@
 - R382 e7c9be8f1a607cd8b658cc9716b61475a50f8e45：congo_socket.h/test_congo_socket.c，统一R377 owner+R381 lifecycle真实非阻塞TCP loopback发送/接收，按帧读取并限制队列，USB优先及fd身份回调。OEM硬件边界仍fixture，未接实际wcpd。host/ARM matrix max-parallel20，两项：{"id":46327486332,"name":"R105.382 real TCP owner bridge (NO INSTALL)","status":"queued","conclusion":null}。
 - R383 0f2b7fb1e17d8f0c08c70c42a1d4612aac46c587：并行提取原版DIO命令字符串/USB和proj_blocked条件，以及type5/type6控制处理器，仅静态证据，不执行原版命令。matrix max-parallel20两项：{"id":46327539580,"name":"R105.383 original DIO command and control-event evidence (NO INSTALL)","status":"queued","conclusion":null}。
 - R381 最新 {"id":46327204216,"name":"R105.381 original CarPlay lifecycle TX (NO INSTALL)","status":"completed","conclusion":"success"}，此前host已通过。优先检查R382/383实际日志、修复失败；继而接真实原厂owner、DIO，避免再造一套fixture或反复验证头字段。最多20个独立任务并发，有效任务数不足时不凑数。
+- R383 run46327539580 两项SUCCESS。DIO job141549687466原版实际字符串 /tmp/wcp_dio_ready、"%s &"、WCP_DIO_UP；dio_usb_running根据原有PID文件+字符串，proj_blocked核对AA/Apple USB状态及投屏owner，不能用一个文件伪造真实进程。控制job141549687850：type5/type6均6字节MAC，daemon按逆序格式化，type5更新已知phone记录并清零请求时间，type6查已知phone和30秒限制，进一步分支需真实原厂peer证据，不是认证。
+- R382 run46327486332 两项失败，唯一编译报错为fixture函数link与POSIX link重名。R384 commit b511281922532478d84ad093d528e6fba2a1359b 更名fixture_link_matches，复验run46327707307 [{"id":141550217602,"name":"bridge (host)","status":"completed","conclusion":"success"},{"id":141550217816,"name":"bridge (arm)","status":"completed","conclusion":"success"}]。未改协议实现。下一步先确认ARM实际结果，然后完成真实原厂owner、DIO接线；不把TCP fixture成功当实车无线首连。 
 - NO INSTALL，保留原厂有线及真实MFi；固件归档run45923122041 artifact15166526723有效至2026-12-27；完整qemu-mhi2仅辅助，MU1005未明确支持。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
