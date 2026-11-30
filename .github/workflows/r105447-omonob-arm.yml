@@ -1,0 +1,46 @@
+name: R105.447 target ARM control runtime for unchanged receiver (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105447-omonob-arm.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qnx-native-control:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - name: Link original receiver adapter and existing R44/R89 native control transport
+        run: |
+          set -euxo pipefail
+          mkdir -p output
+          docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 bash -ec '
+            C=arm-unknown-nto-qnx6.5.0eabi-gcc
+            R=arm-unknown-nto-qnx6.5.0eabi-readelf
+            b=project/source/legacy_mu1005/bluetooth
+            s=project/source/src
+            l=lab/mu1005_omonob_session
+            n=lab/mu1005_omonob_s4
+            "$C" -std=gnu99 -D_QNX_SOURCE -O2 -Wall -Wextra -Werror -fPIC -shared -Wl,--no-undefined -Wl,--hash-style=sysv -I"$b" -I"$s" -I"$l" -I"$n" \
+              "$s"/{cp_step04_link,cp_step04_session,cp_step04_stock_mfi,cp_step04_iap2_auth,cp_oem_boundary,cp_wireless,cp_event,cp_csm,cp_step04_tcp_bridge,cp_step04_socket_io,cp_wcp_autoconnect,cp_wcp_r45_remote}.c \
+              "$b/mu1005_rf_ingress.c" "$l/cp_omonob_session.c" "$n/cp_omonob_s4.c" \
+              -lsocket -lc -o output/libmu1005_omonob_control_REVIEW_ONLY.so
+            "$R" -h -dW -sW output/libmu1005_omonob_control_REVIEW_ONLY.so > output/elf.txt
+            grep -Eq "Machine:.*ARM" output/elf.txt
+            grep -Eq "Type:.*DYN" output/elf.txt
+            for sym in cp_omonob_bind_s4 cp_s4_init cp_s4_prepare_stock_mfi cp_s4_listener_open cp_s4_socket_poll cp_wcp_r45_bootstrap_tick cp_stock_mfi_bind cp_s4_revoke cp_s4_wireless_pump; do
+              awk -v name="$sym" '\''$7!="UND" && $8==name {found=1} END {exit !found}'\'' output/elf.txt
+            done
+            sha256sum output/*.so > output/SHA256SUMS
+          '
+          printf '%s\n' 'REVIEW ONLY: no actual OEM owner provider, no installation or vehicle authentication.' > output/NO_INSTALL.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R105447-QNX-ARM-CONTROL-NO-INSTALL
+          path: output/
+          if-no-files-found: error

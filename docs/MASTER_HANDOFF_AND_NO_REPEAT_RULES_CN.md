@@ -2,10 +2,13 @@
 
 更新：2026-11-30 16:09（用户当地时间）
 研发分支：`mu1005-si-cprx-real-review`
-最新交接：**R446（接收器公钥文件接入既有认证会话）**
+最新交接：**R447（QNX ARM 认证控制模块链接）**
 状态：**研发中 / NO INSTALL / 无线首连未验收**
 
-## 新对话先读：R446 接续卡（覆盖下方历史任务及旧进度）
+## 新对话先读：R447 接续卡（覆盖下方历史任务及旧进度）
+
+- R446 实际成功 run46424190263/job141866794391，公钥文件绑定及R44 host fixture通过。R447 不再运行重复host fixture/模拟认证，首次将新R445/R446原版接收器适配与已有R44认证、R89 TCP/原厂蓝牙通信模块共同链接成 QNX6.5 ARM共享库，要求无未定义链接依赖，核对真实导出符号和SHA。仅目标编译产物，不含运行启动器、原厂owner provider、原厂代码修改或伪造认证；标记NO INSTALL。CI待结果。尚缺真实蓝牙owner/MFi句柄授权和安全退出，六项数量不减。若编译通过，真正阻塞是实车/台架或上游MU1005支持，不重复编译或增加同类fixture。
+
 - R446 run46424190263/job141866794391 实际 SUCCESS：R446_FILE_TO_EXISTING_CONTROL_SESSION_BOUND_FIXTURE_ONLY、PASS deferred authenticated 5702 -> live hotspot -> 5703 without phone retry、PASS owner revocation drops deferred Wi-Fi request、AU57X_R44_IAP2_MFI_STOCK_BYTE_STREAM_INTEGRATION_PASS。确认新公钥文件→既有R44会话组合代码在host fixture通过，非真实芯片/手机。复核 R89_REAL_BTSTACK_TO_R44_R87_CN.md、BT_NOTIFY_BINDING_CN.md、BT_QUEUE_BOOTSTRAP_CN.md：已存在跨进程实际socket传输、队列与owner入口候选，但缺真实startup/owner对象、独立原厂生命周期授权与回收证据，不能直接启用。下一步须取得MU1005适配的原作者蓝牙库/源代码，或受控目标台架可验证现有入口；不再新增同类fixture、重复静态扫描或无硬件仿真。原作者当前成品不匹配，不能凭相似架构改校验。仍固定6项，1/2未接通；3/4留待安全试车，不提前要求实际媒体完美；5无可执行包，6未验收。此次只复核日志及更新记录，无新运行代码、无新CI。
 
 
