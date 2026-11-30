@@ -1,0 +1,67 @@
+name: Read-only Audi firmware resource research
+on:
+  push:
+    branches: [research/firmware-skin-fingerprints]
+    paths: [.github/workflows/firmware-skin-fingerprints.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  download-and-inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Prepare browser and archive utilities
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+          sudo apt-get update -qq
+          sudo apt-get install -y p7zip-full
+      - name: Use the site's ordinary free download button
+        shell: bash
+        run: |
+          mkdir -p report
+          python - <<'PY'
+          from playwright.sync_api import sync_playwright
+          from pathlib import Path
+          with sync_playwright() as p:
+              browser=p.chromium.launch(headless=True)
+              page=browser.new_page(accept_downloads=True)
+              page.goto("https://mibvault.com/firmware/MHI2_CN_AUG22_K0730",wait_until="domcontentloaded",timeout=90000)
+              page.get_by_role("button",name="Download",exact=True).first.click(timeout=30000)
+              with page.expect_download(timeout=120000) as dl:
+                  page.get_by_text("Download now at 50 Mbps",exact=True).click(timeout=30000)
+              download=dl.value
+              download.save_as("firmware.7z")
+              print("Downloaded",download.suggested_filename,Path("firmware.7z").stat().st_size)
+              browser.close()
+          PY
+      - name: Inventory and extract only target files
+        shell: bash
+        run: |
+          sha256sum firmware.7z > report/archive.sha256
+          7z l -slt firmware.7z > report/archive-inventory.txt
+          mkdir -p extracted
+          7z x -y -oextracted firmware.7z -r 'content.kzb' 'lsd.sh' 'lsd.jxe' > report/extraction.txt
+          python - <<'PY'
+          import hashlib, pathlib, json
+          targets={"content.kzb","lsd.sh","lsd.jxe"}
+          rows=[]
+          baseline="c5206df5814e48e5f521203ac18cc72ed136afaa06f7fef8f285e64a42a2111e"
+          for f in sorted(pathlib.Path("extracted").rglob("*")):
+              if f.is_file() and not f.is_symlink() and f.name.lower() in targets:
+                  with f.open("rb") as stream:
+                      digest=hashlib.file_digest(stream,"sha256").hexdigest()
+                  rows.append(dict(path=str(f.relative_to("extracted")),size=f.stat().st_size,sha256=digest,match_k1006_2_content_kzb=(digest==baseline if f.name.lower()=="content.kzb" else None)))
+          pathlib.Path("report/resources.json").write_text(json.dumps(rows,indent=2))
+          print(json.dumps(rows,indent=2))
+          if not rows:
+              print("No direct targets: inspect archive inventory for nested images. Compatibility remains unverified.")
+          PY
+      - name: Save research report (no firmware redistribution)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: K0730-resource-fingerprint-report
+          path: report/
+          retention-days: 7
