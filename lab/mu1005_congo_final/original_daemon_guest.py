@@ -23,5 +23,14 @@ s=s[:a]+'''python3 "${QNX_CONGO_BOOT_DRIVER:?missing serial driver}" "$Q/u-boot.
 '''+s[b:]
 # procfs IFS directories are read-only: use QNX writable shared memory
 # for guest-only logs, and a fixed harmless debug flag in the IFS.
-one("[type=dir] /tmp", "[type=link] /tmp=/dev/shmem\\n[type=dir] /mnt\\n[type=dir] /mnt/ota\\n[type=dir] /mnt/ota/app\\n[perms=0444] /mnt/ota/app/debug_wificp = { debug }")
+one('cp "$BIN" "$WORK/$NAME"', 'cp "$BIN" "$WORK/$NAME"\nprintf "debug\\n" > "$WORK/debug-marker"')
+one("[type=dir] /tmp", "\n".join([
+    "[type=link] /tmp=/dev/shmem",
+    "[type=dir] /mnt",
+    "[type=dir] /mnt/ota",
+    "[type=dir] /mnt/ota/app",
+    "[perms=0444] /mnt/ota/app/debug_wificp=debug-marker",
+]))
+# Preserve manifest if mkifs fails; identify the exact failing line next time.
+one('echo "mkifs failed:" >&2; tail -6 "$WORK/mkifs.log" >&2; exit 1;', 'echo "mkifs failed:" >&2; tail -6 "$WORK/mkifs.log" >&2; nl -ba "$WORK/test.build" >&2; exit 1;')
 p.write_text(s)
