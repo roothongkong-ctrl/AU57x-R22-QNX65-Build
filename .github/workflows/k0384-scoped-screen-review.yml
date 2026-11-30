@@ -1,0 +1,74 @@
+name: K0384 scoped screen routing review (NO INSTALL)
+on:
+  push:
+    branches: [research/firmware-skin-fingerprints]
+    paths: [.github/workflows/k0384-scoped-screen-review.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        group: [cd, aux, bluetooth, coverflow, wizard, tv, unknown, renderer]
+    env:
+      GROUP: ${{ matrix.group }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: research/k0384-screen-dispatch-evidence.json
+          sparse-checkout-cone-mode: false
+      - name: Check scope against extracted stock dispatch evidence
+        run: |
+          mkdir -p report
+          python3 - <<'PY'
+          import json,os,pathlib
+          d=json.loads(pathlib.Path("research/k0384-screen-dispatch-evidence.json").read_text())
+          assert d["dispatch"]["mapped"]==168 and d["dispatch"]["unresolved_nondefault"]==0
+          rows={r["id"]:r["name"] for r in d["screens"]}
+          assert len(rows)==len(d["screens"])
+          # Explicit candidate allowlist; no live drawing/installation authorization.
+          candidates={"cdaMain","cdaMainNoSubtitle","mediaMvAuxMain","mediaMvExtA2DP10","mediaMvDdtCoverFlow","mediaMvDdtCoverFlowList"}
+          def classify(train,screen):
+              if train!="HN+_CN_AU3G_K0384":return "unchanged"
+              return "candidate" if rows.get(screen) in candidates else "unchanged"
+          cases={
+            "cd":[(20109,"candidate"),(20204,"candidate")],
+            "aux":[(20217,"candidate")],
+            "bluetooth":[(20115,"candidate")],
+            "coverflow":[(20165,"candidate"),(20290,"candidate")],
+            "wizard":[(20125,"unchanged"),(20230,"unchanged"),(20291,"unchanged")],
+            "tv":[(20262,"unchanged")],
+            "unknown":[(0,"unchanged"),(20320,"unchanged")]
+          }
+          g=os.environ["GROUP"]
+          if g=="renderer":
+              p={x["method"]:x["refs"] for x in d["paint_trace"]}
+              assert "managePaint" in p["ScreenWidget.paint"]
+              assert "children" in p["AbstractWidget.managePaint"]
+              assert "addDrawable" in p["DecoratorWidget.render"]
+              assert "getScreenID" in p["AbstractWidget.getBitmap(IIIZ)"]
+              result={"renderer_reference_check":True}
+          else:
+              result=[]
+              for i,expect in cases[g]:
+                  got=classify("HN+_CN_AU3G_K0384",i)
+                  assert got==expect,(i,got,expect)
+                  assert classify("MHI2_CN_AU57x_K1006_2",i)=="unchanged"
+                  result.append({"screen":i,"stock_name":rows.get(i),"classification":got})
+          assert not d["runtime_verified"]
+          out={"group":g,"result":result,"release_allowed":False,"scope":"offline routing model checked against locally extracted stock metadata, not renderer execution"}
+          pathlib.Path("report/scope.json").write_text(json.dumps(out,indent=2))
+          print(json.dumps(out,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: k0384-scope-${{ matrix.group }}
+          path: report/
+          retention-days: 14
+          if-no-files-found: error
