@@ -1,0 +1,94 @@
+name: NAS 3.723 R64 transaction hook only (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/nas723-transaction-r64.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  hooks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f18d1fbf1568f1a631480f4dba225bedbc4eb923
+          sparse-checkout: lab/nas723_delta
+          persist-credentials: false
+      - name: Test new transaction hooks only with isolated mock backend
+        run: |
+          set -eu
+          SCRIPT="$PWD/lab/nas723_delta/kzb_transaction_r64.sh"
+          sh -n "$SCRIPT"
+          export SCRIPT
+          sh <<'SH'
+          set -eu
+          D=$(mktemp -d)
+          APP="$D/app"; PKG="$D/pkg"
+          mkdir -p "$APP/eso" "$PKG/kzb/slots"
+          touch "$PKG/kzb/manifest" "$PKG/kzb/KzbR64.jar"
+          regular(){ [ -f "$1" ] && [ ! -L "$1" ]; }
+          absent(){ [ ! -e "$1" ] && [ ! -L "$1" ]; }
+          ms27_size(){ echo 53119874; }
+          . "$SCRIPT"
+          kzb_hash(){ regular "$1" && cat "$1"; }
+          kzb_space(){ [ "${SPACE:-1}" = 1 ]; }
+          sync(){ :; }
+          kzb_java(){
+            case "$1:$2" in
+              KzbUndoR63:backup) mkdir "$4" && echo ok > "$4/complete";;
+              KzbVerifyBackupR64:*) [ "$(cat "$3/complete" 2>/dev/null)" = ok ];;
+              KzbStageR63:*) echo "$KZB_NEW" > "$3";;
+              KzbUndoR63:restore) echo "$KZB_BASE" > "$4";;
+              *) return 1;;
+            esac
+          }
+          echo "$KZB_BASE" > "$KZB_LIVE"; chmod 644 "$KZB_LIVE"
+          MODE=add
+          kzb_preflight; kzb_prepare
+          [ "$(kzb_hash "$KZB_LIVE")" = "$KZB_BASE" ]
+          kzb_preflight; kzb_prepare; kzb_commit
+          [ "$(kzb_hash "$KZB_LIVE")" = "$KZB_NEW" ]
+          kzb_preflight; kzb_prepare; kzb_commit
+          MODE=remove
+          kzb_preflight; kzb_prepare; kzb_commit
+          [ "$(kzb_hash "$KZB_LIVE")" = "$KZB_BASE" ]
+          MODE=add; SPACE=0
+          if kzb_preflight; then exit 1; fi
+          SPACE=1
+          echo broken > "$KZB_BACK/complete"
+          if kzb_preflight; then exit 1; fi
+          echo ok > "$KZB_BACK/complete"
+          echo foreign > "$KZB_LIVE"
+          if kzb_preflight; then exit 1; fi
+          [ "$(cat "$KZB_LIVE")" = foreign ]
+          echo "$KZB_BASE" > "$KZB_LIVE"; chmod 600 "$KZB_LIVE"
+          kzb_preflight
+          if kzb_prepare; then exit 1; fi
+          [ "$(cat "$KZB_LIVE")" = "$KZB_BASE" ]
+          echo R64_HOOK_MOCK_PASS
+          SH
+      - name: Compile and test new backup verifier only with synthetic fixture
+        run: |
+          set -eu
+          D="$RUNNER_TEMP/r64"
+          mkdir -p "$D/backup"
+          javac --release 8 -d "$D" lab/nas723_delta/{LegacySha256R63,KzbStageR63,KzbVerifyBackupR64}.java
+          export D
+          python3 - <<'PY'
+          import os,pathlib,hashlib,struct
+          d=pathlib.Path(os.environ['D']);rows=['6c3bfe5710aa0d056f7580ea320f2fc8d7ec9d38b27e5b7c8a06da5bb7d75404']
+          for i in range(18):
+              b=bytes([i])*32;h=hashlib.sha256(b).hexdigest();name=f'slot{i}.png.slot'
+              (d/'backup'/name).write_bytes(b);rows.append(f'{i*32} 32 {h} {h} {name}')
+          (d/'backup/complete').write_bytes(b'B')
+          (d/'manifest').write_text('\n'.join(rows)+'\n')
+          for p in d.glob('*.class'):
+              b=bytearray(p.read_bytes());b[6:8]=struct.pack('>H',46);p.write_bytes(b)
+          PY
+          java -Xverify:all -cp "$D" KzbVerifyBackupR64 "$D/manifest" "$D/backup"
+          echo bad > "$D/backup/slot0.png.slot"
+          if java -Xverify:all -cp "$D" KzbVerifyBackupR64 "$D/manifest" "$D/backup"; then exit 1; fi
+          echo R64_BAD_BACKUP_REFUSED
+          echo R64_HOST_ONLY_NO_INSTALL
