@@ -1,0 +1,129 @@
+name: NAS 3.723 R83 header-correct relocation and original crypto symbols (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/nas723-r83-header-proof.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        image: [app70]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 86baa108ec490e0863f49bf15eb7a8b95cbb311d
+          sparse-checkout: tools
+          persist-credentials: false
+      - name: Reuse retained firmware artifact
+        run: |
+          mkdir -p firmware report
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          test -s firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          7z t firmware/*.7z > /dev/null
+      - name: Prepare previously used read-only extraction tools
+        run: |
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv /tmp/extract-venv
+          /tmp/extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+          git clone --depth 1 https://github.com/tfourj/MIB2-Patcher.git jxe-tools
+      - name: Extract the selected stock image in runner temporary storage
+        run: |
+          set -euo pipefail
+          src=firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          if [ "$IMAGE" = app70 ]; then
+            python3 tools/mu1005_extract_app70.py "$src" "$RUNNER_TEMP/app70/app.img"
+            /tmp/extract-venv/bin/python extractor/tools/extract_firmware.py --source "$RUNNER_TEMP/app70/app.img" --output "$RUNNER_TEMP/hmi-tree" --variant 70 --qnxmount-root "$PWD/qnxmount" >/dev/null
+          else
+            /tmp/extract-venv/bin/python tools/mu1005_extract_stage2.py "$src" "$RUNNER_TEMP/hmi-tree" --toolkit extractor --qnxmount qnxmount --report "$RUNNER_TEMP/stage2-summary.json"
+          fi
+      - name: Validate header length change and all untouched resources
+        run: |
+          set -euo pipefail
+          git init upstream
+          git -C upstream remote add origin https://github.com/Toprr/audi-a6-a7-c7-mib2-high-diy-info-database-carplay-cockpit-overlay-vehicle-data-3d-car-model-kzb-mods.git
+          git -C upstream fetch --depth 1 origin 9585ea88907411958a58ebb01e89b3c452abc73c
+          git -C upstream checkout --detach FETCH_HEAD
+          KZB=$(find "$RUNNER_TEMP/hmi-tree/filesystems" -name content.kzb -type f -print -quit)
+          export KZB
+          python3 upstream/tools/kzb/kzb_dir.py "$KZB" "$RUNNER_TEMP/kzb-dir.json"
+          gh run download 46355953112 --repo "$GITHUB_REPOSITORY" --name nas723-r61-icon-merge --dir "$RUNNER_TEMP/prior61"
+          gh run download 46367704695 --repo "$GITHUB_REPOSITORY" --name nas723-r75-native-delta --dir "$RUNNER_TEMP/prior75"
+          gh run download 46377292243 --repo "$GITHUB_REPOSITORY" --name nas723-r83-visual-proof --dir "$RUNNER_TEMP/prior83"
+          python3 - <<'PY'
+          import os,pathlib,hashlib,struct,json,subprocess
+          root=pathlib.Path(os.environ['RUNNER_TEMP']); d=pathlib.Path(os.environ['KZB']).read_bytes(); sha=lambda b:hashlib.sha256(b).hexdigest()
+          assert sha(d)=='c5206df5814e48e5f521203ac18cc72ed136afaa06f7fef8f285e64a42a2111e'
+          assert struct.unpack_from('>I',d,4)[0]==len(d)
+          dr=json.loads((root/'kzb-dir.json').read_text());es=dr['files'];e=es[5278];assert e['size']==22989
+          live=bytearray(d);ranges=[]
+          for x in json.loads((root/'prior61/result.json').read_text())['ranges']:
+              name=pathlib.Path(x['path']).name+'.slot';o=x['offset'];n=x['length'];b=(root/'prior61'/name).read_bytes();assert len(b)==n;live[o:o+n]=b;ranges.append((o,n,name))
+          o=e['off']+4;n=e['size'];live[o:o+n]=(root/'prior75/main-native.png.slot').read_bytes();ranges.append((o,n,'MIB1_WizardRing.png.slot'))
+          assert sha(live)=='320631c09b5bbc68d1f4909cde9823e028e4597e3ff65bbbbed133ae619abc35'
+          r82=bytes(live);changes=[]
+          for o,n,name in ranges:
+              if name not in ('d4_wizard_maingroups_nav_enabled.png.slot','d4_wizard_maingroups_media_enabled.png.slot'):continue
+              b=(root/'prior83'/name).read_bytes();assert len(b)==n and b[25]==6
+              live[o:o+n]=b;changes.append((o,n,name))
+          img=(root/'prior83/main-relocation-preview.png').read_bytes()
+          pos=(len(live)+3)&~3;live.extend(b'\0'*(pos-len(live))+b'\0'*4+img)
+          struct.pack_into('>I',live,4,len(live));struct.pack_into('>II',live,e['entry'],pos,len(img))
+          p=root/'r83-proof.kzb';p.write_bytes(live)
+          subprocess.run(['python3','upstream/tools/kzb/kzb_dir.py',str(p),str(root/'proof-dir.json')],check=True)
+          new=json.loads((root/'proof-dir.json').read_text());assert new['folders']==dr['folders'] and new['dir_end']==dr['dir_end']
+          for k,(a,b) in enumerate(zip(es,new['files'])):
+              assert b==(dict(a,off=pos,size=len(img)) if k==5278 else a)
+          assert len(new['files'])==len(es) and struct.unpack_from('>I',live,4)[0]==len(live)
+          # Verify that every byte outside approved spans remains identical.
+          allowed=sorted([(4,4,'total length'),(e['entry'],8,'main directory entry')]+changes)
+          last=0
+          for o,n,name in allowed:
+              assert live[last:o]==r82[last:o];last=o+n
+          assert live[last:len(r82)]==r82[last:]
+          assert live[pos+4:]==img
+          reverse=bytearray(live[:len(d)])
+          for o,n,name in allowed:reverse[o:o+n]=r82[o:o+n]
+          assert reverse==r82
+          for o,n,name in ranges:reverse[o:o+n]=d[o:o+n]
+          assert reverse==d
+          # Nav texture's actual payload may differ from normal 24-byte layout;
+          # record it without guessing a new reference or changing a material.
+          nav=[]
+          for k,a in enumerate(es,1):
+              if a['type']==2020 and 'maingroups_nav' in a['path']:
+                  o=a['off'];h=struct.unpack_from('<I',d,o)[0];q=d[o+4+h:o+4+h+a['size']]
+                  nav.append(dict(index=k,path=a['path'],hex=q.hex(),words=[struct.unpack_from('<I',q,j)[0] for j in range(0,len(q)-3,4)]))
+          print('R83_HEADER_RELOCATION_OK',len(d),len(live),sha(live),'RESTORE_EXACT')
+          print('R83_NAV_TEXTURE_ROUTE',json.dumps(nav))
+          pathlib.Path('report/header-proof.json').write_text(json.dumps(dict(candidate_sha256=sha(live),old_length=len(d),new_length=len(live),new_entry=e['entry'],new_offset=pos,changes=allowed,nav=nav,scope='host structural proof with prior preview only; not real Kanzi or final wallpaper'),indent=2))
+          PY
+          LIB=$(find "$RUNNER_TEMP/hmi-tree/filesystems" -name libcrypto.so.2 -type f -print -quit)
+          test -n "$LIB"
+          readelf -Ws "$LIB" > report/crypto-symbols.txt
+          grep -E ' (SHA256|SHA256_Init|SHA256_Update|SHA256_Final|EVP_sha256|EVP_DigestInit_ex|EVP_DigestUpdate|EVP_DigestFinal_ex)(@|$)' report/crypto-symbols.txt || true
+          readelf -d "$LIB" | grep NEEDED > report/crypto-deps.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nas723-r83-header-proof
+          path: report/
+          retention-days: 14
+          if-no-files-found: error
