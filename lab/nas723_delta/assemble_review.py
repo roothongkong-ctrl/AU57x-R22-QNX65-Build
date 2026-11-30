@@ -11,12 +11,12 @@ MUSIC = "de/audi/tghu/media/hmi/mibhigh3d/MediaScreenBag4.class"
 ROTATION = "de/audi/tghu/hmi/view/MusicSkinRotation.class"
 HELPER = "de/audi/tghu/hmi/view/NasBackground723.class"
 TARGETS = {
-    "02": ("HMISystemMIBHigh3D", 29001, (
+    "02": ("HMIMediaMIBHigh3D", 29001, (
         "de/audi/tghu/system/hmi/mibhigh3d/SystemScreenBag1",)),
-    "05": ("HMITunerMIBHigh3D", 29002, (
+    "05": ("HMIMediaMIBHigh3D", 29002, (
         "de/audi/tghu/tuner/hmi/mibhigh3d/TunerScreenBag1",
         "de/audi/tghu/tuner/hmi/mibhigh3d/TunerScreenBag3")),
-    "08": ("HMICarMIBHigh3D", 29003, (
+    "08": ("HMIMediaMIBHigh3D", 29003, (
         "de/audi/tghu/car/hmi/mibhigh3d/CarScreenBag1",
         "de/audi/tghu/car/hmi/mibhigh3d/CarScreenBag6")),
 }
@@ -89,6 +89,7 @@ def assemble_review(music, candidates, evidence, *, rotation=None, count=1, seco
         for name,b in classes.items():
             require(name not in merged or merged[name] == b, "class collision")
             merged[name] = b
+        require(number // 10000 == 28999 // 10000, "must use vehicle-proven bundle index 2")
         destinations[feature] = "/eso/hmi/lsd/images/%s/%d.png" % (directory, number)
     require(all(merged[k] == v for k,v in old.items()), "music changed")
     out = io.BytesIO()
@@ -101,5 +102,5 @@ def assemble_review(music, candidates, evidence, *, rotation=None, count=1, seco
     require(len(result) <= 128 * 1024, "exceeds exact old installer JAR size limit")
     require(read_classes(result, merged) == merged, "roundtrip")
     return result, {"image_destinations": destinations, "music_preserved": True,
-        "jar_bytes": len(result), "resource_loader_runtime_proven": False,
+        "jar_bytes": len(result), "registry_bundle_index_verified_static": True, "resource_loader_runtime_proven": False,
         "install_authorized": False}
