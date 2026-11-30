@@ -1,0 +1,51 @@
+name: R507 single parked SD transition evidence (NOT INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105507-sd-transition.yml','lab/mu1005_sd_r507/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  sample-redaction:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sh -n lab/mu1005_sd_r507/snapshot.sh
+          python3 lab/mu1005_sd_r507/test.py sample
+  wrapper-host:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sh -n lab/mu1005_sd_r507/custom.sh
+          python3 lab/mu1005_sd_r507/test.py wrapper
+  sd-package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reuse already built R466 exact ARM observer, no firmware re-download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          mkdir -p original sd/mod/r507 output
+          gh run download 46468089147 --name R466-SD-READONLY-NOT-INSTALL --dir original
+          echo '22ea347e17336248fcf9f688288b708ac90f912daca07f1de20f526f4d46aa1e  original/R466-readonly.zip' | sha256sum -c -
+          unzip -p original/R466-readonly.zip mod/r466/bt-live-observe > sd/mod/r507/bt-live-observe
+          readelf -h sd/mod/r507/bt-live-observe | grep -E 'Machine:.*ARM'
+          cp lab/mu1005_sd_r507/snapshot.sh sd/mod/r507/
+          cp lab/mu1005_sd_r507/custom.sh sd/mod/
+          cp lab/mu1005_sd_r507/README_CN.txt sd/
+          (cd sd/mod/r507 && sha256sum bt-live-observe snapshot.sh > SHA256SUMS && sha256sum -c SHA256SUMS)
+          (cd sd && zip -qr ../output/R507-readonly.zip mod README_CN.txt)
+          unzip -t output/R507-readonly.zip
+          sha256sum output/R507-readonly.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R507-SD-TRANSITION-READONLY-NOT-INSTALL
+          path: output/R507-readonly.zip
+          if-no-files-found: error
