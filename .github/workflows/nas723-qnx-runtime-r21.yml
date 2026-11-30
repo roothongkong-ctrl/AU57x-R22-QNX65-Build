@@ -1,4 +1,4 @@
-name: NAS 3.723 R24 QNX6.5 mounted filesystem and process lock runtime probe
+name: NAS 3.723 R25 QNX6.5 mounted filesystem and process lock runtime probe
 on:
   pull_request:
     branches: [main]
@@ -8,7 +8,9 @@ permissions:
   contents: read
 jobs:
   runtime:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.QNX65_RUNNER_LABEL || 'ubuntu-24.04' }}
+    env:
+      EXISTING_QNX_IMAGE: ${{ vars.QNX65_EXISTING_IMAGE }}
     timeout-minutes: 90
     steps:
       - name: Prepare existing QNX ARMv7 environment
@@ -17,12 +19,27 @@ jobs:
           git -C /tmp/qnx65-toolchain remote add origin https://github.com/luka-dev/qnx65-armv7-toolchain.git
           git -C /tmp/qnx65-toolchain fetch --depth 1 origin baa45224f18ae6b13c2e9c77c6663bb8181eb6a1
           git -C /tmp/qnx65-toolchain checkout --detach FETCH_HEAD
-          if ! docker image inspect qnx65-armv7-toolchain:8.5 >/dev/null 2>&1; then
-            echo "Hosted runner has no retained local image; use existing R21 toolchain recipe."
-            docker build --platform linux/amd64 --target base-env --build-arg BASE=base-8.5 -t qnx65-armv7-toolchain:8.5 /tmp/qnx65-toolchain
+          if docker image inspect qnx65-armv7-toolchain:8.5 >/dev/null 2>&1; then
+            echo "REUSE_EXISTING_LOCAL_QNX65_IMAGE"
+          elif docker image inspect au57x-qnx65-cc:8.5 >/dev/null 2>&1; then
+            docker tag au57x-qnx65-cc:8.5 qnx65-armv7-toolchain:8.5
+            echo "REUSE_EXISTING_LEGACY_QNX65_IMAGE"
+          elif [ -n "$EXISTING_QNX_IMAGE" ]; then
+            case "$EXISTING_QNX_IMAGE" in
+              *@sha256:*) ;;
+              *) echo "::error::QNX65_EXISTING_IMAGE must be pinned by digest"; exit 1;;
+            esac
+            docker image inspect "$EXISTING_QNX_IMAGE" >/dev/null 2>&1 || docker pull "$EXISTING_QNX_IMAGE"
+            docker tag "$EXISTING_QNX_IMAGE" qnx65-armv7-toolchain:8.5
+            echo "REUSE_EXISTING_PINNED_QNX65_IMAGE"
+          else
+            echo "::error::Existing QNX image not visible on this runner. Use the existing QNX65_RUNNER_LABEL or QNX65_EXISTING_IMAGE. Cold rebuild forbidden."
+            exit 1
           fi
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq qemu-system-arm
+          if ! command -v qemu-system-arm >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq qemu-system-arm
+          fi
       - name: Build independent QNX runtime test fixture
         run: |
           mkdir -p result
@@ -131,7 +148,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: nas723-r24-qnx-runtime-logs
+          name: nas723-r25-qnx-runtime-logs
           path: result/*.log
           if-no-files-found: warn
           retention-days: 7
