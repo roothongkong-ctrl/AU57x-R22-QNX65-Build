@@ -1,4 +1,4 @@
-name: NAS 3.723 R26 wallpaper-only existing QNX cache filesystem validation (NO INSTALL)
+name: NAS 3.723 R27 wallpaper-only existing QNX cache filesystem validation (NO INSTALL)
 on:
   push:
     branches: [mu1005-si-cprx-real-review]
@@ -119,11 +119,18 @@ jobs:
           for component in devb-ram dinit mount io-blk.so cam-disk.so fs-qnx4.so; do
               stage "$component" || exit 1
           done
-          echo '[type=dir] /nas723-test' >> /w/test.build
+          echo "[type=dir] /nas723-test" >> /w/test.build
           for component in io-blk.so cam-disk.so fs-qnx4.so; do
               echo "[type=link] /lib/dll/$component=/proc/boot/$component" >> /w/test.build
           done
           export MKIFS_PATH=/w:$T/boot/sys:$T/bin:$T/lib:$T/usr/lib:$T/sbin:$T/usr/sbin:$T/lib/dll''')
+          # The upstream docker sh -c payload is single quoted: no nested apostrophes.
+          payload=s.split('sh -c '+chr(39),1)[1].split(chr(39)+' >"$WORK/mkifs.log"',1)[0]
+          assert chr(39) not in payload, "unescaped quote in docker payload"
+          import subprocess
+          subprocess.run(["sh","-n"],input=payload,text=True,check=True)
+          s=s.replace('    echo "mkifs failed:" >&2; tail -6 "$WORK/mkifs.log" >&2; exit 1; }', '    echo "mkifs failed:" >&2; cat "$WORK/mkifs.log" >&2; exit 1; }')
+          s=s.replace('if ! grep -q '+chr(39)+'@@QNXRUN-START@@'+chr(39)+' "$LOG"; then', '[ -z "${QEMU_KEEP_LOG:-}" ] || cp "$LOG" "$QEMU_KEEP_LOG"\nif ! grep -q '+chr(39)+'@@QNXRUN-START@@'+chr(39)+' "$LOG"; then')
           p.write_text(s)
           PY
           sh -n /tmp/qnx65-toolchain/tests/qemu-run.sh
@@ -137,7 +144,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: nas723-r26-qnx-runtime-logs
+          name: nas723-r27-qnx-runtime-logs
           path: result/*.log
           if-no-files-found: warn
           retention-days: 7
