@@ -24,6 +24,9 @@
 - R379 run46326230760/job141545561770 SUCCESS，主CarPlay queue_push 0x55ac type1/len0，0x5740 type3/len0，0x5d20 type2 DATA，0x57e4 type5/len6，另type6/len6。AA callback的type1/len6不可用作CarPlay。dio_ensure 0x1058f0：检查启用标志、PID文件、原厂USB运行、proj_blocked，15秒重试限制，执行原版命令；type1路径0x1093c4调用。未证明可直接修改MU1005原厂SI启动顺序。
 - R380 run46326230750/job141545561754 SUCCESS，DATA发送整帧提交credit测试通过。
 - R381 c882c673d1aa35a68ea033a5619a075984ac4e5e 新增congo_lifecycle.h/test_congo_lifecycle.c：原有RF连接事件14字节转换为Congo8字节type1；DATA沿用R380；断开type3保留旧ID且仅允许原generation+1的断开态；完整写入后才消费原队列，不跨代。CI {"id":46327204216,"name":"R105.381 original CarPlay lifecycle TX (NO INSTALL)","status":"queued","conclusion":null}。未接实车socket或owner。下一任务：检查R381真实结果，优先真实socket和owner调度接线、type5/6用途及DIO启动路径，不重复静态头字段分析。
+- R382 e7c9be8f1a607cd8b658cc9716b61475a50f8e45：congo_socket.h/test_congo_socket.c，统一R377 owner+R381 lifecycle真实非阻塞TCP loopback发送/接收，按帧读取并限制队列，USB优先及fd身份回调。OEM硬件边界仍fixture，未接实际wcpd。host/ARM matrix max-parallel20，两项：{"id":46327486332,"name":"R105.382 real TCP owner bridge (NO INSTALL)","status":"queued","conclusion":null}。
+- R383 0f2b7fb1e17d8f0c08c70c42a1d4612aac46c587：并行提取原版DIO命令字符串/USB和proj_blocked条件，以及type5/type6控制处理器，仅静态证据，不执行原版命令。matrix max-parallel20两项：{"id":46327539580,"name":"R105.383 original DIO command and control-event evidence (NO INSTALL)","status":"queued","conclusion":null}。
+- R381 最新 {"id":46327204216,"name":"R105.381 original CarPlay lifecycle TX (NO INSTALL)","status":"completed","conclusion":"success"}，此前host已通过。优先检查R382/383实际日志、修复失败；继而接真实原厂owner、DIO，避免再造一套fixture或反复验证头字段。最多20个独立任务并发，有效任务数不足时不凑数。
 - NO INSTALL，保留原厂有线及真实MFi；固件归档run45923122041 artifact15166526723有效至2026-12-27；完整qemu-mhi2仅辅助，MU1005未明确支持。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
