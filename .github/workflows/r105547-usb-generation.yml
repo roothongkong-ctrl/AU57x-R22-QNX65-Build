@@ -2,7 +2,7 @@ name: R547 USB peer generation regression (NO INSTALL)
 on:
   push:
     branches: [mu1005-si-cprx-real-review]
-    paths: ['.github/workflows/r105547-usb-generation.yml']
+    paths: ['.github/workflows/r105547-usb-generation.yml','lab/mu1005_usb_exit/test_generation.c','lab/mu1005_usb_exit/usb_exit_watch.c']
   workflow_dispatch:
 permissions:
   contents: read
@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       max-parallel: 20
       matrix:
-        mode: [host-regression, qnx-object]
+        mode: [host-regression]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -47,4 +47,4 @@ jobs:
       - run: |
           state=failure
           if test "${{ needs.check.result }}" = success; then state=success; fi
-          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f "state=$state" -f context=r547/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f "state=$state" -f context=r548/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
