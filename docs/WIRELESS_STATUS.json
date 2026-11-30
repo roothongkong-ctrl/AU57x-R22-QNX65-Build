@@ -58,7 +58,7 @@
   ],
   "first_connection": "manual",
   "history_preserved": true,
-  "latest_review": "R486 retain actual R485 virtual device guest success despite outer runner failure; one substep complete",
+  "latest_review": "R487 callback boundary safety repair, parallel six independent new cases; R486 retained proof passed",
   "next_action": "Execute original four-process diagnostic after retained virtual-device contract verification; actual native I2C commands still rejected, no successful authentication claim.",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
@@ -430,8 +430,14 @@
       "outer_harness": "failure exit1 after guest exit0; original firmware stage skipped"
     },
     "r486": {
+      "status": "RETAINED_VIRTUAL_CONTRACT_VERIFIED_OEM_EXTRACTION_IN_PROGRESS",
+      "scope": "verify exact unchanged lab test source and retained actual guest output before proceeding to original four-process experiment; no repeat virtual selftest",
+      "run": 46486259693,
+      "job": 142086516711
+    },
+    "r487": {
       "status": "SUBMITTED",
-      "scope": "verify exact unchanged lab test source and retained actual guest output before proceeding to original four-process experiment; no repeat virtual selftest"
+      "scope": "Actual Bluetooth autoconnect policy fix; recheck owner/wired/paired after observation and native open. Retain outstanding uncertain request until original cancellation. Six new independent callback-interruption tests plus existing automatic regression if triggered. No new OEM guest test."
     }
   },
   "development_substeps": {

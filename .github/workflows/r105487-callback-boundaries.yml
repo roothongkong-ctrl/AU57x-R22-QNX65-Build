@@ -1,0 +1,28 @@
+name: R487 independent Bluetooth callback revocation checks (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105487-callback-boundaries.yml','lab/mu1005_callback_boundaries/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  callback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        mode: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile actual Bluetooth autoconnect policy
+        run: |
+          set -euxo pipefail
+          s=project/source/src
+          cc -std=c99 -Wall -Wextra -Werror -O1 -g -fsanitize=undefined -fno-sanitize-recover=all -I"$s" lab/mu1005_callback_boundaries/check.c "$s/cp_wcp_autoconnect.c" -o /tmp/r487-check
+      - name: Check independent callback interruption
+        env:
+          MODE: ${{ matrix.mode }}
+        run: /tmp/r487-check "$MODE"
