@@ -58,8 +58,8 @@
   ],
   "first_connection": "manual",
   "history_preserved": true,
-  "latest_review": "R468 explicit libc link and real original mm-ipod diagnostic loading, no physical MFi",
-  "next_action": "Verify actual ARM build and original loader call; if no init observed, report original loader blocker. No user files requested.",
+  "latest_review": "R469 add missing original logger and preserve classified startup diagnosis; R468 build/dlopen passed, stock init unproven",
+  "next_action": "Read R469 actual startup diagnosis, fix only new actionable issue; if no actionable evidence, stop this QNX retry rather than invent hardware. No new user uploads or extra vehicle tests requested.",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
     "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
@@ -75,7 +75,14 @@
         "arm": "LINK_FAILED_LIBC_MISSING",
         "abi_compile": "passed before shared link"
       },
-      "r468": "SUBMITTED_PENDING"
+      "r468": {
+        "run": 46470515083,
+        "job": 142030785404,
+        "status": "ARM_BUILD_AND_DLOPEN_PASS_STOCK_INIT_NOT_CALLED",
+        "stock_child_exit": 0,
+        "scope": "original driver startup exited before observed transport init; no root cause log retained"
+      },
+      "r469": "SUBMITTED_PENDING"
     }
   },
   "next_action_doc": "docs/R455_NATIVE_BINDING_NEXT_CN.md",
@@ -251,5 +258,11 @@
       "archive": "Custom.zip inspected: 84 entries, ClusterMap installer, no R417 or R425 result file; separate project.",
       "prior_R106": "wired CarPlay and 2.4 GHz hotspot observed; not wireless owner evidence"
     }
+  },
+  "acceptance": {
+    "development": "Actual OEM integration code and necessary cloud checks pass; physical phone/MFi verification deferred to user's own parked vehicle trial",
+    "vehicle_test_counted": false,
+    "allow_mock_owner_in_production": false,
+    "require_safe_rollback": true
   }
 }

@@ -1,0 +1,2 @@
+# R469 原厂启动退出原因定位
+R468 run 46470515083 实际 ARM 编译、ABI、QNX dlopen descriptor 通过。原厂 mm-ipod 子进程 exit0、诊断完成，但未出现真实模块 init；此前 R105.020 证明 mount→ACP→driver→transport 顺序，不能断言实际失败在 ACP 或 driver，且 exit0 也可能 daemonize。R468 guest 未启动 slogger 且删除原厂日志。本轮复用 R462 已用原厂 SDK slogger 启动方式，并在退出后有限观察节点、保留最多16KiB原厂日志供 runner 内分类，仅发布类别计数和有限状态。未改任何原厂二进制，不模拟 MFi 芯片，不去除 ACP 或认证门禁。真实 init 无证据仍判失败；无新增可行动证据则不再重复。按用户新验收标准，实体手机及真实物理硬件验证留实车，实际接口仍需接入且云端必要测试通过，剩余3步。
