@@ -1,4 +1,4 @@
-name: R521 reuse successful Tomasz wireless core
+name: R524 parallel Tomasz core and QNX native review build
 on:
   push:
     branches: [mu1005-si-cprx-real-review]
@@ -31,3 +31,66 @@ jobs:
         with:
           name: R521-upstream-core-manifest
           path: evidence/CORE.json
+
+  qnx-native-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore existing verified QNX 6.5 image
+        uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - name: Link current native Bluetooth and SI review libraries in parallel
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p r524/{airplay,bluetooth,output,evidence}
+          cp -R project/source/legacy_mu1005/airplay/. r524/airplay/
+          cp lab/mu1005_route4_5/dio_existing_receiver.{c,h} r524/airplay/
+          cp -R project/source/legacy_mu1005/bluetooth/. r524/bluetooth/
+          cp lab/mu1005_route4_5/{daemon_supervisor,supervised_notify,supervised_startup}.{c,h} r524/bluetooth/
+          cp third_party/luka-dev/mib2q-carplay-rgi/wireless/graft/eir.c r524/bluetooth/upstream_eir.c
+          test "$(git hash-object r524/bluetooth/upstream_eir.c)" = 99f42933e7c6b98af11fb387a1e68727ffe31997
+          docker run --rm --platform linux/amd64 -v "$PWD":/src -w /src qnx65-armv7-toolchain:8.5 bash -c '
+            set -euo pipefail
+            C=arm-unknown-nto-qnx6.5.0eabi-gcc
+            R=arm-unknown-nto-qnx6.5.0eabi-readelf
+            a=r524/airplay
+            b=r524/bluetooth
+            s=integration/mu1005_si_native
+            "$C" --version > r524/evidence/compiler.txt
+            (
+              set -e
+              "$C" -std=gnu99 -D_QNX_SOURCE -O2 -Wall -Wextra -Werror -fPIC -shared -Wl,--no-undefined -I"$a" -I"$s" "$s"/{si_mu1005_layout,si_mu1005_registration,si_mu1005_activation,si_mu1005_snapshot,si_mu1005_owner,si_mu1005_cprx}.c "$a"/{cprx_service,native_exports,semantic,mu1005_r34_ap_server,dio_existing_receiver}.c -lsocket -lc -o r524/output/libmu1005_si_cprx_REVIEW.so
+              "$R" -h -dW -sW r524/output/libmu1005_si_cprx_REVIEW.so
+            ) > r524/evidence/si-link.log 2>&1 & p1=$!
+            (
+              set -e
+              "$C" -std=gnu99 -D_QNX_SOURCE -O2 -Wall -Wextra -Werror -fPIC -shared -Wl,--no-undefined -I"$b" "$b"/{native_binding,native_event,inbound,inbound_r5,mu1005_rf_ingress,mu1005_ipc_stream,mu1005_socket_pump,rf_arg_experiment,native_eir_bridge,au102_eir_advertisement,upstream_eir,bt_iap2_owner_handoff,bt_route_gate,bt_startup_snapshot,bt_owner_identity,bt_notify_bridge,bt_socket_worker,bt_queue_pulse,bt_self_reader,bt_trace_latch,bt_startup_watch,daemon_supervisor,supervised_notify,supervised_startup}.c -lsocket -lc -o r524/output/libmu1005_bt_native_REVIEW.so
+              "$R" -h -dW -sW r524/output/libmu1005_bt_native_REVIEW.so
+            ) > r524/evidence/bt-link.log 2>&1 & p2=$!
+            rc=0
+            wait "$p1" || rc=1
+            wait "$p2" || rc=1
+            cat r524/evidence/{si-link,bt-link}.log
+            exit "$rc"
+          '
+          grep -Eq 'Machine:.*ARM' r524/evidence/si-link.log
+          grep -Eq 'Machine:.*ARM' r524/evidence/bt-link.log
+          sha256sum r524/output/*.so > r524/evidence/output-sha256.txt
+          echo 'R524 native review libraries linked; no donor runtime integration or install approval' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R524-qnx-native-compile-evidence-NO-INSTALL
+          path: r524/evidence/
+          if-no-files-found: warn
+  host-stage-selftest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          python3 -m py_compile lab/mu1005_tomasz_core/stage.py
+          python3 lab/mu1005_tomasz_core/stage.py --self-test
