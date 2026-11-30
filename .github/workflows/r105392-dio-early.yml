@@ -1,0 +1,40 @@
+name: R105.392 first-connect original DIO early preparation (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105392-dio-early.yml','lab/mu1005_congo_final/dio_early.*']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  original-dio-early:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - run: |
+          set -euxo pipefail
+          mkdir prior output
+          gh run download 46132705687 --repo "$GITHUB_REPOSITORY" --name R105303-stock-unified-DIO-ARM-NO-INSTALL --dir prior
+          test -f prior/libmu1005_stock_unified_review.so
+          docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 bash -ec '
+            C=arm-unknown-nto-qnx6.5.0eabi-gcc
+            R=arm-unknown-nto-qnx6.5.0eabi-readelf
+            s=project/source/src
+            a=project/source/legacy_mu1005/airplay
+            b=project/source/legacy_mu1005/bluetooth
+            "$C" -std=gnu99 -D_QNX_SOURCE -O2 -Wall -Wextra -Werror -fPIC -shared -Wl,--no-undefined -I"$s" -I"$a" -I"$b" lab/mu1005_congo_final/dio_early.c -Lprior -lmu1005_stock_unified_review -lc -o output/libmu1005_dio_early_review.so
+            "$R" -h -d -sW output/libmu1005_dio_early_review.so > output/elf.txt
+            grep -F mu_dio_early_prepare output/elf.txt
+            grep -F libmu1005_stock_unified_review.so output/elf.txt
+          '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R105392-DIO-EARLY-ARM-NO-INSTALL
+          path: output/
