@@ -86,7 +86,13 @@ jobs:
             cc=arm-unknown-nto-qnx6.5.0eabi-gcc
             "$cc" -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -O2 lab/mu1005_virtual_device/virtual.c -lc -o stage/r482-vdev
           '
-          QEMU_KEEP_LOG="$PWD/evidence/virtual-serial.log" QEMU_TIMEOUT=70 QEMU_RUN_SECS=25 sh toolchain/tests/qemu-run.sh "$PWD/stage/r482-vdev" 8.5 > evidence/virtual-run.log 2>&1
+          cp toolchain/tests/qemu-run.sh toolchain/tests/qemu-vdev.sh
+          python3 lab/mu1005_virtual_device/selftest_boot.py toolchain/tests/qemu-vdev.sh
+          sh -n toolchain/tests/qemu-vdev.sh
+          rc=0
+          QEMU_KEEP_LOG="$PWD/evidence/virtual-serial.log" QEMU_TIMEOUT=70 QEMU_RUN_SECS=25 sh toolchain/tests/qemu-vdev.sh "$PWD/stage/r482-vdev" 8.5 > evidence/virtual-run.log 2>&1 || rc=$?
+          cat evidence/virtual-run.log
+          test "$rc" -eq 0
           tr -d '\r' < evidence/virtual-run.log | grep -Fx R482_QNX_VIRTUAL_DEVICE_CONTRACT_PASS
           grep -E 'Process [0-9]+ \(r482-vdev\) exited status=0' evidence/virtual-serial.log
       - name: Obtain retained archive from existing NAS task (no second NAS request)

@@ -27,7 +27,7 @@ int cp_ho_signal(struct cp_handoff *s, uint32_t epoch,
                  enum cp_ho_event ev, int owner_evidence) {
     if (!s || !epoch || ev < CP_HO_EV_BT_CONNECTED ||
         ev > CP_HO_EV_TEARDOWN_CONFIRMED) return CP_HO_INVALID;
-    if (!owner_evidence) return CP_HO_MISSING_OWNER;
+    if (owner_evidence != 1) return CP_HO_MISSING_OWNER;
     if (epoch != s->epoch) return CP_HO_STALE;
     if (s->wired_active && ev!=CP_HO_EV_WIRED_ENDED &&
         ev!=CP_HO_EV_WIRED_STARTED && ev!=CP_HO_EV_TEARDOWN_CONFIRMED &&

@@ -58,8 +58,8 @@
   ],
   "first_connection": "manual",
   "history_preserved": true,
-  "latest_review": "R484 correct actual QNX resource-manager sentinel comparison; preserve prior confirmed boundaries",
-  "next_action": "Validate actual virtual-device communication; original four-process diagnostic only after selftest. Parallel source integration review does not count as real OEM owner binding.",
+  "latest_review": "R485 virtual device startup repair and parallel handoff integration exact-positive owner guard",
+  "next_action": "Check actual R485 guest and 14 policy cases; no synthetic production MFi or native owner claim.",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
     "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
@@ -405,8 +405,16 @@
       "original_firmware_downloaded": false
     },
     "r484": {
+      "status": "ARM_BUILD_PASS_GUEST_SELFTEST_EXIT7_SPAWN_FAILED",
+      "scope": "fix exact QNX sentinel signedness warning without suppressing strict compiler checks; device retains native-command refusal; no physical authentication claim",
+      "run": 46484421909,
+      "job": 142080044205,
+      "artifact": 15409537040,
+      "runtime": "actual retained serial: Process 3 (r482-vdev) exited status=7; errno not recorded"
+    },
+    "r485": {
       "status": "SUBMITTED",
-      "scope": "fix exact QNX sentinel signedness warning without suppressing strict compiler checks; device retains native-command refusal; no physical authentication claim"
+      "scope": "separate raw guest server image for selftest, explicit spawn/devctl errno evidence; independent 14 host checks of actual handoff/radio policy across 7 stages (owner error and wired interruption). One virtual job plus 14 policy jobs, target 15 total, no extra firmware download for matrix."
     }
   }
 }

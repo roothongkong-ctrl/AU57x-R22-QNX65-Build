@@ -51,8 +51,8 @@ int main(int argc,char**argv){
  setvbuf(stdout,NULL,_IONBF,0);
  if(argc==2&&!strcmp(argv[1],"--server"))return server();
  if(argc!=1||access("/dev/i2c8",F_OK)==0||access("/eso/bin/apps/btstack",F_OK)==0)return 2;
- pid_t p=spawnl(P_NOWAIT,"/proc/boot/r482-vdev","r482-vdev","--server",(char*)NULL);
- if(p<=0)return 7;
+ pid_t p=spawnl(P_NOWAIT,"/proc/boot/r485-vserver","r485-vserver","--server",(char*)NULL);
+ if(p<=0){printf("R485_SERVER_SPAWN_FAILED errno=%d\n",errno);return 7;}
  int fd=-1,rc=8,status;
  for(unsigned i=0;i<40;i++){fd=open(R482_PATH,O_RDWR);if(fd>=0)break;usleep(100000);}
  if(fd>=0){
@@ -62,8 +62,10 @@ int main(int argc,char**argv){
    * commands remain rejected by the same handler. */
   int b=devctl(fd,R482_UNSUPPORTED,NULL,0,NULL);
   close(fd);
+  printf("R485_DEVCTL_RESULT ping=%d unsupported=%d\n",a,b);
   if(a==EOK&&b==ENOTSUP){puts("R482_QNX_VIRTUAL_DEVICE_CONTRACT_PASS");rc=0;}
  }
+ if(fd<0)printf("R485_OPEN_FAILED errno=%d\n",errno);
  kill(p,SIGTERM);while(waitpid(p,&status,0)<0&&errno==EINTR){}
  return rc;
 }

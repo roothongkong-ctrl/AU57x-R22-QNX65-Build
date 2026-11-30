@@ -41,7 +41,7 @@ int main(void){
  puts("R475_EXACT_ORIGINAL_BYTES_OK");
  if(setenv("MHI2Q_PHONE_QEMU_AUTH_FIRST","1",1)||setenv("MHI2Q_PHONE_QEMU_HOLD_MEDIA","1",1))return 3;
  pid_t v=spawnl(P_NOWAIT,"/proc/boot/r482-vdev","r482-vdev","--server",(char*)NULL);
- if(v<=0)return 6;
+ if(v<=0){printf("R485_JOINT_DEVICE_SPAWN_FAILED errno=%d\n",errno);return 6;}
  int fd=-1;
  for(unsigned i=0;i<40;i++){fd=open(R482_PATH,O_RDWR);if(fd>=0)break;usleep(100000);}
  if(fd<0){stop(&v);return 7;}

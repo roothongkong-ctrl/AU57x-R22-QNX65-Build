@@ -1,0 +1,30 @@
+name: R485 seven-stage owner and wired-priority integration matrix (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105485-handoff-matrix.yml','lab/mu1005_handoff_matrix/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  boundary:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 14
+      matrix:
+        stage: [1, 2, 3, 4, 5, 6, 7]
+        mode: [owner, wired]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile actual combined handoff and radio policy
+        run: |
+          set -euxo pipefail
+          s=project/source/src
+          cc -std=c99 -Wall -Wextra -Werror -g -O1 -fsanitize=undefined -fno-sanitize-recover=all -I"$s" lab/mu1005_handoff_matrix/check.c "$s/cp_session_handoff.c" "$s/cp_radio_policy.c" -o /tmp/r485-policy
+      - name: Validate independent stage and interruption
+        env:
+          STAGE: ${{ matrix.stage }}
+          MODE: ${{ matrix.mode }}
+        run: /tmp/r485-policy "$STAGE" "$MODE"
