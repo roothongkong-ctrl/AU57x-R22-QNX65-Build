@@ -107,16 +107,14 @@ jobs:
               if x['type']==2020:
                   _,q=payload(x)
                   if len(q)>=24 and struct.unpack_from('<I',q,20)[0] in (5030,5039):refusers.append(dict(index=i,path=x['path'],image=struct.unpack_from('<I',q,20)[0]))
-          ai,bi=info(5030),info(5039);assert ai['dimensions']==bi['dimensions']==[80,50]
-          nav=bytearray(live);struct.pack_into('<I',nav,t+20,5039)
-          assert nav[:t+20]==live[:t+20] and nav[t+24:]==live[t+24:]
-          assert nav[bi['offset']+25]==6
-          restored=bytearray(nav[:len(d)]);restored[t+20:t+24]=d[t+20:t+24];restored[4:8]=d[4:8];restored[e['entry']:e['entry']+8]=d[e['entry']:e['entry']+8]
-          for o,n,name in ranges:restored[o:o+n]=d[o:o+n]
-          assert restored==d
-          report=dict(actual_image=ai,desired_image=bi,texture_index=5492,reference_offset=t+20,users=refusers,old_ref=5030,new_ref=5039,preview_candidate_sha=sha(nav),stock_restore_exact=True,scope='host proof; final full resolution asset and target rendering still pending')
+          ai,bi=info(5030),info(5039)
+          # Actual native texture may refer to a differently shaped image.
+          # Preserve its dimensions and do not redirect blindly.
+          report=dict(actual_image=ai,desired_image=bi,texture_index=5492,reference_offset=t+20,users=refusers,old_ref=5030,new_ref=5039,dimensions_match=ai['dimensions']==bi['dimensions'],scope='Read-only actual image inventory; texture redirect not approved unless native dimensions and visual semantics match.')
           pathlib.Path('report/nav-binding.json').write_text(json.dumps(report,indent=2))
-          print('R83_ACTUAL_NAV_BINDING',json.dumps(report))
+          print('R83_ACTUAL_NAV_BINDING',json.dumps(report),flush=True)
+          # Keep the stream test independent of the navigation result.
+
           PY
           cd "$RUNNER_TEMP/r83test"
           git -C "$GITHUB_WORKSPACE" fetch --depth 1 origin 213d879d42fb1212a696edeae39fb91db88db290
@@ -143,7 +141,7 @@ jobs:
           if run restore staged refused; then exit 1; fi
           test ! -e refused
           echo R83_STREAM_CORRUPTION_AND_OVERWRITE_REFUSED
-          echo 'Stream stage and exact stock restoration passed on host. Navigation route is a separate proof.' > "$GITHUB_WORKSPACE/report/stream-proof.txt"
+          echo 'Stream stage and exact stock restoration passed on host. Navigation route is a separate inventory.' > "$GITHUB_WORKSPACE/report/stream-proof.txt"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
