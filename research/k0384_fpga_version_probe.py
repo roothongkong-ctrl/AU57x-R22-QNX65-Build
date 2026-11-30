@@ -19,6 +19,16 @@ static uint64_t k0384_version_read(void *opaque, hwaddr addr, unsigned size)
 {
     K0384VersionProbe *p = opaque;
     const uint8_t values[] = {33, 2, 1, 0};
+    /* Selector order confirmed from original startup: selector 8 -> Lines,
+     * selector 15 -> ILVL. Values independently corroborated by real MMI3G logs.
+     * These report capabilities only, not a working IRQ controller.
+     */
+    if (p->selector == 8 || p->selector == 15) {
+        uint8_t value = p->selector == 8 ? 255 : 7;
+        fprintf(stderr, "K0384_FPGA_CAPABILITY_READ selector=%u value=%u\n",
+                p->selector, value);
+        return value;
+    }
     if (p->selector >= sizeof(values)) {
         fprintf(stderr, "K0384_FPGA_UNKNOWN_SELECTOR %u\n", p->selector);
         return 0xff;
