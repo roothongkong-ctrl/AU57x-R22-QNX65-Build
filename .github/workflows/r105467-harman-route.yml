@@ -1,0 +1,77 @@
+name: R467 Harman independent stock iAP2 transport route (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105467-harman-route.yml','lab/mu1005_harman_route/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  upstream-host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        component: [servicegraph, rfcomm, qnx-callbacks]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch original pinned research source
+        run: |
+          set -euxo pipefail
+          git init harman
+          git -C harman fetch --depth 1 https://github.com/harman-f/mhi2_altscreen_carplay.git e3161d169ee4354852958d6277d592f4957945eb
+          git -C harman checkout --detach FETCH_HEAD
+          test "$(git -C harman rev-parse HEAD)" = e3161d169ee4354852958d6277d592f4957945eb
+          mkdir evidence
+      - name: Run upstream offline component checks (no vehicle scripts)
+        env:
+          COMPONENT: ${{ matrix.component }}
+        run: |
+          set -euxo pipefail
+          cd harman/docs/research/mhi2-native-wireless-2026-10/prototype/probe
+          case "$COMPONENT" in
+            servicegraph) make build/test_servicegraph_adapter; ./build/test_servicegraph_adapter ;;
+            rfcomm) make build/test_rfcomm_provider; ./build/test_rfcomm_provider ;;
+            qnx-callbacks) make build/test_qnx_write_length build/test_qnx_notify build/test_qnx_dispatch; ./build/test_qnx_write_length; ./build/test_qnx_notify; ./build/test_qnx_dispatch ;;
+          esac 2>&1 | tee "$GITHUB_WORKSPACE/evidence/result.log"
+          echo "UPSTREAM_OFFLINE_ONLY $COMPONENT" >> "$GITHUB_WORKSPACE/evidence/result.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R467-upstream-${{ matrix.component }}-NO-INSTALL
+          path: evidence/
+  qnx-transport-abi:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - name: Compile untouched upstream Type-3 plugin and compare with stored actual MU1005 audit
+        run: |
+          set -euxo pipefail
+          mkdir evidence stage
+          git init harman
+          git -C harman fetch --depth 1 https://github.com/harman-f/mhi2_altscreen_carplay.git e3161d169ee4354852958d6277d592f4957945eb
+          git -C harman checkout --detach FETCH_HEAD
+          test "$(git -C harman rev-parse HEAD)" = e3161d169ee4354852958d6277d592f4957945eb
+          python3 lab/mu1005_harman_route/abi_check.py > stage/abi_check.c
+          docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 bash -ec '
+            p=harman/docs/research/mhi2-native-wireless-2026-10/prototype/probe/transport-btstream
+            cc=arm-unknown-nto-qnx6.5.0eabi-gcc
+            "$cc" -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -I"$p" -c stage/abi_check.c -o stage/abi_check.o
+            "$cc" -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -fPIC -shared -Wl,--no-undefined "$p/ipod_transport_btstream.c" -o stage/ipod-transport-btstream.so
+          ' 2>&1 | tee evidence/build.log
+          readelf -h -Ws -d stage/ipod-transport-btstream.so | tee evidence/elf.log
+          grep -E 'Machine:.*ARM' evidence/elf.log
+          grep -E '36 +OBJECT +GLOBAL +DEFAULT +[0-9]+ +ipod_module$' evidence/elf.log
+          grep -E '168 +OBJECT +LOCAL +DEFAULT +[0-9]+ +bt_transport$' evidence/elf.log
+          echo 'R467_STOCK_AUDIT_PREFIX_MATCH_BUILD_ONLY_NOT_NATIVE_LOAD' | tee evidence/scope.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R467-QNX-ABI-EVIDENCE-NO-INSTALL
+          path: evidence/

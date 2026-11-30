@@ -58,13 +58,18 @@
   ],
   "first_connection": "manual",
   "history_preserved": true,
-  "latest_review": "R466 read-only SD package verified, no live evidence yet",
-  "next_action": "Do not ask again for R417 TXT or previously supplied files/photos; use existing materials and GitHub firmware first. R466 retained as optional tool, no repeated vehicle test requested. Actual OEM runtime authorization not proven.",
+  "latest_review": "R467 new Harman source route, four independent jobs; no install",
+  "next_action": "Check R467 actual results. If layout/build matches, evaluate original mm-ipod loader in isolated guest with explicitly test-only endpoint; do not load unqualified provider on vehicle. Do not request previously supplied evidence.",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
     "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
     "congo": "223b42f90bf7c15fbbbef23259da36caa9bd4994",
-    "new_compatible_release_found": false
+    "new_compatible_release_found": false,
+    "harman_f": {
+      "revision": "e3161d169ee4354852958d6277d592f4957945eb",
+      "status": "R467_NEW_ROUTE_EVALUATION_SUBMITTED",
+      "scope": "MU1440 frozen experimental source; MU1005 stored stock loader ABI shares seven callback offsets, not actual compatible runtime; native Bluetooth owner and MFi unproven"
+    }
   },
   "next_action_doc": "docs/R455_NATIVE_BINDING_NEXT_CN.md",
   "previous_six_step_ledger": [
