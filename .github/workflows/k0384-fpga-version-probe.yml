@@ -2,7 +2,7 @@ name: K0384 FPGA version register emulator probe (NO INSTALL)
 on:
   push:
     branches: [research/firmware-skin-fingerprints]
-    paths: [.github/workflows/k0384-fpga-version-probe.yml]
+    paths: [.github/workflows/k0384-fpga-version-probe.yml, research/k0384_fpga_version_probe.py]
   workflow_dispatch:
 permissions:
   contents: read
@@ -35,6 +35,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: k0384-fpga-version-probe
+          name: k0384-fpga-capability-probe
           path: evidence/
           retention-days: 7
