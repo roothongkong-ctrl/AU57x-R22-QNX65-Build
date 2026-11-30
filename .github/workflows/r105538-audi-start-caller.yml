@@ -1,0 +1,114 @@
+name: R538 exact Audi startup job dispatch caller search (read-only)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105538-audi-start-caller.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+jobs:
+  startup-caller:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context=r538/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+      - uses: ./.github/actions/mu1005-oem-elf
+        id: oem
+        with:
+          require-cache: 'true'
+          github-token: ${{ github.token }}
+      - name: Trace startup job table and exact original callsites
+        env:
+          OEM: ${{ steps.oem.outputs.root }}
+        run: |
+          set -euo pipefail
+          python3 -m venv /tmp/r538
+          /tmp/r538/bin/pip install -q capstone==5.0.3 pyelftools==0.31
+          mkdir -p evidence
+          /tmp/r538/bin/python - "$OEM" <<'PY'
+          import sys,struct,json
+          from pathlib import Path
+          sys.path.insert(0,"lab/mu1005_first_link_matrix")
+          from probe import Binary,load
+          from capstone import Cs,CS_ARCH_ARM,CS_MODE_ARM
+          from capstone.arm import ARM_OP_REG,ARM_OP_MEM,ARM_REG_PC
+          b=Binary(load(Path(sys.argv[1]).resolve(),"btstack"))
+          md=Cs(CS_ARCH_ARM,CS_MODE_ARM);md.detail=True
+          assert b.word(0x2be500)==0x11e9b0
+          assert b.word(0x11ec98)==0xe5c531b0
+          assert b.word(0x125968)==0xeb055604
+          assert b.word(0x11de34)==0xeb0574d1
+          # Known original service and start-job vtables from the pinned
+          # first-link matrix. Follow literal references and actual table
+          # entries; do not infer virtual dispatch from a matching integer.
+          tables={0x2be500:"service",0x2be7a0:"service_base",0x2bec90:"start_job"}
+          entries={}
+          for a,name in tables.items():
+              rows=[]
+              for p in range(a,a+72,4):
+                  v=b.word(p)
+                  if v and b.va<=v<b.va+len(b.code) and v%4==0:
+                      rows.append({"slot":hex(p),"target":hex(v),"labels":b.labels(v),"owner":b.owner(v)})
+              entries[name]=rows
+          def window(a,lo=20,hi=40):
+              res=[]
+              for p in range(a-lo,a+hi+4,4):
+                  w=b.word(p)
+                  if w is None:continue
+                  i=next(md.disasm(w.to_bytes(4,"little"),p,count=1),None)
+                  if i:res.append({"address":hex(p),"instruction":i.mnemonic+" "+i.op_str})
+              return res
+          # Enumerate PC-relative loads to the known job/table pointers
+          # (including small C++ address-point offsets). These are
+          # constructor/dispatch candidates, not live authorization.
+          lookup={a+d:(name,d) for a,name in tables.items() for d in (-8,-4,0,4,8)}
+          refs=[]
+          for o in range(0,len(b.code)-3,4):
+              a=b.va+o;w=struct.unpack_from("<I",b.code,o)[0]
+              if w&0x0f7f0000!=0x051f0000:continue
+              p=a+8+((w&4095) if w&(1<<23) else -(w&4095))
+              v=b.word(p)
+              if v not in lookup:continue
+              ins=next(md.disasm(w.to_bytes(4,"little"),a,count=1),None)
+              if not ins or len(ins.operands)!=2 or ins.operands[1].type!=ARM_OP_MEM or ins.operands[1].mem.base!=ARM_REG_PC:continue
+              name,delta=lookup[v]
+              refs.append({"site":hex(a),"literal":hex(p),"table":name,"offset":delta,"owner":b.owner(a),"window":window(a)})
+          # The original start-job virtual methods are useful for locating
+          # the dispatcher. Collect nearby register-indirect call candidates
+          # in the symbol-bounded method only; never claim a resolved target.
+          methods=[]
+          seen=set()
+          for row in entries["start_job"]:
+              a=int(row["target"],16)
+              if a in seen:continue
+              seen.add(a)
+              sizes=[n for v,n,name in b.funcs if v==a and 4<=n<=8192]
+              if not sizes:continue
+              n=min(sizes)
+              indirect=[]
+              for ins in md.disasm(b.code[a-b.va:a-b.va+n],a):
+                  if ins.mnemonic.startswith("blx") and ins.operands and ins.operands[0].type==ARM_OP_REG:
+                      indirect.append({"site":hex(ins.address),"register":ins.op_str,"window":window(ins.address)})
+              if indirect:methods.append({"entry":hex(a),"size":n,"labels":b.labels(a),"indirect_calls":indirect})
+          report={"scope":"PINNED_AUDI_START_JOB_CALLER_CANDIDATES_ONLY","tables":entries,"literal_references":refs,
+                  "start_job_methods":methods,"startup_store":"0x11ec98","stop_precedes_flag_clear":True,
+                  "actual_virtual_target_proven":False,"runtime_lease_proven":False,"installable":False}
+          Path("evidence/R538.json").write_text(json.dumps(report,indent=2)+"\n")
+          print("R538_EXACT_AUDI_STARTUP_STORE_VERIFIED")
+          print("R538_START_JOB_METHODS",len(methods),"TABLE_REFERENCES",len(refs))
+          for row in refs:print("R538_CALLER_CANDIDATE",row["site"],row["table"],row["owner"])
+          for row in methods:print("R538_VIRTUAL_METHOD_CANDIDATE",row["entry"],row["labels"],[x["site"] for x in row["indirect_calls"]])
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R538-Audi-start-caller-evidence
+          path: evidence/
+          if-no-files-found: warn
+      - if: always()
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=${{ job.status == 'success' && 'success' || 'failure' }} -f context=r538/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
