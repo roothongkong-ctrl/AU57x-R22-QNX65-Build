@@ -168,3 +168,8 @@
 - R58 run46353782954/job141633030046 成功，4/4等长替换；与R57合计18/18文件格式验证通过。实际下载R58报告及PNG，确认MWOnline普通/高亮为RGBA；media_enabled为RGB 65×66白底，nav_enabled为RGB 80×50灰底，均无透明色键。实际预览显示媒体白线几乎消失、导航出现灰色矩形，不能标记视觉通过。暂保留这两张原厂RGB，避免不可读；其余16张RGBA进入合并审查。MWOnline实际使用仍待实车，未承诺图标遮挡恢复。
 - R59 run46353915955/job141633457090 成功，4个AU571/S驾驶模式CarMenuBackground节点末尾均指向580；Background_Material指向5512，Carmenue_Background指向5517及5480，CarMenuBackGroundLabel指向4948。实际报告只证明引用候选，未证明哪张纹理独立服务驾驶模式。
 - R60提交0fb0e9b4e72528c797dae4c453b308d99a2b586e，直接复用R57/R58 artifact中的实际候选PNG，不重画已通过图标；进行16张RGBA合并的非目标字节保护、原RGB保留及实际type120->500解析、材质和共用场景核对。运行 [{"id":46355044067,"status":"queued","conclusion":null,"url":"https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46355044067"}]。没有修改驾驶控制/提示或交付新包。KZB事务安装、回滚和实际主菜单合成仍未完成，不以文件验证替代实车显示。
+
+## 26. R60通过及R61图标合并
+- R60 run46355044067/job141637078002 成功：16张RGBA合并候选非目标字节不变；两个RGB原资源保持。实际下载报告确认驾驶模式4个AU571/S节点指向mesh580 /Mesh Data/pCylinder1，材质456 /Materials/TexturedMulti/Carmenue_Background；共19个场景使用该mesh（18个不同车型/左右舵CharismaView及EnergyFlowView_RSe）。因此不直接修改共享mesh/材质，避免影响能量流等非目标页。此前R50独立低透明度装饰仍为未验证候选，不宣称驾驶模式背景已接入。
+- 本地从实际R57/R58/R60报告及R52原创图标资源生成18个等长PNG槽；媒体普通状态改深灰线条配原白色底、导航普通状态改白线配近似原灰色渐变，保留RGB色型、尺寸；媒体65×66/13037字节，导航80×50/12151字节。18项PNG编码、解码像素、字节长度及偏移不重叠检查通过。RGB不具透明度，仍需真实车机显示验收，非已证明无矩形底。
+- R61提交ae5e9ae14caffb7f688084e32e39598721c27dc8，复用已通过的16张RGBA候选和修正后RGB设计，使用固定中国版原厂SHA256与每槽原始SHA256验证，18槽合并、非目标字节一致、逐槽还原后完整原始SHA256验证，仅输出原创替换槽和元数据。运行状态 [{"id":46355953112,"status":"in_progress","conclusion":null,"url":"https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46355953112"}]。未完成真实QNX安装事务，未交付可安装包，保持原车模型、提示和其他已成功功能不动。
