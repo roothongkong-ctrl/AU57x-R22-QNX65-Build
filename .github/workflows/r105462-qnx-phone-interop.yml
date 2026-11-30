@@ -1,0 +1,77 @@
+name: R462 independent phone and AU57x control in real QNX ARM (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105462-qnx-phone-interop.yml','lab/mu1005_phone_qnx_run/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qnx-phone-interop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        auth_first: ['0','1']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - uses: actions/download-artifact@v4
+        with:
+          name: R460-qnx-control-lab-NO-INSTALL
+          run-id: 46463391194
+          github-token: ${{ github.token }}
+          path: control-artifact
+      - uses: actions/download-artifact@v4
+        with:
+          name: R460-qnx-independent-phone-NO-INSTALL
+          run-id: 46463391194
+          github-token: ${{ github.token }}
+          path: phone-artifact
+      - name: Verify actual passing ARM builds and prepare guest
+        env:
+          AUTH_FIRST: ${{ matrix.auth_first }}
+        run: |
+          set -euxo pipefail
+          mkdir evidence stage
+          echo '6377bed8d941302998294ad1740388f00d53fe755793910d05ed43cc319c5dea  control-artifact/out/control-lab' | sha256sum -c -
+          echo '641982212eae9058b690bd43c0022a88bc812f4c226aeb793b79c802dafce312  phone-artifact/out/phone-qemu-probe' | sha256sum -c -
+          git init toolchain
+          git -C toolchain fetch --depth 1 https://github.com/luka-dev/qnx65-armv7-toolchain.git baa45224f18ae6b13c2e9c77c6663bb8181eb6a1
+          git -C toolchain checkout --detach FETCH_HEAD
+          test "$(git -C toolchain rev-parse HEAD)" = baa45224f18ae6b13c2e9c77c6663bb8181eb6a1
+          command -v qemu-system-arm || { sudo apt-get update -qq; sudo apt-get install -y -qq qemu-system-arm; }
+          docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src -e AUTH_FIRST qnx65-armv7-toolchain:8.5 bash -ec '
+            arm-unknown-nto-qnx6.5.0eabi-gcc -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -O2 -DAUTH_FIRST="\"$AUTH_FIRST\"" lab/mu1005_phone_qnx_run/supervisor.c -lc -o stage/phone-supervisor
+          '
+          cp toolchain/tests/qemu-run.sh toolchain/tests/qemu-r462.sh
+          python3 lab/mu1005_phone_qnx_run/prepare.py toolchain/tests/qemu-r462.sh
+          sh -n toolchain/tests/qemu-r462.sh
+      - name: Execute two real ARM processes on QNX loopback
+        run: |
+          set -euxo pipefail
+          export QNX_CONTROL_LAB="$PWD/control-artifact/out/control-lab"
+          export QNX_PHONE_LAB="$PWD/phone-artifact/out/phone-qemu-probe"
+          set +e
+          QEMU_KEEP_LOG="$PWD/evidence/serial.log" QEMU_TIMEOUT=115 QEMU_RUN_SECS=90 sh toolchain/tests/qemu-r462.sh "$PWD/stage/phone-supervisor" 8.5 2>&1 | tee evidence/runtime.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          echo "QEMU_RUNNER_RC=$rc" | tee evidence/result.txt
+          test "$rc" = 0
+          grep -F 'R462_QNX_DUAL_PROCESS_INTEROP_PASS_TEST_ONLY' evidence/runtime.log
+          grep -F 'AU57X_TEST_START_4301_ACKED' evidence/runtime.log
+          grep -F '[phone-qemu] CarPlayStartSession=1' evidence/runtime.log
+          grep -F '[phone-qemu] full daemon path=1' evidence/runtime.log
+          grep -F 'R462_QNX_CHILD_EXIT control raw=0' evidence/runtime.log
+          grep -F 'R462_QNX_CHILD_EXIT phone raw=0' evidence/runtime.log
+          grep -E 'Process [0-9]+ \(phone-supervisor\) exited status=0' evidence/serial.log
+          echo 'QNX_ARM_LOOPBACK_INTEROP_ONLY; NO PHYSICAL RF, OEM MFI OR MEDIA' | tee -a evidence/result.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R462-qnx-phone-auth-first-${{ matrix.auth_first }}-NO-INSTALL
+          path: evidence/

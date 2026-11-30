@@ -55,8 +55,8 @@
   ],
   "first_connection": "manual",
   "history_preserved": true,
-  "latest_review": "R461 final ACK test lifecycle corrected; R460 QNX ARM build running",
-  "next_action": "R461 retain unmodified phone link until ACK and controlled EOF; verify both orders; R460 QNX binaries in progress",
+  "latest_review": "R462 exact independent phone and AU57x ARM test binaries in one QNX guest, two orders; no installation",
+  "next_action": "Read actual guest logs; fix only newly exposed issue; physical OEM owner and MFi still pending.",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
     "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
@@ -150,7 +150,14 @@
     "scope": "reference simulator, independent protocol decoding, probe build; no real OEM hardware authentication or car connection",
     "run": 46462237160,
     "next_run_scope": "R459 actual AU57x host control implementation vs unchanged independent phone, test-only hardware stand-ins",
-    "qnx_arm": "R460_SUBMITTED_PENDING",
+    "qnx_arm": {
+      "run": 46463391194,
+      "status": "BOTH_ARM_BUILDS_PASS",
+      "artifacts": [
+        15400500457,
+        15400235661
+      ]
+    },
     "qnx_scope": "Both actual control and independent phone cross-compiled separately, not yet run together; use QNX loopback, no physical RF/MFi",
     "r459": {
       "run": 46462840486,
@@ -161,6 +168,14 @@
       ],
       "scope": "synthetic auth and host TCP, no physical RF/MFi"
     },
-    "r461": "SUBMITTED_PENDING"
+    "r461": {
+      "run": 46463575930,
+      "status": "BOTH_HOST_INTEROP_PASS",
+      "jobs": [
+        142006059494,
+        142006060033
+      ]
+    },
+    "r462": "SUBMITTED_PENDING"
   }
 }
