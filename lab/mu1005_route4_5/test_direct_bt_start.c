@@ -55,6 +55,12 @@ int main(void){
  wired=0;
  assert(!mu_notify_worker_stage(&s.notify)&&s.prepared_fd==-1&&fcntl(fd,F_GETFD)==-1);
  close(accepted);
+ /* A queued start does not survive revoked wired/owner admission. Keep
+  * phase 2 so the original retirement barrier remains compulsory. */
+ assert(mu_direct_bt_poll(&s,authorized,0)==-1&&s.phase==2);
+ wired=1;auth=0;
+ assert(mu_direct_bt_poll(&s,authorized,0)==-1&&s.phase==2);
+ puts("R549_QUEUED_START_REVOKED_RETAINS_BARRIER");
  puts("R105354_ONE_SHOT_TCP_ACCEPT_DELAY_PRESERVES_UNPUBLISHED_FD_PASS");
  assert(mu_direct_bt_retire(&s,done,0)==-1);
  retired=1;assert(!mu_direct_bt_retire(&s,done,0));
