@@ -35,7 +35,9 @@ int mu_usb_exit_tick(MuUsbExitWatch*w,MuPairedStart*s,uint64_t now,
  /* The old DIO process really ended; if USB is still present, the
   * verified cycle/owner checks defer all new wireless requests. */
  if(verify(s->ctx,w->cycle,gen)!=1)return CP_WCP_WAIT;
- int rc=mu_paired_start_usb_ended(s,w->cycle,now,verify);
+ /* Bind the final resume to the original armed ACL generation. A peer
+  * can change between the outer snapshot and the inner resume snapshot. */
+ int rc=mu_paired_start_usb_ended_for_generation(s,w->cycle,now,w->generation,verify);
  if(rc==CP_WCP_OK||rc==CP_WCP_STALE){
   w->last_cycle=w->cycle;w->armed=0;
  }
