@@ -1,4 +1,4 @@
-name: R105.409 isolate real iAP2 SIGILL instruction (NO INSTALL)
+name: R105.410 shared iAP2 SIGILL instruction evidence (NO INSTALL)
 on:
   push:
     branches: [mu1005-si-cprx-real-review]
@@ -23,7 +23,13 @@ jobs:
           git -C donor remote add origin https://github.com/congobg/MHI2Q_WiFi_CarPlay
           git -C donor fetch --depth 1 origin 223b42f90bf7c15fbbbef23259da36caa9bd4994
           git -C donor checkout --detach FETCH_HEAD
-          tar -xOf donor/MHI2QC_3638/wcp.tar.gz mnt/ota/wcp/libesoiap2.so > original/libesoiap2.so
+          python3 - <<'PY'
+          import pathlib,tarfile
+          with tarfile.open("donor/MHI2QC_3638/wcp.tar.gz","r:gz") as t:
+              hits=[m for m in t if m.isfile() and pathlib.PurePosixPath(m.name).parts[-4:]==("mnt","ota","wcp","libesoiap2.so")]
+              assert len(hits)==1,hits
+              pathlib.Path("original/libesoiap2.so").write_bytes(t.extractfile(hits[0]).read())
+          PY
           echo 'af56ef4d703f3437765ed03c2c32b283b0caa1a0f5a95127a99d074e5e31601f  original/libesoiap2.so' | sha256sum -c -
           docker run --rm -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 sh -ec '
             P=arm-unknown-nto-qnx6.5.0eabi
@@ -42,5 +48,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: R105409-iap2-fault-evidence-NO-INSTALL
+          name: R105410-iap2-fault-evidence-NO-INSTALL
           path: evidence/
