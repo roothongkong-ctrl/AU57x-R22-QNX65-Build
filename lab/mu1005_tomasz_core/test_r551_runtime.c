@@ -21,10 +21,10 @@ static int admit(void*v,uint64_t e,const char*l){(void)v;(void)e;(void)l;return 
 static int cleanup(void*v,uint64_t e){(void)v;(void)e;return 0;}
 static int endpoint(void*v,pid_t p,uint32_t e,const MuCprxRemoteEndpoint*x){(void)v;(void)p;(void)e;(void)x;return 0;}
 static const uint8_t mac[6]={1,2,3,4,5,6};
-static const uint16_t sent[]={0xaa01,0xaa03,0x5703,0x4301},recv[]={0xaa00,0xaa02,0xaa05,0x5702,0x4300};
+static const uint16_t sent[]={0xaa01,0xaa03,0x5703,0x4301},phone_messages_fixture[]={0xaa00,0xaa02,0xaa05,0x5702,0x4300};
 static const char *const ip[]={"10.0.0.1"};
 static const struct cp_session ap={.wifi={"AUDI_REVIEW","review-only",2,6,NULL},.ip_addresses=ip,.ip_address_count=1,.airplay_port=5000,.public_key="review-only",.source_version="review-only"};
-static const struct cp_identification id={.name="Review",.model="MU1005",.manufacturer="Audi",.serial="not-real",.firmware="MU1005",.hardware="lab",.bluetooth_name="review-bt",.wireless_ssid="AUDI_REVIEW",.bluetooth_mac6=mac,.accessory_messages=sent,.phone_messages=recv,.accessory_message_count=4,.phone_message_count=5};
+static const struct cp_identification id={.name="Review",.model="MU1005",.manufacturer="Audi",.serial="not-real",.firmware="MU1005",.hardware="lab",.bluetooth_name="review-bt",.wireless_ssid="AUDI_REVIEW",.bluetooth_mac6=mac,.accessory_messages=sent,.phone_messages=phone_messages_fixture,.accessory_message_count=4,.phone_message_count=5};
 static void prepare(struct r546_audi_si_runtime*r,F*f){
  static int handle;static char *env[]={"PATH=/bin",NULL};
  struct cp_s4_external ext={f,gen,gen,idle,denied,cs};
