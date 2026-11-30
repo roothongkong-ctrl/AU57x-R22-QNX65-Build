@@ -1,0 +1,96 @@
+name: R533 authenticated OEM owner handoff review (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths:
+      - '.github/workflows/r105533-oem-join.yml'
+      - 'lab/mu1005_tomasz_core/r533_owner_join.h'
+  workflow_dispatch:
+permissions:
+  contents: read
+  statuses: write
+jobs:
+  track:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context=r533/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+  join:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - name: Verify coordinator sequencing with isolated fixture and ARM headers
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          cat > evidence/join_fixture.c <<'C'
+          #include "r533_owner_join.h"
+          #include <assert.h>
+          #include <stdio.h>
+          static int bootstrap_result, handoff_result, polls, handoffs;
+          int cp_wcp_r45_bootstrap_tick(struct cp_wcp_r45_remote *r,struct cp_s4_socket_io *w,struct cp_s4_tcp_bridge *b,const struct cp_wcp_r45_remote_owner *o,struct cp_wcp_autoconnect *a,uint64_t now) {
+              (void)r;(void)w;(void)b;(void)o;(void)a;(void)now; polls++;return bootstrap_result;
+          }
+          int cp_wcp_begin_cloud(struct cp_wcp_autoconnect *a,struct cp_step04_session *s,struct cp_cloud_pipeline *c,const struct cp_cloud_owner *o) {
+              (void)a;(void)s;(void)c;(void)o;handoffs++;return handoff_result;
+          }
+          int main(void) {
+              struct r533_owner_join j={0}, j2={0}, j3={0};
+              struct cp_wcp_r45_remote r={0}, other={0};
+              struct cp_s4_socket_io w={0};
+              struct cp_s4_tcp_bridge b={0};
+              struct cp_step04_session s={0};
+              struct cp_wcp_r45_remote_owner ro={0};
+              struct cp_wcp_autoconnect bt={0};
+              struct cp_cloud_pipeline c={0};
+              struct cp_cloud_owner co={0};
+              b.session=&s;
+              #define T(J,R) r533_owner_join_tick(&(J),&(R),&w,&b,&ro,&bt,&c,&co,1)
+              bootstrap_result=CP_WCP_WAIT;
+              assert(T(j,r)==CP_WCP_WAIT && polls==1 && handoffs==0);
+              bootstrap_result=CP_WCP_OK; handoff_result=CP_WCP_OK;
+              assert(T(j,r)==CP_WCP_OK && polls==2 && handoffs==1);
+              assert(T(j,r)==CP_WCP_DENIED && polls==2 && handoffs==1);
+              bootstrap_result=CP_WCP_WAIT;
+              assert(T(j2,r)==CP_WCP_WAIT);
+              assert(T(j2,other)==CP_WCP_DENIED && handoffs==1);
+              bootstrap_result=CP_WCP_DENIED;
+              assert(T(j3,r)==CP_WCP_DENIED && handoffs==1);
+              assert(T(j3,r)==CP_WCP_DENIED && handoffs==1);
+              puts("R533_FIXTURE_SEQUENCE_PASS_NOT_LIVE_AUTH");
+              return 0;
+          }
+          C
+          inc=(-Ilab/mu1005_tomasz_core -Iproject/source/src -Iproject/source/legacy_mu1005/airplay -Iproject/source/legacy_mu1005/bluetooth -Iintegration/mu1005_si_native -Ilab/mu1005_route4_5)
+          gcc -std=gnu99 -Wall -Wextra -Werror "${inc[@]}" evidence/join_fixture.c -o /tmp/r533-fixture
+          /tmp/r533-fixture | tee evidence/host.log
+          cat > evidence/join_arm.c <<'C'
+          #include "r533_owner_join.h"
+          int (*r533_tick_review)(struct r533_owner_join *,struct cp_wcp_r45_remote *,struct cp_s4_socket_io *,struct cp_s4_tcp_bridge *,const struct cp_wcp_r45_remote_owner *,struct cp_wcp_autoconnect *,struct cp_cloud_pipeline *,const struct cp_cloud_owner *,uint64_t)=r533_owner_join_tick;
+          C
+          docker run --rm --platform linux/amd64 -v "$PWD":/src -w /src qnx65-armv7-toolchain:8.5 arm-unknown-nto-qnx6.5.0eabi-gcc -D_QNX_SOURCE -std=gnu99 -O2 -Wall -Wextra -Werror -fPIC "${inc[@]}" -c evidence/join_arm.c -o /src/evidence/join_arm.o
+          readelf -h -sW evidence/join_arm.o > evidence/arm-symbols.txt
+          grep -w cp_wcp_begin_cloud evidence/arm-symbols.txt
+          grep -w cp_wcp_r45_bootstrap_tick evidence/arm-symbols.txt
+          rm evidence/join_arm.o
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R533-owner-handoff-evidence
+          path: evidence/
+  finish:
+    if: always()
+    needs: [track,join]
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          state=failure
+          if test "${{ needs.join.result }}" = success; then state=success; fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f "state=$state" -f context=r533/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
