@@ -2,10 +2,13 @@
 
 更新：2026-11-30 16:09（用户当地时间）
 研发分支：`mu1005-si-cprx-real-review`
-最新交接：**R437（临时试运行的子进程退出准备）**
+最新交接：**R438（原版配对组件退出验证，待CI）**
 状态：**研发中 / NO INSTALL / 无线首连未验收**
 
-## 新对话先读：R437 接续卡（覆盖下方历史任务及旧进度）
+## 新对话先读：R438 接续卡（覆盖下方历史任务及旧进度）
+
+- R437 run46407752955 实际4/4 SUCCESS：native-first-start 141810382814、new-admission-gate 141810383214、child-stop 141810383302、daemon-diagnostics 141810383314。R438 新专项只复用 R415 已能真实启动的原版 wcppaird 在精确OEM kernel隔离guest中运行，新增 SIGTERM、waitpid、监听端口释放实测；只验证进程退出，不把默认信号终止当作真实MFi或原厂恢复，不重跑 wcpd 无芯片失败，不执行车机、不发布OEM文件。旧 workflow 保持原样。仍缺真实OEM/芯片撤回权限和 wcpd 有硬件运行/退出，禁止宣称可安装。下一步读取实际结果并决定是否能安全推进；不得无限循环重复静态或fixture。用户不需操作车机。
+
 
 - R437 用户同意现有组件临时试运行路线，不刷原厂。复核 R415 原版 daemon 启动及 R396/430 supervisor：以前只有 waitpid 回收，无主动退出。此次新增 mu_congo_daemon_stop_tick，仅在准入撤销且真实OEM/硬件撤回证明通过后，以 SIGTERM 请求本 supervisor 自己启动的直接子进程退出，wcpd 先、wcppaird 后，sole waiter、10秒有界、超时保持失败，不按名字杀进程、不发 SIGKILL，不触碰原厂进程。真实 Linux fork 测试覆盖退出顺序、未授权不发信号、其他进程不受影响、超时不升级；QNX ARM 编译复用已有 CI。该 API 尚未接入真实 OEM owner/受控退出回调，子进程结束不等于原厂恢复，未验证 donor 信号处理或子进程派生，不能据此发实车执行包。下一步先核对真实 CI，之后必须验证 donor 实际受控退出及 OEM 授权入口，而非重复模拟认证。用户不需重新上车检测。NO INSTALL。
 
