@@ -21,4 +21,7 @@ b=s.index("\nif ! grep -q '@@QNXRUN-START@@'",a)
 s=s[:a]+'''python3 "${QNX_CONGO_BOOT_DRIVER:?missing serial driver}" "$Q/u-boot.bin" "$WORK/fat" "$LOG" || true
 [ -z "${QEMU_KEEP_LOG:-}" ] || cp "$LOG" "$QEMU_KEEP_LOG"
 '''+s[b:]
+# procfs IFS directories are read-only: use QNX writable shared memory
+# for guest-only logs, and a fixed harmless debug flag in the IFS.
+one("[type=dir] /tmp", "[type=link] /tmp=/dev/shmem\\n[type=dir] /mnt\\n[type=dir] /mnt/ota\\n[type=dir] /mnt/ota/app\\n[perms=0444] /mnt/ota/app/debug_wificp = { debug }")
 p.write_text(s)
