@@ -1,0 +1,52 @@
+name: R498 targeted review package checksum recovery
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105498-package-retry.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble exact latest ARM module and diagnostic tools
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          mkdir -p bundle/reference bundle/diagnostic output
+          fetch_exact() {
+            local id="$1" digest="$2" dest="$3" attempt
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" > /tmp/artifact-$id.json
+            python3 -c 'import json,sys; a=json.load(open(sys.argv[1])); assert not a["expired"] and a["digest"]=="sha256:"+sys.argv[2]' "/tmp/artifact-$id.json" "$digest"
+            for attempt in 1 2 3; do
+              rm -f "$dest.part"
+              if gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$dest.part"; then
+                sha256sum "$dest.part"
+                if echo "$digest  $dest.part" | sha256sum -c - && unzip -tq "$dest.part"; then
+                  mv "$dest.part" "$dest"
+                  return 0
+                fi
+              fi
+              echo "Artifact $id attempt $attempt failed integrity check; retrying"
+              sleep 2
+            done
+            rm -f "$dest.part"
+            return 1
+          }
+          fetch_exact 15413593954 1ff506cb0fbfb2207146ff7c5983853803a25a432a6844af8496037b808bd677 bundle/reference/R496-ARM-NO-INSTALL.zip
+          fetch_exact 15415520341 faf515b4ea09555a5f64cfceb424b4f9f4cc7e941b663f345bbdb6b51fb1fb5e bundle/reference/R493-review-NO-INSTALL.zip
+          fetch_exact 15415835155 3391cad8528bc6628d44bc0e256e4920103f4578cfdc56c144db86cca580bacf bundle/reference/latest-unified-NO-INSTALL.zip
+          cp tools/mu1005_first_connect_log.py bundle/diagnostic/
+          cp docs/R497_FIRST_CONNECT_STATUS_CN.md bundle/README_CN.md
+          (cd bundle && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum -c SHA256SUMS)
+          (cd bundle && zip -q -r ../output/MU1005-R498-review-NO-INSTALL.zip .)
+          unzip -tq output/MU1005-R498-review-NO-INSTALL.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MU1005-R498-review-NO-INSTALL
+          path: output/
