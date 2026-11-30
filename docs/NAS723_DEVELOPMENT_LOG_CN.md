@@ -235,3 +235,8 @@
 ## 39. R73实际通过及R74主菜单原生纹理
 - R73 run46366513549/job141673368092 success，实际 artifact15352108792 核对8个精确mesh解析/重建，0错误。主菜单独立BackGroundPlane mesh578只在MainWizard背景使用，材质441 Background_Material；R72/R59已证实材质payload+24指向5512 Background_Texture。R73纹理候选列表空，原因待确认（此前从blob头而非payload对齐扫描）。不能称已找全图像链路。驾驶模式mesh580仍由19个场景（包括EnergyFlowView）共用，不修改共享材质；R72撤遮挡备用候选仍保留。
 - R74 workflow 62c40b98a1acd03e2349c697cd09f1f2ea21e082，精确检查texture payload+20、实际图像色型和容量、引用范围，使用合成低复杂度梯度仅做编码容量检查，不是用户最终方案A背景。运行 [{"id":46367032086,"status":"in_progress","conclusion":null,"url":"https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46367032086"}]。原厂资源变更还需考虑R71已安装KZB指纹及原厂备份的配套升级/恢复，不能沿用固定18槽假设直接写入。没有新安装包，不重测实车成功安装、旧图标及其他页面。驾驶模式保留新展厅背景尚未解决，不以共享背景修改换取表面进度。
+
+## 40. 开源方案复核、R74实际通过与R75原生增量
+- 用户要求继续借鉴GitHub和网上成功方法。Toprr C7.5欧洲版K3663的原生KZB等长PNG替换和场景节点引用修改已实车成功；Audi-MIB2-Toolbox公开说明图形美化主要支持子菜单；MiB Customs商业页面列同代800×480主菜单/Drive Select，但无公开实现。另mrfixpl/Audi-MHI2-RVC-fullscreen及MIB-Helper Wiki证实原生KZB纹理路线（仅参考图形容器方法，不改摄像头）。没有发现同款中国K1006-2两页自定义背景并同时保留原厂3D内容的已验证开源完整实现。尊重上游署名，仍使用自己的图片和已有安装器。
+- R74 run46367032086/job141674994173 success：精确链路mesh578 -> material441 -> texture5512 -> image5279 /Resource Files/Images/MIB1_WizardRing.png，800x480 RGB 22989 bytes，单材质/单纹理引用；合成梯度1944 bytes可等长适配。只证明资源绑定及编码容量，未证明原生真实绘制效果。驾驶模式共享mesh580不改。
+- R75提交46674eade8984d2c93f4d8e3f343c1820529cf27：复用R61的18槽重建实际R71候选完整指纹，使用用户已选方案A系统图压缩样本生成保持800×480 RGB、等长的第19槽背景候选；只验证新槽及恢复至R71字节完全一致，不重新测试旧图标。因22989字节限制，此候选有降采样和颜色量化，非原高清图，需看预览并最终实车核对。并检查4个驾驶模式节点属性候选，不盲改共用资源或控制。运行 [{"id":46367704695,"status":"in_progress","conclusion":null,"url":"https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46367704695"}]。保留R72撤遮挡备用JAR，未交付新安装包；19槽升级和恢复事务仍需新增匹配指纹与备份设计，不混用旧18槽恢复。R71实车安装不重测。
