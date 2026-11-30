@@ -39,7 +39,7 @@ def read_classes(raw, expected):
         for entry in entries:
             require(8 <= entry.file_size <= 512 * 1024, "class size")
             b = z.read(entry)
-            require(b[:4] == bytes.fromhex("cafebabe") and b[6:8] == b"\\x00\\x2e", "class format")
+            require(b[:4] == bytes.fromhex("cafebabe") and b[6:8] == bytes.fromhex("002e"), "class format")
             result[entry.filename] = b
     return result
 
