@@ -1,0 +1,156 @@
+name: NAS 3.723 R76 migration proof and isolated drive mesh review (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/nas723-native-migration-r76.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        image: [app70]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 86baa108ec490e0863f49bf15eb7a8b95cbb311d
+          sparse-checkout: tools
+          persist-credentials: false
+      - name: Reuse retained firmware artifact
+        run: |
+          mkdir -p firmware report
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          test -s firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          7z t firmware/*.7z > /dev/null
+      - name: Prepare previously used read-only extraction tools
+        run: |
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv /tmp/extract-venv
+          /tmp/extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+          git clone --depth 1 https://github.com/tfourj/MIB2-Patcher.git jxe-tools
+      - name: Extract the selected stock image in runner temporary storage
+        run: |
+          set -euo pipefail
+          src=firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          if [ "$IMAGE" = app70 ]; then
+            python3 tools/mu1005_extract_app70.py "$src" "$RUNNER_TEMP/app70/app.img"
+            /tmp/extract-venv/bin/python extractor/tools/extract_firmware.py --source "$RUNNER_TEMP/app70/app.img" --output "$RUNNER_TEMP/hmi-tree" --variant 70 --qnxmount-root "$PWD/qnxmount" >/dev/null
+          else
+            /tmp/extract-venv/bin/python tools/mu1005_extract_stage2.py "$src" "$RUNNER_TEMP/hmi-tree" --toolkit extractor --qnxmount qnxmount --report "$RUNNER_TEMP/stage2-summary.json"
+          fi
+      - name: Prove R75 upgrade and factory rollback manifest; inspect isolated drive mesh alternatives
+        run: |
+          set -euo pipefail
+          git init upstream
+          git -C upstream remote add origin https://github.com/Toprr/audi-a6-a7-c7-mib2-high-diy-info-database-carplay-cockpit-overlay-vehicle-data-3d-car-model-kzb-mods.git
+          git -C upstream fetch --depth 1 origin 9585ea88907411958a58ebb01e89b3c452abc73c
+          git -C upstream checkout --detach FETCH_HEAD
+          KZB=$(find "$RUNNER_TEMP/hmi-tree/filesystems" -name content.kzb -type f -print -quit)
+          export KZB
+          python3 upstream/tools/kzb/kzb_dir.py "$KZB" "$RUNNER_TEMP/kzb-dir.json"
+          mkdir -p "$RUNNER_TEMP/prior61" "$RUNNER_TEMP/prior75"
+          gh run download 46355953112 --repo "$GITHUB_REPOSITORY" --name nas723-r61-icon-merge --dir "$RUNNER_TEMP/prior61"
+          gh run download 46367704695 --repo "$GITHUB_REPOSITORY" --name nas723-r75-native-delta --dir "$RUNNER_TEMP/prior75"
+          python3 - <<'PY'
+          import os,pathlib,json,struct,hashlib,collections,sys,re,copy
+          sys.path.insert(0,'upstream/tools/kzb')
+          import kzbmesh
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])
+          d=pathlib.Path(os.environ['KZB']).read_bytes()
+          def sha(b):return hashlib.sha256(b).hexdigest()
+          assert sha(d)=='c5206df5814e48e5f521203ac18cc72ed136afaa06f7fef8f285e64a42a2111e'
+          prior=json.loads((root/'prior61/result.json').read_text())
+          r75=json.loads((root/'prior75/result.json').read_text())
+          assert len(prior['ranges'])==18 and prior['roundtrip_exact'] and r75['roundtrip_to_r71_exact']
+          live=bytearray(d);rows=[]
+          for row in prior['ranges']:
+              off=row['offset'];n=row['length'];new=(root/'prior61'/(pathlib.Path(row['path']).name+'.slot')).read_bytes()
+              assert 0<=off<off+n<=len(d) and len(new)==n
+              live[off:off+n]=new
+              rows.append(dict(path=row['path'],offset=off,length=n,stock_sha256=sha(d[off:off+n]),target_sha256=sha(new)))
+          assert sha(live)==r75['prior_installed_sha256']==prior['candidate_sha256']
+          x=r75['native_delta'];off=x['offset'];n=x['length']
+          new=(root/'prior75/main-native.png.slot').read_bytes()
+          assert 0<=off<off+n<=len(d) and len(new)==n==22989
+          assert sha(d[off:off+n])==x['old_sha256'] and sha(new)==x['new_sha256']
+          assert live[off:off+n]==d[off:off+n]
+          rows.append(dict(path=x['path'],offset=off,length=n,stock_sha256=x['old_sha256'],target_sha256=x['new_sha256']))
+          rows.sort(key=lambda r:r['offset'])
+          assert len(rows)==19 and all(a['offset']+a['length']<=b['offset'] for a,b in zip(rows,rows[1:]))
+          target=bytearray(live);target[off:off+n]=new
+          assert sha(target)==r75['candidate_sha256']
+          # Model the additional factory undo slot, retaining all 18 original slots.
+          factory=bytearray(target)
+          for row in rows:
+              a=row['offset'];b=a+row['length']
+              assert sha(factory[a:b])==row['target_sha256']
+              factory[a:b]=d[a:b]
+          assert factory==d
+          rollback=bytearray(target);rollback[off:off+n]=d[off:off+n];assert rollback==live
+          manifest=dict(stock_sha256=sha(d),r71_sha256=sha(live),native_candidate_sha256=sha(target),ranges=rows,upgrade_from_r71_slots=1,factory_undo_slots=19,factory_roundtrip_exact=True,r71_roundtrip_exact=True,scope='host proof only; real backup migration and transactional installer not yet implemented')
+          pathlib.Path('report/r76-migration-manifest.json').write_text(json.dumps(manifest,indent=2))
+          print('R76_MIGRATION_PROOF_OK',len(rows),sum(r['length'] for r in rows))
+          es=json.loads((root/'kzb-dir.json').read_text())['files'];ix={i+1:e for i,e in enumerate(es)}
+          ordered=sorted(es,key=lambda e:e['off'])
+          bound={a['off']:b['off'] for a,b in zip(ordered,ordered[1:])};bound[ordered[-1]['off']]=len(d)
+          def blob(e):
+              o=e['off'];n0=struct.unpack_from('<I',d,o)[0];end=o+4+n0+e['size']
+              assert n0<=65536 and end<=bound[o]
+              return d[o:end]
+          def payload(e):
+              b=blob(e);n0=struct.unpack_from('<I',b)[0];return b[4+n0:]
+          uses=collections.defaultdict(list);nodes=[]
+          for i,e in ix.items():
+              if e['type']!=120:continue
+              try:p=payload(e);m=struct.unpack_from('<I',p,len(p)-4)[0]
+              except Exception:continue
+              if m in ix and ix[m]['type']==500:
+                  uses[m].append(e['path'])
+                  if m==580:
+                      nodes.append(dict(path=e['path'],payload_bytes=len(p),payload_sha256=sha(p),mesh=m))
+          stockmesh=blob(ix[580]);v=kzbmesh.parse_auto(stockmesh,ix[580]['off']);assert kzbmesh.build(v,v['ref'])==stockmesh
+          candidates=[];errors=[]
+          # Compare complete reconstructed mesh bytes after normalizing only proven
+          # reference and submesh material fields. No scene or mesh writes.
+          for i,e in ix.items():
+              if e['type']!=500 or i==580:continue
+              try:
+                  b=blob(e);w=kzbmesh.parse_auto(b,e['off'])
+                  if kzbmesh.build(w,w['ref'])!=b or len(w['subs'])!=len(v['subs']):continue
+                  original=[s['mat'] for s in w['subs']]
+                  norm=copy.deepcopy(w)
+                  for sub,stock in zip(norm['subs'],v['subs']):sub['mat']=stock['mat']
+                  if kzbmesh.build(norm,v['ref'])==stockmesh:
+                      candidates.append(dict(index=i,path=e['path'],materials=original,node_uses=uses[i],same_geometry_proof=True))
+              except Exception as ex:
+                  if re.search('background|floor|plane|ground',e['path'],re.I):errors.append(dict(index=i,path=e['path'],error=str(ex)))
+          drive=[x for x in nodes if re.search(r'^/Scenes/AU571(?:_S)?_PA_CharismaView_(?:Left|Right)sided/Root Node/CarLocator/CarMenuBackground$',x['path'])]
+          assert len(drive)==4
+          report=dict(shared_mesh=580,all_observed_node_uses=nodes,drive_nodes=drive,geometry_equivalent_mesh_candidates=candidates,background_parse_errors=errors,scope='read-only; a matching mesh or zero observed node references is not proof of safe reuse; no shared resource or driving controls changed')
+          pathlib.Path('report/r76-drive-isolation.json').write_text(json.dumps(report,indent=2))
+          print('R76_DRIVE_ISOLATION_REVIEW',len(drive),len(nodes),len(candidates))
+          for c in candidates:print('R76_EQUIVALENT_MESH',c['index'],c['path'],len(c['node_uses']),c['materials'])
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nas723-r76-migration-review
+          path: report/
+          if-no-files-found: error
+          retention-days: 14
