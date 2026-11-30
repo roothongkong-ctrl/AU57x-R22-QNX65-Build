@@ -36,13 +36,13 @@ static int test_connect(void){
 
 static int owner=1,live=1;
 static int on_owner(void*p){(void)p;return owner;}
-static int link(void*p,uint32_t acl,uint32_t conn,uint32_t gen){(void)p;return live&&acl==3&&conn==7&&gen==1;}
+static int fixture_link_matches(void*p,uint32_t acl,uint32_t conn,uint32_t gen){(void)p;return live&&acl==3&&conn==7&&gen==1;}
 static int tx(void*p,const uint8_t*b,size_t n){unsigned *calls=p;assert(n==3&&!memcmp(b,"abc",3));++*calls;return 0;}
 static int test_owner(void){
  assert(!test_connect());
  allowed=wire_idle=bond=1;opens=0;
  MuStockIap2 stock={.rf={.cmgr={.read_live=rd,.certify=cert},.client_ready=client},.snapshot=snap,.wired_idle=idle};
- CongoOwnerOps o={.on_owner=on_owner,.wired_idle=idle,.link_matches=link,.map=map,.stock=&stock};
+ CongoOwnerOps o={.on_owner=on_owner,.wired_idle=idle,.link_matches=fixture_link_matches,.map=map,.stock=&stock};
  CongoOwnerSession s={0};AuRfIngress rf;AuIpcStream ipc;unsigned calls=0;
  uint8_t peer[6]={6,5,4,3,2,1};
  uint8_t request[14]={4,0,6,0,0,0,0,0,1,2,3,4,5,6};
@@ -76,7 +76,7 @@ int main(void){
  int fd=accept(listener,0,0);assert(fd>=0);close(listener);
  assert(!fcntl(fd,F_SETFL,O_NONBLOCK));
  MuStockIap2 stock={.rf={.cmgr={.read_live=rd,.certify=cert},.client_ready=client},.snapshot=snap,.wired_idle=idle};
- CongoOwnerOps o={.on_owner=on_owner,.wired_idle=idle,.link_matches=link,.map=map,.stock=&stock};
+ CongoOwnerOps o={.on_owner=on_owner,.wired_idle=idle,.link_matches=fixture_link_matches,.map=map,.stock=&stock};
  CongoOwnerSession s={0};CongoSocket sock={0};AuRfIngress rf;AuIpcStream ipc;unsigned calls=0;
  uint8_t peer[6]={6,5,4,3,2,1},req[14]={4,0,6,0,0,0,0,0,1,2,3,4,5,6};
  assert(!congo_owner_init(&s,&o,3)&&!congo_socket_init(&sock,&s,fd,fd_ok,&fd));
