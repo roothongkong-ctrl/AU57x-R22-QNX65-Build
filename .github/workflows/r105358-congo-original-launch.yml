@@ -1,4 +1,4 @@
-name: R105.407 original wireless services with pinned target stage1 and libc (NO INSTALL)
+name: R105.408 original iAP2 runtime and explicit GPU candidate (NO INSTALL)
 on:
   push:
     branches: [mu1005-si-cprx-real-review]
@@ -82,6 +82,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: R105407-${{ matrix.daemon }}-original-diagnostics-NO-INSTALL
+          name: R105408-${{ matrix.daemon }}-original-diagnostics-NO-INSTALL
           path: evidence/
           if-no-files-found: warn

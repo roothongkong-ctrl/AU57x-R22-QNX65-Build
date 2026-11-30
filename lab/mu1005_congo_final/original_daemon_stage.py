@@ -29,7 +29,8 @@ with tarfile.open(archive,"r:gz") as t:
         key=(area,n)
         if key in donor:assert donor[key]==d,key
         donor[key]=d
-for n in (daemon,"libwcpshim.so"):
+pins["libesoiap2.so"]="af56ef4d703f3437765ed03c2c32b283b0caa1a0f5a95127a99d074e5e31601f"
+for n in (daemon,"libwcpshim.so","libesoiap2.so"):
     assert sha(donor["root",n])==pins[n],n
 # Reuse original donor search order; nv precedes root only for pair daemon.
 order=("nv","root") if daemon=="wcppaird" else ("root",)
@@ -48,7 +49,7 @@ libc=[q for q in stock.get("libc.so.3",[]) if sha(q.read_bytes())==libc_sha]
 assert libc,"R406 original libc not recovered"
 out.with_name(out.name+"-oem-libc").write_bytes(libc[0].read_bytes())
 print("R406_ORIGINAL_LIBC",libc_sha)
-todo=[daemon,"libwcpshim.so","libcpp-ne.so.5"]  # R404 actual dlopen error, original donor runtime
+todo=[daemon,"libwcpshim.so","libcpp-ne.so.5","libesoiap2.so"]  # R404 actual dlopen error, original donor runtime
 if daemon=="wcppaird":todo.append("libairplay.so")
 seen=set();missing={};sdk_required=set()
 while todo:
@@ -66,6 +67,14 @@ while todo:
         print("SDK_PROVIDER",n);sdk_required.add(n);continue
     if d is None:
         hits={sha(q.read_bytes()):q for q in stock.get(n,[])}
+        if len(hits)>1:
+            print("TARGET_VARIANTS",n,[(h,str(q.relative_to(stockroot.resolve()))) for h,q in sorted(hits.items())])
+            # R404 already established the exact application-side provider.
+            # Test this explicit candidate in the disposable guest only.
+            pinned={"libnvddk_2d_v2.so":"712d5e160b5140a8413c640b2c67319898d4ea0501635721b2d09be0a3996f75"}
+            if n in pinned and pinned[n] in hits:
+                hits={pinned[n]:hits[pinned[n]]}
+                print("PINNED_APP70_CANDIDATE",n,pinned[n])
         if len(hits)==1:d=next(iter(hits.values())).read_bytes();origin="target-original"
         else:missing[n]="ambiguous" if hits else "absent";continue
     f=out/n;f.write_bytes(d)
