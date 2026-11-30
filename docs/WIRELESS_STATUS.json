@@ -58,8 +58,8 @@
   ],
   "first_connection": "manual",
   "history_preserved": true,
-  "latest_review": "R465 four independent real phone-probe lifecycle negative paths; R464 455 retained",
-  "next_action": "Read four actual test outcomes. Receiver state rejection is not a request-format problem; real OEM owner and hardware still required. No repeat format retries.",
+  "latest_review": "R466 SD-only observation wrapper and build submitted; R465 four cases passed",
+  "next_action": "Use existing R417 report first; if genuinely absent, optional manual parked read-only R466 observation. No simulated owner substituted; full installation remains blocked.",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
     "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
@@ -188,7 +188,16 @@
       ],
       "scope": "real QNX ARM loopback with independent simulated phone, mock auth and hardware assertions only"
     },
-    "r465": "SUBMITTED_PENDING_4_INDEPENDENT_CASES"
+    "r465": {
+      "run": 46466685591,
+      "status": "ALL_FOUR_HOST_FAULT_CASES_PASS",
+      "jobs": [
+        142017165437,
+        142017165770,
+        142017165776,
+        142017166013
+      ]
+    }
   },
   "receiver_lab": {
     "r463": {
@@ -208,5 +217,9 @@
       "status": "STATE_REJECTED_STOP_FORMAT_RETRIES",
       "artifact": 15401490784
     }
+  },
+  "observation": {
+    "r466": "SUBMITTED_PENDING",
+    "scope": "existing bounded read-only observer, manual SD GEM adapter; not install; no real owner authorization; prefer previous R417 report"
   }
 }

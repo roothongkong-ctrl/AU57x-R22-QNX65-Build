@@ -1,0 +1,47 @@
+name: R466 manual SD read-only evidence collector (NOT INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105466-sd-observe.yml','lab/mu1005_sd_r466/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  wrapper-host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sh -n lab/mu1005_sd_r466/custom.sh
+          python3 lab/mu1005_sd_r466/test_wrapper.py
+  qnx-sd-package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - name: Build existing bounded observer and SD wrapper
+        run: |
+          set -euxo pipefail
+          mkdir -p sd/mod/r466 output
+          b=project/source/legacy_mu1005/bluetooth
+          docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 arm-unknown-nto-qnx6.5.0eabi-gcc -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -O2 -I"$b" -Itools/review_txn lab/mu1005_bt_live_observe/observe.c "$b/bt_startup_snapshot.c" "$b/bt_owner_identity.c" tools/review_txn/sha256.c -o sd/mod/r466/bt-live-observe
+          readelf -h sd/mod/r466/bt-live-observe | grep -E 'Machine:.*ARM'
+          cp lab/mu1005_stock_reuse/observe.sh sd/mod/r466/observe_stock.sh
+          cp lab/mu1005_sd_r466/custom.sh sd/mod/custom.sh
+          cp lab/mu1005_sd_r466/README_CN.txt sd/
+          sh -n sd/mod/custom.sh
+          sh -n sd/mod/r466/observe_stock.sh
+          (cd sd/mod/r466 && sha256sum bt-live-observe observe_stock.sh > SHA256SUMS && sha256sum -c SHA256SUMS)
+          (cd sd && zip -q -r ../output/R466-readonly.zip mod README_CN.txt)
+          unzip -t output/R466-readonly.zip
+          sha256sum output/R466-readonly.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R466-SD-READONLY-NOT-INSTALL
+          path: output/R466-readonly.zip
+          if-no-files-found: error
