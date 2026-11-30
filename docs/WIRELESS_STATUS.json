@@ -47,8 +47,10 @@
         46438578115,
         46437399411,
         46446236477,
-        46464248618
-      ]
+        46464248618,
+        46496993317
+      ],
+      "latest_change": "R496 ARM logged control library compiled; host queued port/key and ACK checked. Actual runtime entry still missing."
     }
   ],
   "routes": [
@@ -58,8 +60,8 @@
   ],
   "first_connection": "manual",
   "history_preserved": true,
-  "latest_review": "R492 all 10 actual jobs pass (7 host handoff scenarios, 1 paired-start host regression, 2 QNX ARM build jobs). R490 native USB pairing/save support still not established. R105.109/119 configuration delta and restore already verified; do not repeat.",
-  "next_action": "Continue only with new evidence of a genuine MU1005 native wireless pairing/save provider and actual wireless start/owner session binding, or a supported compatible upstream component. USB-assisted coordinator is ready as software only. Do not repeat passing R492 or original configuration delta tests; no installation-ready package.",
+  "latest_review": "R495 11/11 and R496 3/3 pass. ARM receiver control contains first-connect logging. Queued 4301 port/key and ACK proven only in host fixture. R497 diagnostic parser/package submitted, not yet verified.",
+  "next_action": "Bind genuine original runtime caller, MFi and receiver session when real evidence/compatible implementation available. No repeat prior passed tests or physical-chip-free guest. SD trial not yet runnable.",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
     "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
@@ -144,7 +146,7 @@
       }
     }
   },
-  "next_action_doc": "docs/R455_NATIVE_BINDING_NEXT_CN.md",
+  "next_action_doc": "docs/R497_FIRST_CONNECT_STATUS_CN.md",
   "previous_six_step_ledger": [
     {
       "id": 1,
@@ -542,10 +544,20 @@
     },
     "r492": {
       "status": "ALL_10_JOBS_PASS",
-      "runs": [46492443148, 46492443169],
+      "runs": [
+        46492443148,
+        46492443169
+      ],
       "commit": "83cce7e6b21a41821d4b7fa3fb1e5c7d4360a7db",
-      "passed": {"handoff_host": 7, "paired_start_host": 1, "qnx_arm_build": 2},
-      "artifacts": [15412827359, 15411333617],
+      "passed": {
+        "handoff_host": 7,
+        "paired_start_host": 1,
+        "qnx_arm_build": 2
+      },
+      "artifacts": [
+        15412827359,
+        15411333617
+      ],
       "original_pairing_provider_verified": false,
       "vehicle_verified": false,
       "scope": "bind original USB pairing handoff to same expected ACL generation across wired-idle and original teardown callbacks; adds real callback race host fixture; preserve legacy API"

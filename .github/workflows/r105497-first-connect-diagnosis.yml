@@ -1,0 +1,58 @@
+name: R497 first-connect diagnosis and current ARM review package
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105497-first-connect-diagnosis.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  diagnosis:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check parser and analyze actual retained R496 host output
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          python3 tests/test_mu1005_first_connect_log.py
+          mkdir -p evidence
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15414302375/zip" > /tmp/r496log.zip
+          echo '2c85bca98feb2dd014a9d229e027b5b62553ac78ba27597991dbf985611ea06c  /tmp/r496log.zip' | sha256sum -c -
+          unzip -q /tmp/r496log.zip -d /tmp/r496log
+          python3 tools/mu1005_first_connect_log.py /tmp/r496log/r496.log > evidence/diagnosis.json
+          python3 -c 'import json; a=json.load(open("evidence/diagnosis.json")); assert any("ack_4301" in s["observed"] and "mfi_reported_success" in s["observed"] for s in a["sessions"])'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R497-connection-diagnosis-HOST-ONLY
+          path: evidence/
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble exact latest ARM module and diagnostic tools
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          mkdir -p bundle/reference bundle/diagnostic output
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15413593954/zip" > bundle/reference/R496-ARM-NO-INSTALL.zip
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15415520341/zip" > bundle/reference/R493-review-NO-INSTALL.zip
+          (cd bundle/reference && sha256sum -c <<'EOF'
+          1ff506cb0fbfb2207146ff7c5983853803a25a432a6844af8496037b808bd677  R496-ARM-NO-INSTALL.zip
+          faf515b4ea09555a5f64cfceb424b4f9f4cc7e941b663f345dbdb6b51fb1fb5e  R493-review-NO-INSTALL.zip
+          EOF
+          )
+          cp tools/mu1005_first_connect_log.py bundle/diagnostic/
+          cp docs/R497_FIRST_CONNECT_STATUS_CN.md bundle/README_CN.md
+          (cd bundle && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum -c SHA256SUMS)
+          (cd bundle && zip -q -r ../output/MU1005-R497-review-NO-INSTALL.zip .)
+          unzip -tq output/MU1005-R497-review-NO-INSTALL.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MU1005-R497-review-NO-INSTALL
+          path: output/
