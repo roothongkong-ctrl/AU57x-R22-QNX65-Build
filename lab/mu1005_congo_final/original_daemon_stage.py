@@ -1,29 +1,67 @@
 #!/usr/bin/env python3
-"""Prepare original non-modified executables and dependencies in a temporary guest."""
-import hashlib,pathlib,sys,tarfile
-archive,out,daemon=pathlib.Path(sys.argv[1]),pathlib.Path(sys.argv[2]),sys.argv[3]
-pins={"wcpd":"c02192fa89ec193bae4d5b6c5075d6918abf3d7c5a15afc7f43bd5ce5011ac98","wcppaird":"9fba9efeac89dee3357c400a540cb77df7b3c05187691ab02590688cb48ed406"}
-assert daemon in pins
+"""Stage original donor runtime dependencies; optional exact target firmware.
+Private runner only. No fake MFi, no modified vendor binaries, no install.
+"""
+import collections,hashlib,pathlib,re,subprocess,sys,tarfile,tempfile
+archive,out=map(pathlib.Path,sys.argv[1:3])
+daemon=sys.argv[3]
+stockroot=pathlib.Path(sys.argv[4])
+sdk=set(pathlib.Path(sys.argv[5]).read_text().split())
+pins={"wcpd":"c02192fa89ec193bae4d5b6c5075d6918abf3d7c5a15afc7f43bd5ce5011ac98","wcppaird":"9fba9efeac89dee3357c400a540cb77df7b3c05187691ab02590688cb48ed406","libwcpshim.so":"2ce2093361a35271f024a5634a70dd92f87cb857f03a94d8aa41060cddd67b8a"}
+assert daemon in ("wcpd","wcppaird")
+def elf(d):return d[:6]==b"\x7fELF\x01\x01" and d[18:20]==b"\x28\x00"
+def sha(d):return hashlib.sha256(d).hexdigest()
 out.mkdir(exist_ok=False)
-allow={"libesoiap2.so","libcpp-ne.so.5","libnvstubs.so","libwcpshim.so"}
-nv={"libairplay.so","libnvmedia.so","libnvparser.so","libnvstubs.so","libopus.so","libscreen.so.1"}
+donor={}
 with tarfile.open(archive,"r:gz") as t:
     for m in t:
-        if not m.isfile():continue
         parts=pathlib.PurePosixPath(m.name).parts
-        if len(parts)<4 or parts[:3]!=("mnt","ota","wcp"):continue
-        if not ((len(parts)==4 and parts[-1] in allow|{daemon}) or
-                (len(parts)==5 and parts[3]=="nv" and parts[-1] in nv)):continue
-        assert 0<m.size<12000000
+        if not m.isfile() or not 0<m.size<12000000 or parts[:3]!=("mnt","ota","wcp"):continue
+        if len(parts)==4:area="root"
+        elif len(parts)==5 and parts[3]=="nv":area="nv"
+        else:continue
+        n=parts[-1]
+        if not re.fullmatch(r"[A-Za-z0-9_.+-]+",n):continue
+        if n not in pins and ".so" not in n:continue
         d=t.extractfile(m).read()
-        assert d[:6]==b"\x7fELF\x01\x01" and d[18:20]==b"\x28\x00"
-        f=out/parts[-1]
-        if f.exists():assert f.read_bytes()==d
-        else:f.write_bytes(d)
-assert hashlib.sha256((out/daemon).read_bytes()).hexdigest()==pins[daemon]
-assert (out/"libesoiap2.so").exists()
-assert (out/"libairplay.so").exists()
-assert (out/"libwcpshim.so").exists(), "Original donor MFi adapter absent; do not fabricate"
-for f in sorted(out.iterdir()):
-    print("ORIGINAL_FILE",f.name,hashlib.sha256(f.read_bytes()).hexdigest())
+        if not elf(d):continue
+        key=(area,n)
+        if key in donor:assert donor[key]==d,key
+        donor[key]=d
+for n in (daemon,"libwcpshim.so"):
+    assert sha(donor["root",n])==pins[n],n
+# Reuse original donor search order; nv precedes root only for pair daemon.
+order=("nv","root") if daemon=="wcppaird" else ("root",)
+stock=collections.defaultdict(list)
+if stockroot.is_dir():
+    root=stockroot.resolve()
+    for f in stockroot.rglob("*"):
+        if ".so" not in f.name or not f.is_file():continue
+        q=f.resolve()
+        if not q.is_relative_to(root) or not 0<q.stat().st_size<12000000:continue
+        with q.open("rb") as fp:
+            if elf(fp.read(20)):stock[f.name].append(q)
+todo=[daemon,"libwcpshim.so"]
+if daemon=="wcppaird":todo.append("libairplay.so")
+seen=set();missing={}
+while todo:
+    n=todo.pop(0)
+    if n in seen:continue
+    seen.add(n)
+    assert re.fullmatch(r"[A-Za-z0-9_.+-]+",n),n
+    d=None;origin=None
+    for area in order:
+        if (area,n) in donor:d=donor[area,n];origin="donor/"+area;break
+    if d is None and n in sdk:
+        print("SDK_PROVIDER",n);continue
+    if d is None:
+        hits={sha(q.read_bytes()):q for q in stock.get(n,[])}
+        if len(hits)==1:d=next(iter(hits.values())).read_bytes();origin="target-app70"
+        else:missing[n]="ambiguous" if hits else "absent";continue
+    f=out/n;f.write_bytes(d)
+    print("ORIGINAL_FILE",n,origin,sha(d))
+    needed=re.findall(r"\(NEEDED\).*?\[([^\]]+)\]",subprocess.check_output(["readelf","-dW",str(f)],text=True))
+    todo.extend(needed)
+print("ALL_DISCOVERED_UNRESOLVED",missing)
+if missing:raise SystemExit("Original dependency closure incomplete; no fabricated libraries")
 print("PINNED_ORIGINAL",daemon,sorted(f.name for f in out.iterdir()))
