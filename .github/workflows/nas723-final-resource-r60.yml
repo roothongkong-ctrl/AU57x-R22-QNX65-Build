@@ -1,0 +1,172 @@
+name: NAS 3.723 R60 icon merge and exact drive mesh reference proof (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/nas723-final-resource-r60.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        image: [app70]
+        task: [drive]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMAGE: ${{ matrix.image }}
+      TASK: ${{ matrix.task }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 86baa108ec490e0863f49bf15eb7a8b95cbb311d
+          sparse-checkout: tools
+          persist-credentials: false
+      - name: Reuse retained firmware artifact
+        run: |
+          mkdir -p firmware report
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          test -s firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          7z t firmware/*.7z > /dev/null
+      - name: Prepare previously used read-only extraction tools
+        run: |
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv /tmp/extract-venv
+          /tmp/extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+          git clone --depth 1 https://github.com/tfourj/MIB2-Patcher.git jxe-tools
+      - name: Extract the selected stock image in runner temporary storage
+        run: |
+          set -euo pipefail
+          src=firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          if [ "$IMAGE" = app70 ]; then
+            python3 tools/mu1005_extract_app70.py "$src" "$RUNNER_TEMP/app70/app.img"
+            /tmp/extract-venv/bin/python extractor/tools/extract_firmware.py --source "$RUNNER_TEMP/app70/app.img" --output "$RUNNER_TEMP/hmi-tree" --variant 70 --qnxmount-root "$PWD/qnxmount" >/dev/null
+          else
+            /tmp/extract-venv/bin/python tools/mu1005_extract_stage2.py "$src" "$RUNNER_TEMP/hmi-tree" --toolkit extractor --qnxmount qnxmount --report "$RUNNER_TEMP/stage2-summary.json"
+          fi
+      - name: Verify existing icon candidates and resolve drive background through mesh
+        run: |
+          set -euo pipefail
+          git init upstream
+          git -C upstream remote add origin https://github.com/Toprr/audi-a6-a7-c7-mib2-high-diy-info-database-carplay-cockpit-overlay-vehicle-data-3d-car-model-kzb-mods.git
+          git -C upstream fetch --depth 1 origin 9585ea88907411958a58ebb01e89b3c452abc73c
+          git -C upstream checkout --detach FETCH_HEAD
+          KZB=$(find "$RUNNER_TEMP/hmi-tree/filesystems" -name content.kzb -type f -print -quit)
+          export KZB
+          python3 upstream/tools/kzb/kzb_dir.py "$KZB" "$RUNNER_TEMP/kzb-dir.json"
+          mkdir -p "$RUNNER_TEMP/icons57" "$RUNNER_TEMP/icons58"
+          gh run download 46353296684 --repo "$GITHUB_REPOSITORY" --name nas723-r57-icons --dir "$RUNNER_TEMP/icons57"
+          gh run download 46353782954 --repo "$GITHUB_REPOSITORY" --name nas723-r58-icons --dir "$RUNNER_TEMP/icons58"
+          python3 -m venv "$RUNNER_TEMP/icon-venv"
+          "$RUNNER_TEMP/icon-venv/bin/pip" -q install pillow
+          "$RUNNER_TEMP/icon-venv/bin/python" - <<'PY'
+          import pathlib,os,json,hashlib,struct,io,zlib,sys,re
+          from PIL import Image,ImageStat
+          sys.path.insert(0,str(pathlib.Path('upstream/tools/kzb').resolve()))
+          import kzbmesh
+          orig=pathlib.Path(os.environ['KZB']).read_bytes()
+          sha=hashlib.sha256(orig).hexdigest()
+          assert sha=='c5206df5814e48e5f521203ac18cc72ed136afaa06f7fef8f285e64a42a2111e'
+          directory=json.loads(pathlib.Path(os.environ['RUNNER_TEMP'],'kzb-dir.json').read_text())
+          entries=directory['files']; known={i+1:e for i,e in enumerate(entries)}
+          paths={e['path']:(i,e) for i,e in known.items()}
+          assert len(paths)==len(entries)
+          ordered=sorted(entries,key=lambda e:e['off'])
+          end_bound={a['off']:b['off'] for a,b in zip(ordered,ordered[1:])}
+          end_bound[ordered[-1]['off']]=len(orig)
+          def blob(e):
+              o=e['off'];n=struct.unpack_from('<I',orig,o)[0];end=o+4+n+e['size']
+              assert end<=end_bound[o],(e['path'],end,end_bound[o])
+              return orig[o:end]
+          def ref_last(e):
+              b=blob(e);i=struct.unpack_from('<I',b,len(b)-4)[0];return i,known.get(i)
+          report={'base_sha256':sha,'scope':'review only; no device installer','icons':[],'drive':[]}
+          pathlib.Path('report/result.json').write_text(json.dumps(report,indent=2))
+          # Reuse actual prior candidate images; no regeneration of already verified icon shapes.
+          proof=[]
+          for tag in ('icons57','icons58'):
+              folder=pathlib.Path(os.environ['RUNNER_TEMP'],tag)
+              j=json.loads((folder/'result.json').read_text());assert j['source_sha256']==sha
+              for row in j['proof']:
+                  i,e=paths[row['path']]
+                  assert e['off']+4==row['offset'] and e['size']==row['length']
+                  old=blob(e)[4:];assert old[:8]==b'\x89PNG\r\n\x1a\n'
+                  candidate=(folder/pathlib.Path(e['path']).name).read_bytes()
+                  a=Image.open(io.BytesIO(old));a.load()
+                  b=Image.open(io.BytesIO(candidate));b.load()
+                  assert a.size==b.size and a.mode==b.mode
+                  item={'path':e['path'],'index':i,'offset':row['offset'],'length':row['length'],'mode':a.mode,'size':a.size,'old_sha256':hashlib.sha256(old).hexdigest()}
+                  # RGB is opaque and a white-on-white candidate failed visual review.
+                  # Keep original RGB entries until texture semantics are proven.
+                  if a.mode!='RGBA':
+                      item['status']='hold-original-rgb'
+                      item['candidate_extrema']=b.getextrema()
+                  else:
+                      assert b.getchannel('A').getextrema()==(0,255)
+                      enc=io.BytesIO();b.save(enc,format='PNG',optimize=True);new=enc.getvalue()
+                      assert new[16:29]==old[16:29]
+                      pad=len(old)-len(new)-20;assert pad>=0
+                      text=b'tEXt'+b'Comment\0'+b' '*pad
+                      new=new[:-12]+struct.pack('>I',len(text)-4)+text+struct.pack('>I',zlib.crc32(text)&0xffffffff)+new[-12:]
+                      assert len(new)==len(old)
+                      chk=Image.open(io.BytesIO(new));chk.load();assert chk.tobytes()==b.tobytes()
+                      item['status']='rgba-merge-proof';proof.append((row['offset'],new))
+                      item['new_sha256']=hashlib.sha256(new).hexdigest()
+                  report['icons'].append(item)
+          assert len(report['icons'])==18
+          modified=bytearray(orig)
+          last=0
+          for off,new in sorted(proof):
+              assert off>=last;modified[off:off+len(new)]=new;last=off+len(new)
+          last=0
+          for off,new in sorted(proof):
+              assert modified[last:off]==orig[last:off];last=off+len(new)
+          assert modified[last:]==orig[last:] and len(modified)==len(orig)
+          report['rgba_merge_sha256']=hashlib.sha256(modified).hexdigest()
+          print('R60_RGBA_MERGE',len(proof),'RGB_HELD',18-len(proof))
+          pathlib.Path('report/result.json').write_text(json.dumps(report,indent=2))
+          # Actual type-120 -> type-500 mesh reference, then parsed submesh materials.
+          nodes=[(i,e) for i,e in known.items() if re.search(r'^/Scenes/AU571(?:_S)?_PA_CharismaView_(?:Left|Right)sided/Root Node/CarLocator/CarMenuBackground$',e['path'])]
+          assert len(nodes)==4
+          mesh_ids=set()
+          for i,e in nodes:
+              mid,m=ref_last(e);assert m and m['type']==500,(e['path'],mid)
+              mesh_ids.add(mid)
+          for mid in mesh_ids:
+              m=known[mid];b=blob(m);mesh=kzbmesh.parse_auto(b,m['off'])
+              assert kzbmesh.build(mesh,mesh['ref'])==b
+              mats=[]
+              for sub in mesh['subs']:
+                  mat=known[sub['mat']];assert mat['type']==1121
+                  mats.append({'index':sub['mat'],'path':mat['path']})
+              uses=[]
+              for i,e in known.items():
+                  if e['type']==120 and e['size']>=4:
+                      try:
+                          ref,_=ref_last(e)
+                          if ref==mid: uses.append(e['path'])
+                      except Exception: pass
+              report['drive'].append({'mesh_index':mid,'path':m['path'],'materials':mats,'scene_uses':uses})
+              print('R60_DRIVE_MESH',mid,m['path'],mats,'uses',len(uses))
+          pathlib.Path('report/result.json').write_text(json.dumps(report,indent=2))
+          print('R60_REVIEW_ONLY_NO_INSTALL')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nas723-r60-final-resource-review
+          path: report/
+          if-no-files-found: error
+          retention-days: 14
