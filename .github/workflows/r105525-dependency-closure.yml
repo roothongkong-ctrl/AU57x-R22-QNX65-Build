@@ -1,0 +1,121 @@
+name: R525 focused dependency closure (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105525-dependency-closure.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  dependency-closure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: R521-upstream-core-manifest
+          run-id: 46527980706
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Verify exact successful R524 evidence
+        run: echo 'c6ecbced13706eef1826e85f02523167e6adc44e88a9ebb72d69cfca4b31408a  baseline/CORE.json' | sha256sum -c -
+      - uses: ./.github/actions/mu1005-oem-elf
+        id: firmware
+        with:
+          github-token: ${{ github.token }}
+          require-cache: 'true'
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - name: Inspect only required SDK library names
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p sdk-candidates evidence
+          python3 -c 'import json;print("\n".join(json.load(open("baseline/CORE.json"))["r522_native_boundary"]["missing_named_files"]))' > names.txt
+          docker run --rm --platform linux/amd64 -v "$PWD":/src -w /src qnx65-armv7-toolchain:8.5 bash -ec '
+            T=/opt/qnx650/target/qnx6/armle-v7
+            test -d "$T"
+            while IFS= read -r n; do
+              test -n "$n" || continue
+              while IFS= read -r -d "" f; do
+                test -f "$f" || continue
+                rel="${f#"$T"/}"
+                mkdir -p "sdk-candidates/$(dirname "$rel")"
+                cp -L "$f" "sdk-candidates/$rel"
+              done < <(find "$T" -name "$n" -print0)
+            done < names.txt
+          '
+      - name: Resolve exact names and SONAME aliases, inspect exports (16 workers)
+        env:
+          OEM_ROOT: ${{ steps.firmware.outputs.root }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import concurrent.futures, json, os, pathlib, sys
+          sys.path.insert(0,"lab/mu1005_tomasz_core")
+          from stage import elf_meta, sha
+          from pathlib import Path
+          old=json.loads(Path("baseline/CORE.json").read_text())
+          base=old["r522_native_boundary"]
+          roots={"oem":Path(os.environ["OEM_ROOT"]),"sdk":Path("sdk-candidates")}
+          missing=set(base["missing_named_files"])
+          donor_needs={n for x in old["files"].values() for n in x["needed"]}
+          unresolved={s for x in base["boundaries"].values() for s in x["strong_without_candidate"]}
+          paths=[(kind,root,p) for kind,root in roots.items() for p in root.rglob("*") if p.is_file()]
+          def scan(item):
+              kind,root,p=item
+              label=kind+"/"+p.relative_to(root).as_posix()
+              try:
+                  with p.open("rb") as f:h=f.read(20)
+                  if len(h)!=20 or h[:6]!=b"\x7fELF\x01\x01" or h[18:20]!=b"\x28\x00":
+                      return label,None,"not ARM ELF"
+                  needed,soname,exports,imports=elf_meta(p)
+                  names=({p.name}|set(soname))&missing
+                  matches=exports&unresolved
+                  return label,{"names":sorted(names),"matched_exports":sorted(matches),"needed":needed,
+                                "sha256":sha(p.read_bytes()) if names or "v75gen" in matches else None},None
+              except Exception as e:return label,None,str(e)
+          with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
+              scans=list(pool.map(scan,paths))
+          valid={label:r for label,r,e in scans if r is not None}
+          errors={label:e for label,r,e in scans if e is not None}
+          named={n:{"oem":[k for k,v in valid.items() if k.startswith("oem/") and n in v["names"]],
+                    "sdk":[k for k,v in valid.items() if k.startswith("sdk/") and n in v["names"]],
+                    "direct_donor_dependency":n in donor_needs} for n in sorted(missing)}
+          boundaries={}
+          for name,x in base["boundaries"].items():
+              needs=set(x["needed"])
+              rows={}
+              for sym in x["strong_without_candidate"]:
+                  direct=[k for k,v in valid.items() if sym in v["matched_exports"] and needs.intersection(v["names"])]
+                  indirect=[k for k,v in valid.items() if sym in v["matched_exports"] and k not in direct]
+                  rows[sym]={"direct_oem":[k for k in direct if k.startswith("oem/")],
+                             "direct_sdk":[k for k in direct if k.startswith("sdk/")],
+                             "other_candidates":indirect}
+              boundaries[name]=rows
+          report={"base_run":46527980706,"workers":16,"files_scanned":len(paths),
+                  "direct_donor_dependencies":sorted(donor_needs),"named_dependencies":named,
+                  "previously_unmatched_imports":boundaries,
+                  "v75gen_candidates":[k for k,v in valid.items() if "v75gen" in v["matched_exports"]],
+                  "scan_errors":errors,
+                  "sdk_is_vehicle_proof":False,"runtime_abi_verified":False,"installable":False}
+          Path("evidence/R525.json").write_text(json.dumps(report,indent=2,sort_keys=True)+"\n")
+          print("R525_FILES_SCANNED",len(paths),"WORKERS",16,"SCAN_ERRORS",len(errors))
+          for n,v in named.items():
+              print(n,"direct="+str(v["direct_donor_dependency"]),"OEM",len(v["oem"]),"SDK",len(v["sdk"]))
+          for n,rows in boundaries.items():
+              print(n,"direct_oem",sum(bool(v["direct_oem"]) for v in rows.values()),
+                    "direct_sdk",sum(bool(v["direct_sdk"]) for v in rows.values()),
+                    "no_new_candidate",sum(not (v["direct_oem"] or v["direct_sdk"] or v["other_candidates"]) for v in rows.values()))
+          print("v75gen candidates",report["v75gen_candidates"])
+          print("R525_STATIC_ONLY_NO_INSTALL")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R525-dependency-closure-evidence
+          path: evidence/
+          if-no-files-found: warn
