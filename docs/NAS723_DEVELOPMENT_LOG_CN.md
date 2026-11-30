@@ -163,3 +163,8 @@
 - R58提交072d0b93a2af880468cf5d74586cfb6674aa2dc0，单独处理两个RGB原尺寸/原色型/原透明色键及MWOnline.png、MWOnlineHighlight.png两张候选，输出角像素和原格式供审查，不能将RGB实底效果或connect映射提前视为已批准。前14张不重测。
 - R57 drive报告定位AU571_PA_CharismaView_Leftsided及Rightsided的CarLocator/CarMenuBackground节点，以及Carmenue_Background等材质/纹理。R59提交58696e8f22167b7b1c1af14892079fe958512919只分析这些已确认存在的节点与引用候选，不改原厂模型/驾驶控制/警告；对齐整数匹配不能代替语义验证。
 - 上游 docs/06 已核对：其安装模式要求原厂/改后指纹、备份、空间、临时文件校验和同文件系统原子替换、恢复只读挂载。须把这些适配到已有事务，不套用欧洲版固件或跳过签名校验，不覆盖仪表投屏。KZB新安装事务尚未完成。当前真实运行 [{"id":46353915955,"status":"in_progress","conclusion":null,"url":"https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46353915955"},{"id":46353782954,"status":"in_progress","conclusion":null,"url":"https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46353782954"}]。没有发新包。
+
+## 25. R58/R59结果与R60合并审查
+- R58 run46353782954/job141633030046 成功，4/4等长替换；与R57合计18/18文件格式验证通过。实际下载R58报告及PNG，确认MWOnline普通/高亮为RGBA；media_enabled为RGB 65×66白底，nav_enabled为RGB 80×50灰底，均无透明色键。实际预览显示媒体白线几乎消失、导航出现灰色矩形，不能标记视觉通过。暂保留这两张原厂RGB，避免不可读；其余16张RGBA进入合并审查。MWOnline实际使用仍待实车，未承诺图标遮挡恢复。
+- R59 run46353915955/job141633457090 成功，4个AU571/S驾驶模式CarMenuBackground节点末尾均指向580；Background_Material指向5512，Carmenue_Background指向5517及5480，CarMenuBackGroundLabel指向4948。实际报告只证明引用候选，未证明哪张纹理独立服务驾驶模式。
+- R60提交0fb0e9b4e72528c797dae4c453b308d99a2b586e，直接复用R57/R58 artifact中的实际候选PNG，不重画已通过图标；进行16张RGBA合并的非目标字节保护、原RGB保留及实际type120->500解析、材质和共用场景核对。运行 [{"id":46355044067,"status":"queued","conclusion":null,"url":"https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46355044067"}]。没有修改驾驶控制/提示或交付新包。KZB事务安装、回滚和实际主菜单合成仍未完成，不以文件验证替代实车显示。
