@@ -58,7 +58,7 @@
   ],
   "first_connection": "manual",
   "history_preserved": true,
-  "latest_review": "R485 virtual device startup repair and parallel handoff integration exact-positive owner guard",
+  "latest_review": "R485 actual 14 handoff/radio policy and 9 regression jobs passed; virtual device runtime not yet accepted",
   "next_action": "Check actual R485 guest and 14 policy cases; no synthetic production MFi or native owner claim.",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
@@ -413,8 +413,32 @@
       "runtime": "actual retained serial: Process 3 (r482-vdev) exited status=7; errno not recorded"
     },
     "r485": {
-      "status": "SUBMITTED",
-      "scope": "separate raw guest server image for selftest, explicit spawn/devctl errno evidence; independent 14 host checks of actual handoff/radio policy across 7 stages (owner error and wired interruption). One virtual job plus 14 policy jobs, target 15 total, no extra firmware download for matrix."
+      "status": "14_POLICY_AND_9_REGRESSION_JOBS_PASS",
+      "scope": "separate raw guest server image for selftest, explicit spawn/devctl errno evidence; independent 14 host checks of actual handoff/radio policy across 7 stages (owner error and wired interruption). One virtual job plus 14 policy jobs, target 15 total, no extra firmware download for matrix.",
+      "policy_run": 46485640737,
+      "policy_jobs_pass": 14,
+      "regression_run": 46485640773,
+      "regression_jobs_pass": 9,
+      "review_artifact": 15409278388,
+      "device_run": 46485640721,
+      "device_job": 142084338232,
+      "device_status": "completed",
+      "device_conclusion": "failure",
+      "device_current_step": null
     }
+  },
+  "development_substeps": {
+    "remaining": 8,
+    "scope": "Cloud fixture checks do not prove OEM runtime or end-to-end integration",
+    "steps": [
+      "Virtual device runtime",
+      "Virtual device to original driver diagnostic",
+      "Genuine OEM Bluetooth owner/transport binding",
+      "Authentication flow integration; real MFi preserved",
+      "Wi-Fi integration with live session",
+      "CarPlay receiver/media/input integration",
+      "Complete reconnect/teardown integration; policy checks pass",
+      "SD first-connect and recovery packages"
+    ]
   }
 }
