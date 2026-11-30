@@ -23,7 +23,7 @@ k=lab/mu1005_stock_reconnect
 grep -Eq "Machine:.*ARM" output/bt-elf.txt
 grep -Eq "Type:.*DYN" output/bt-elf.txt
 for sym in mu_bt_native_link_identity mu_congo_direct_begin mu_congo_native_wire_adopt au98_drive_stock_native_wire mu_congo_native_inbound_attach mu_bt_native_attach_wire ir5_set_wire mu_notify_worker_stage au98_prepared_socket_alive mu_direct_bt_poll mu_wcp_start_begin_private mu_stock_iap2_open mu_stock_iap2_request_snapshot mu1005_rf_client_open mu1005_cmgr_remote mu_notify_handoff_ready mu_stock_reconnect_bind mu_stock_reconnect_step mu_bt_notify_set_reconnect mu_stock_paired_snapshot mu_wcp_start_begin mu_wcp_start_poll mu_wcp_start_cancel_unpublished mu_supervised_notify_prepare mu_bt_queue_bootstrap mu_bt_notify_bind_queue_only mu_bt_notify_periodic_dispatch mu_bt_self_reader_open au57x_r92_stock_image_verified mu_bt_trace_attach mu_paired_start_tick mu_paired_start_usb_ended mu_usb_exit_arm mu_usb_exit_tick cp_wcp_bt_resume_wired au98_drive_stock_native_ack; do
-  awk -v name="$sym" '\''$7!="UND" && $8==name {found=1} END {exit !found}'\'' output/bt-elf.txt
+  awk -v name="$sym" '$7!="UND" && $8==name {found=1} END {exit !found}' output/bt-elf.txt || { echo "Missing defined Bluetooth symbol: $sym"; exit 1; }
 done
 C=arm-unknown-nto-qnx6.5.0eabi-gcc
 R=arm-unknown-nto-qnx6.5.0eabi-readelf
