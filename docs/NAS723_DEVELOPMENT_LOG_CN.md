@@ -153,3 +153,7 @@
 
 ## 22. R57 触发修复
 - 查询发现原提交的 push paths 仍指向 R56 文件，导致三个任务未触发，之前的提交不能视为已运行。已核对 R56 实际 artifact 的固件 SHA256 与 R57 固定校验一致。修正提交 7ac7c48aa1365d7cd22d8537dd19f8682fbb4c41；真实 run 46352725492 已创建，icons/drive/recovery 三项均 queued。尚无测试结果，不交付新包。
+
+## 23. R57 首次运行失败及边界修正
+- run 46352725492 三个任务均已实际运行但失败。icons 0/16；drive、recovery 均报 ValueError: missing IEND；之前排队不是最终状态。核对上游固定提交 tools/carlook/stage1b_menu_icon.py，原厂PNG条目应从 off+4 开始读取 size 字节，而R57误将4字节前缀包含在size中，导致读取末尾少4字节。此为根据源码和实际错误定位的共同候选根因，修复后尚待运行确认。
+- 提交661a199d189110e72d58621d726d91b31747a79a：统一按上游读取跨度修正三个任务，附加下一条目边界保护，保留PNG CRC、等长与非目标字节检查；drive逐资源报告异常并提前保存诊断。最新运行状态 [{"id":46353296684,"status":"queued","conclusion":null,"url":"https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46353296684"},{"id":46352725492,"status":"completed","conclusion":"failure","url":"https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46352725492"}]。没有修改实际车机，没有新安装包。
