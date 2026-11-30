@@ -10,7 +10,7 @@ static int snap(void*v,uint32_t*g){*g=((F*)v)->gen;return 1;}
 static unsigned take(void*v){(void)v;return 0;}
 static int owner(void*v,uint32_t g){return ((F*)v)->gen==g;}
 static int idle(void*v){return ((F*)v)->wired;}
-static int link(void*v,uint32_t g){(void)v;(void)g;return 0;}
+static int link_ready(void*v,uint32_t g){(void)v;(void)g;return 0;}
 static int open_it(void*v,uint32_t g){assert(owner(v,g));((F*)v)->opens++;return 1;}
 static int released(void*v,uint32_t g){(void)v;(void)g;return 1;}
 static int usb(void*v,pid_t p,uint64_t c,uint32_t g){(void)p;return c==1&&owner(v,g);}
@@ -21,7 +21,7 @@ static int verify(void*v,uint64_t c,uint32_t g){
 }
 int main(void){
  F f={.gen=7};MuPairedStart s;MuUsbExitWatch w={0};
- struct cp_wcp_bt_ops o={&f,owner,owner,idle,link,owner,open_it,released};
+ struct cp_wcp_bt_ops o={&f,owner,owner,idle,link_ready,owner,open_it,released};
  assert(mu_paired_start_init(&s,&o,snap,take,released)==CP_WCP_OK);
  int fd[2];assert(pipe(fd)==0);pid_t p=fork();assert(p>=0);
  if(!p){char b;close(fd[1]);(void)read(fd[0],&b,1);_exit(0);}
