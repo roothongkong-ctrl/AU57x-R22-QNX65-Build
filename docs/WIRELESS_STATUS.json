@@ -58,8 +58,8 @@
   ],
   "first_connection": "manual",
   "history_preserved": true,
-  "latest_review": "R491 software handoff work in parallel with R490 exact firmware audit; native pairing support not yet established",
-  "next_action": "Review actual R490 USB-assisted pairing findings before deciding whether the original USB pairing handoff can be reused; no copying old session credentials or claiming wireless authentication.",
+  "latest_review": "R490 exact evidence reviewed; R491 all 7 pass; R492 fixes identity race. Original config one-field delta already verified R105.109/119; do not repeat.",
+  "next_action": "Read actual R492 results. No native USB-assisted wireless pairing/save provider proven; generic enableIap setting not proof of CarPlay. Need supported native pairing interface or real runtime evidence; no installation-ready package.",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
     "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
@@ -524,14 +524,25 @@
       ]
     },
     "r490": {
-      "status": "FOUR_LANE_AUDIT_RUNNING",
+      "status": "STATIC_COMPLETE_NO_NATIVE_USB_PAIRING_PROOF",
       "scope": "New specific USB-assisted first wireless pairing audit of exact retained OEM archive: pinned USB iAP2 driver, stock AirPlay receiver, SI/DIO controller, actual extracted configuration and transport inventory. Four independent local parallel lanes, one shared archive download/extraction. No raw OEM bytes or pairing records exported; static leads do not establish native wireless support.",
       "run": 46491162084,
-      "job": 142103813937
+      "job": 142103813937,
+      "artifact": 15413021093,
+      "findings": {
+        "usb_driver": "5702/5703 and direct wifi_acc_config_info call present; no 4300/4301 candidate in selected functions",
+        "config": "exact production connectivity.json enableIap=false; original hash confirmed, same as prior R105.109; only USB device/host transports in scanned app70/stage2",
+        "receiver_and_integrator": "no selected pairing markers or named call chain; absence is not proof unsupported"
+      }
     },
     "r491": {
+      "status": "ALL_7_JOBS_PASS",
+      "scope": "new optional USB-assisted first-pairing coordinator reuses existing paired start and fresh native wireless authentication; requires genuine original consent/persist and teardown callbacks. Six independent host scenarios plus ARM link; no device writes or credential copies. No claim that MU1005 supplies callbacks.",
+      "run": 46491778612
+    },
+    "r492": {
       "status": "SUBMITTED",
-      "scope": "new optional USB-assisted first-pairing coordinator reuses existing paired start and fresh native wireless authentication; requires genuine original consent/persist and teardown callbacks. Six independent host scenarios plus ARM link; no device writes or credential copies. No claim that MU1005 supplies callbacks."
+      "scope": "bind original USB pairing handoff to same expected ACL generation across wired-idle and original teardown callbacks; adds real callback race host fixture; preserve legacy API"
     }
   },
   "development_substeps": {

@@ -30,7 +30,8 @@ int mu_usb_pair_finish(MuUsbPairHandoff*h,MuPairedStart*s,uint64_t now,
  if(!same(s,h->generation)||saved(s->ctx,h->cycle,h->generation)!=1||
     !same(s,h->generation)){retire(h);return CP_WCP_DENIED;}
  if(s->bt.ops.wired_idle_verified(s->ctx)!=1)return CP_WCP_WAIT;
- int rc=mu_paired_start_usb_ended(s,h->cycle,now,ended);
+ int rc=mu_paired_start_usb_ended_for_generation(s,h->cycle,now,h->generation,ended);
+ if(rc==CP_WCP_DENIED&&!same(s,h->generation)){retire(h);return rc;}
  if(rc==CP_WCP_OK||rc==CP_WCP_STALE)retire(h);
  return rc;
 }

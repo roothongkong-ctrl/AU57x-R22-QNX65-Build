@@ -24,4 +24,8 @@ int mu_paired_start_tick(MuPairedStart*,uint64_t);
  * cycle is an actual owner event identity. No fabricated ACL generation. */
 int mu_paired_start_usb_ended(MuPairedStart*,uint64_t,uint64_t,
  int(*verify)(void*,uint64_t,uint32_t));
+/* Optional strict identity constraint for USB-assisted pairing. A nonzero
+ * expected generation must match both snapshots; zero retains legacy behavior. */
+int mu_paired_start_usb_ended_for_generation(MuPairedStart*,uint64_t,uint64_t,uint32_t,
+ int(*)(void*,uint64_t,uint32_t));
 #endif

@@ -1,0 +1,2 @@
+# R492 原厂有线配对交接身份保护
+R490 run 46491162084 静态检查成功，artifact 15413021093 已实际读取：原厂 iAP2 driver 0x5702/5703 和 Wi-Fi 配置调用存在，选定函数没有4300/4301；接收器和SI/DIO无相关选定命名线索；实际EFS connectivity.json enableIap=false，只有USB device/host transport。不能证明原厂USB辅助无线配对或配对保存支持。R105.109/119已完成相同配置单字段差异及恢复，不重复。R491 run 46491778612 7/7通过。本轮修复wired_idle回调期间更换手机导致新一代ACL可能进入原USB交接的问题，新增同代约束API及回调换手机用例，旧API保留；复验受影响模块，不复制认证，不修改车机，不安装。仍缺实际原厂配对保存/启动provider。
