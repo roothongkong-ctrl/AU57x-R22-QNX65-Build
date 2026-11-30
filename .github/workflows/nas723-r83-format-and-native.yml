@@ -1,0 +1,130 @@
+name: NAS 3.723 R83 native format and checksum tool review (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/nas723-r83-format-and-native.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        image: [app70, stage2]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 86baa108ec490e0863f49bf15eb7a8b95cbb311d
+          sparse-checkout: tools
+          persist-credentials: false
+      - name: Reuse retained firmware artifact
+        run: |
+          mkdir -p firmware report
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          test -s firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          7z t firmware/*.7z > /dev/null
+      - name: Prepare previously used read-only extraction tools
+        run: |
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv /tmp/extract-venv
+          /tmp/extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+          git clone --depth 1 https://github.com/tfourj/MIB2-Patcher.git jxe-tools
+      - name: Extract the selected stock image in runner temporary storage
+        run: |
+          set -euo pipefail
+          src=firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          if [ "$IMAGE" = app70 ]; then
+            python3 tools/mu1005_extract_app70.py "$src" "$RUNNER_TEMP/app70/app.img"
+            /tmp/extract-venv/bin/python extractor/tools/extract_firmware.py --source "$RUNNER_TEMP/app70/app.img" --output "$RUNNER_TEMP/hmi-tree" --variant 70 --qnxmount-root "$PWD/qnxmount" >/dev/null
+          else
+            /tmp/extract-venv/bin/python tools/mu1005_extract_stage2.py "$src" "$RUNNER_TEMP/hmi-tree" --toolkit extractor --qnxmount qnxmount --report "$RUNNER_TEMP/stage2-summary.json"
+          fi
+      - name: Inspect target resources and native tools without changing firmware
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import pathlib,os,json
+          root=pathlib.Path(os.environ['RUNNER_TEMP'],'hmi-tree','filesystems')
+          names={'sha256sum','sha1sum','openssl','cksum','busybox','libcrypto.so','libssl.so','j9'}
+          rows=[]
+          for p in root.rglob('*'):
+              if not p.is_file() or p.is_symlink():continue
+              if p.name in names or p.name.startswith(('libcrypto.so.','libssl.so.')):
+                  with p.open('rb') as f:h=f.read(20)
+                  rows.append(dict(path=str(p.relative_to(root)),size=p.stat().st_size,elf=h.startswith(b'\x7fELF'),elf_machine=h[18:20].hex()))
+          print('R83_NATIVE_TOOL_REVIEW',json.dumps(rows))
+          pathlib.Path('report/native-tools.json').write_text(json.dumps(rows,indent=2))
+          PY
+          if [ "$IMAGE" != app70 ]; then exit 0; fi
+          git init upstream
+          git -C upstream remote add origin https://github.com/Toprr/audi-a6-a7-c7-mib2-high-diy-info-database-carplay-cockpit-overlay-vehicle-data-3d-car-model-kzb-mods.git
+          git -C upstream fetch --depth 1 origin 9585ea88907411958a58ebb01e89b3c452abc73c
+          git -C upstream checkout --detach FETCH_HEAD
+          KZB=$(find "$RUNNER_TEMP/hmi-tree/filesystems" -name content.kzb -type f -print -quit)
+          export KZB
+          python3 upstream/tools/kzb/kzb_dir.py "$KZB" "$RUNNER_TEMP/kzb-dir.json"
+          python3 - <<'PY'
+          import pathlib,os,struct,json,hashlib,collections
+          root=pathlib.Path(os.environ['RUNNER_TEMP']);d=pathlib.Path(os.environ['KZB']).read_bytes()
+          assert hashlib.sha256(d).hexdigest()=='c5206df5814e48e5f521203ac18cc72ed136afaa06f7fef8f285e64a42a2111e'
+          directory=json.loads((root/'kzb-dir.json').read_text());es=directory['files'];ix={i+1:e for i,e in enumerate(es)}
+          ordered=sorted(es,key=lambda e:e['off']);bounds={a['off']:b['off'] for a,b in zip(ordered,ordered[1:])};bounds[ordered[-1]['off']]=len(d)
+          def payload(e):
+              o=e['off'];n=struct.unpack_from('<I',d,o)[0];end=o+4+n+e['size'];assert n<=65536 and end<=bounds[o]
+              return d[o+4+n:end]
+          hdr=[]
+          for off in range(0,60,4):
+              be=struct.unpack_from('>I',d,off)[0];le=struct.unpack_from('<I',d,off)[0]
+              candidates={len(d):'total_file_bytes',len(d)-ordered[0]['off']:'data_bytes',directory['dir_end']:'directory_end',ordered[0]['off']:'data_start',len(es):'file_count',len(directory['folders']):'folder_count'}
+              hdr.append(dict(offset=off,big=be,little=le,big_match=candidates.get(be),little_match=candidates.get(le)))
+          print('R83_KZB_HEADER',json.dumps(hdr))
+          texture_map=collections.defaultdict(list)
+          for k,e in ix.items():
+              if e['type']!=2020:continue
+              p=payload(e)
+              if len(p)<24:continue
+              index=struct.unpack_from('<I',p,20)[0]
+              if index in ix and ix[index]['type']==10:texture_map[index].append(dict(index=k,path=e['path'],payload_hex=p.hex(),words=list(struct.unpack('<'+'I'*(len(p)//4),p[:len(p)//4*4]))))
+          rows=[]
+          for k,e in ix.items():
+              name=pathlib.Path(e['path']).name
+              if e['type']!=10 or not(name.startswith(('d4_wizard_maingroups_','smartphoneInterface','Assistence_Call','MWOnline')) or name=='MIB1_WizardRing.png'):continue
+              p=payload(e)
+              if not p.startswith(b'\x89PNG\r\n\x1a\n'):continue
+              rows.append(dict(index=k,path=e['path'],entry=e['entry'],size=e['size'],flags=e['flags'],png_type=p[25],dimensions=list(struct.unpack_from('>II',p,16)),textures=texture_map[k]))
+          for x in rows:print('R83_TEXTURE_ROUTE',json.dumps(x))
+          pairs=[]
+          for stem in ('media','nav'):
+              a=next(x for x in rows if x['path'].endswith('d4_wizard_maingroups_'+stem+'_enabled.png'))
+              b=next(x for x in rows if x['path'].endswith('d4_wizard_maingroups_'+stem+'_highlighted.png'))
+              diff=[]
+              for ta in a['textures']:
+                  for tb in b['textures']:
+                      if len(ta['words'])==len(tb['words']):
+                          diff.append(dict(enabled=ta['path'],highlighted=tb['path'],differences=[dict(offset=i*4,enabled=u,highlighted=v) for i,(u,v) in enumerate(zip(ta['words'],tb['words'])) if u!=v]))
+              pairs.append(dict(stem=stem,enabled_png_type=a['png_type'],highlighted_png_type=b['png_type'],texture_diffs=diff))
+          print('R83_TEXTURE_PAIRS',json.dumps(pairs))
+          pathlib.Path('report/format.json').write_text(json.dumps(dict(header=hdr,images=rows,pairs=pairs,scope='Read-only. No renderer proof. Do not guess header fields or modify shared texture flags.'),indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nas723-r83-format-native-${{ matrix.image }}
+          path: report/
+          retention-days: 14
+          if-no-files-found: error
