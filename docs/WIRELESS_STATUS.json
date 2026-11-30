@@ -58,8 +58,8 @@
   ],
   "first_connection": "manual",
   "history_preserved": true,
-  "latest_review": "R471 actual upstream candidate lifecycle fixes and exact OEM ACP staging; not install",
-  "next_action": "Check the three new jobs; do not claim hardware authentication or capability compatibility. If ACP unavailable or physical hardware prevents further init, stop repeating guest runs.",
+  "latest_review": "R471 corrected transport host passes; R472 target ARM validation while ACP lane continues",
+  "next_action": "Read actual ACP lane outcome; no more isolated transport tests if R472 passes. Use actual OEM interface binding only; do not request user files.",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
     "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
@@ -101,11 +101,18 @@
         "reinit_leaks_fd": true
       },
       "r471": {
+        "status": "HOST_BOTH_PASS_ACP_RUNNING",
+        "host_run": 46475374414,
+        "host_jobs": [
+          142047977956,
+          142047978467
+        ],
+        "acp_run": 46475374480,
+        "scope": "two corrected host tests passed, actual OEM owner and capability semantics remain unbound"
+      },
+      "r472": {
         "status": "SUBMITTED",
-        "lanes": [
-          "exact original ACP dynamic module staging and named error classification",
-          "serialized transport close and capability error behavior, independent real PTY I/O"
-        ]
+        "scope": "fixed candidate actual QNX ARM dlopen and file-fixture I/O and cleanup, no original owner or RF"
       }
     }
   },

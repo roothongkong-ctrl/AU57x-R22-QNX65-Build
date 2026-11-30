@@ -1,0 +1,55 @@
+name: R472 fixed candidate transport QNX ARM lifecycle (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105472-fixed-qnx.yml','lab/mu1005_harman_qnx/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fixed-qnx:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - name: Build corrected candidate against exact QNX ARM ABI
+        run: |
+          set -euxo pipefail
+          mkdir stage evidence
+          git init harman
+          git -C harman fetch --depth 1 https://github.com/harman-f/mhi2_altscreen_carplay.git e3161d169ee4354852958d6277d592f4957945eb
+          git -C harman checkout --detach FETCH_HEAD
+          test "$(git -C harman rev-parse HEAD)" = e3161d169ee4354852958d6277d592f4957945eb
+          p=harman/docs/research/mhi2-native-wireless-2026-10/prototype/probe/transport-btstream
+          python3 lab/mu1005_harman_fix/patch.py "$p/ipod_transport_btstream.c" stage/fixed.c
+          docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 bash -ec '
+            p=harman/docs/research/mhi2-native-wireless-2026-10/prototype/probe/transport-btstream
+            cc=arm-unknown-nto-qnx6.5.0eabi-gcc
+            "$cc" -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -fPIC -shared -Wl,--no-undefined -I"$p" stage/fixed.c -lc -o stage/fixed.so
+            "$cc" -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -I"$p" lab/mu1005_harman_qnx/witness.c -lc -o stage/r472-witness
+          '
+          readelf -h -Ws -d stage/fixed.so > evidence/elf.txt
+          grep -E 'Machine:.*ARM' evidence/elf.txt
+          sha256sum stage/fixed.so stage/r472-witness > evidence/build.sha256
+      - name: Run corrected candidate in isolated QNX ARM guest
+        run: |
+          set -euxo pipefail
+          git init toolchain
+          git -C toolchain fetch --depth 1 https://github.com/luka-dev/qnx65-armv7-toolchain.git baa45224f18ae6b13c2e9c77c6663bb8181eb6a1
+          git -C toolchain checkout --detach FETCH_HEAD
+          test "$(git -C toolchain rev-parse HEAD)" = baa45224f18ae6b13c2e9c77c6663bb8181eb6a1
+          command -v qemu-system-arm || { sudo apt-get update -qq; sudo apt-get install -y -qq qemu-system-arm; }
+          python3 lab/mu1005_harman_qnx/prepare.py toolchain/tests/qemu-run.sh
+          sh -n toolchain/tests/qemu-run.sh
+          export QNX_FIXED_MODULE="$PWD/stage/fixed.so"
+          QEMU_KEEP_LOG="$PWD/evidence/serial.log" QEMU_TIMEOUT=90 QEMU_RUN_SECS=45 sh toolchain/tests/qemu-run.sh "$PWD/stage/r472-witness" 8.5 2>&1 | tee evidence/runtime.log
+          grep -Fx R472_QNX_ARM_FIXED_MODULE_PASS_FILE_FIXTURE_ONLY evidence/runtime.log
+          grep -E 'Process [0-9]+ \(r472-witness\) exited status=0' evidence/serial.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R472-QNX-FIXED-LIFECYCLE-NO-INSTALL
+          path: evidence/
