@@ -1,8 +1,5 @@
 name: R451 Ghidra original Bluetooth interoperability decompilation
 on:
-  push:
-    branches: [mu1005-si-cprx-real-review]
-    paths: ['.github/workflows/r105451-ghidra-bt.yml','lab/mu1005_decompile_r451/**']
   workflow_dispatch:
 permissions:
   contents: read
