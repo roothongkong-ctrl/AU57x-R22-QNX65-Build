@@ -2,10 +2,13 @@
 
 更新：2026-11-30 16:09（用户当地时间）
 研发分支：`mu1005-si-cprx-real-review`
-最新交接：**R447（QNX ARM 认证控制模块链接）**
+最新交接：**R448（临时 RAM 路径启动及退出）**
 状态：**研发中 / NO INSTALL / 无线首连未验收**
 
-## 新对话先读：R447 接续卡（覆盖下方历史任务及旧进度）
+## 新对话先读：R448 接续卡（覆盖下方历史任务及旧进度）
+
+- 用户希望像壁纸项目一样最小试运行，自己停车实测；不要求云端真实手机成功。R448 新路径区别于R442/443：上游原 launcher 实际字符串固定 /mnt/app/carplaymaps 两库和 /dev/shmem/wcp_receiver；libv75-transport 涉及USB优先探测，因此不直接用到车辆。保留相同原始receiver及maps SHA，QNX guest只复制到专用 /ramdisk/r448-test，独立配对目录/端口15000、原版maps LD_PRELOAD、不加载 transport shim、不启动视频、不接蓝牙；8秒后仅SIGTERM并回收本次直接子进程。验证实际RAM路径、配对文件、AirPlay启动、退出，禁止在车上执行此probe。若成功可作为最小临时receiver路径证据，不代表MFi、原厂蓝牙或车辆接通，不发布车辆安装包。R448 CI待结果；固定6项不减，前两项原厂owner仍阻塞。此专项只为避免持久目录写入，不重复原版固定路径启动试验，不修改已有原始二进制。
+
 - CatPlay 新来源实查：catplay-labs/catplay tree 318bc03ca0b50ec3fd823e6b271fe816abe9e4b2。README列成熟外置转换器与 Audi/Porsche HARMAN MHI2 QNX 车机作为有线对端，不代表原车QNX native运行。bluetooth/catplay_iap2_bt/src/lib.rs 真实依赖 BluezManager、HciSocket、tokio；bluetooth/catplay_bt/src/iap2.rs 使用 org.bluez.Profile1 D-Bus；不是MU1005原厂BlueSDK owner。core/catplay_csm/src/msg/iap2.rs 4301定义与既有端口/身份/公钥/版本参数相符；5703定义字段1/2/3/4，不声明可选BSSID 0，security enum仅0/1/2；catplay_carplay_rx_gadget/src/iap2_session.rs 实际WPA2/3 transition用2。4301的security enum定义与既有DiPlay有差异（0/1/2标reserved），未取得实际CatPlay发送4301路径及本车实测，不据此盲改旧协议。已存在R44/R447同功能代码，直接移植Rust/BlueZ不解决原厂入口；不重写协议、不再添加外围fixture。其他新候选 chefranov/mhi2-au37x-carplay 为有线/外置适配器仪表方案；tehfalcon-vw/mhi2-nar-carplay-maps AU57x K3341为开发移植未实车验证；无可直接替代MU1005蓝牙库。omonob wcp_chansync.sh 提供真实运行信道读取思路，原版还改配置文件；不引入非必要写操作。当前无新的可靠原厂入口或可运行安装包。本轮源码核对与记录，无新增运行代码或CI，不能声称六项减少。下一步真实条件是上游MU1005组件或可控同型号台架运行访问，不再用相同搜索/模拟假装进展。
 
 - 新上游实查（2026-11-30）：tomasz-twardzicki/MHI2-Carplay-Maps 11月24日 MU1367-v1.6.7-e，tree 6a4e60a2a7d62d1a4720cd7c81f956f54bc0b532，恢复 v1.6.5-e-test2 runtime，v1.6.6-e 因卡死等问题撤回。实际源码 v165-test2/src/runtime/btstack_wrap.sh 仍使用 /mnt/ota/libbtwcp.so，libcpmap-bt-session.so 仅额外guard；v165-test2/src/native/bt_session_guard.c 明确固定 donor 调用位置、GOT槽与 MU1367 libc 布局，非可移植原厂蓝牙实现。未找到 libbtwcp 源码或 MU1005 适配；不移植这个guard、不改校验、不动仪表。记录最新有实车参考但不同版本不兼容；不重复检查该tag。此次没有新增代码或CI，未解决第1/2项；真正需要上游MU1005适配或实际同型号台架。USB转换器可作为独立方案，不冒充纯软件完成。
