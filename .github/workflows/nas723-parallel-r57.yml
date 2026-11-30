@@ -80,6 +80,13 @@ jobs:
           assert directory['dir_end']<=ordered[0]['off']
           assert hashlib.sha256(original).hexdigest()=='c5206df5814e48e5f521203ac18cc72ed136afaa06f7fef8f285e64a42a2111e'
           task=os.environ['TASK']
+          next_offset={a['off']:b['off'] for a,b in zip(ordered,ordered[1:])}
+          next_offset[ordered[-1]['off']]=len(original)
+          def entry_bytes(e):
+              # Upstream stage1b: resource size excludes the four-byte prefix.
+              off=e['off']; end=off+4+e['size']
+              assert end<=next_offset[off], (e['path'],end,next_offset[off])
+              return original[off:end]
           sig=b'\x89PNG\r\n\x1a\n'
           def png_end(b):
               assert b[:8]==sig
@@ -97,12 +104,13 @@ jobs:
           def chunk(kind,payload):
               return struct.pack('>I',len(payload))+kind+payload+struct.pack('>I',zlib.crc32(kind+payload)&0xffffffff)
           def image_info(e):
-              raw=original[e['off']:e['off']+e['size']]
+              raw=entry_bytes(e)
               if raw[4:12]!=sig:return None
               end=png_end(raw[4:])
               im=Image.open(io.BytesIO(raw[4:4+end]));im.load()
               return {'path':e['path'],'offset':e['off'],'size':e['size'],'png_bytes':end,'trailing_bytes':len(raw)-4-end,'tail_hex':raw[4+end:4+end+32].hex(),'dimensions':im.size,'mode':im.mode}
           report={'task':task,'source_sha256':hashlib.sha256(original).hexdigest(),'entry_count':len(entries)}
+          pathlib.Path('report/result.json').write_text(json.dumps(report,indent=2))
           if task=='icons':
               designs={
               'car':'<path d="M8 22l5-10h22l5 10v13H8z M8 22h32 M12 28h6m12 0h6 M11 35v5m26-5v5"/>',
@@ -123,7 +131,7 @@ jobs:
                   try:
                       matches=[e for e in entries if '/WizardIcons/Main Wizard/2D/' in e['path'] and '/thumbnails/' not in e['path'] and e['path'].rsplit('/',1)[-1]==name]
                       assert len(matches)==1,(name,len(matches))
-                      e=matches[0];off=e['off'];raw=original[off:off+e['size']]
+                      e=matches[0];off=e['off'];raw=entry_bytes(e)
                       assert raw[:4]==b'\0'*4
                       end=png_end(raw[4:]);old=raw[4:4+end];tail=raw[4+end:]
                       assert old[24:26]==b'\x08\x06'
@@ -156,7 +164,13 @@ jobs:
               assert not failures
           elif task=='drive':
               target=[e for e in entries if re.search(r'charisma|drive.?select|car.?menu|background',e['path'],re.I) and '/thumbnails/' not in e['path']]
-              report['images']=[x for e in target if e['path'].lower().endswith('.png') for x in [image_info(e)] if x]
+              report['images']=[]; report['image_errors']=[]
+              for e in target:
+                  if not e['path'].lower().endswith('.png'): continue
+                  try:
+                      x=image_info(e)
+                      if x: report['images'].append(x)
+                  except Exception as ex: report['image_errors'].append({'path':e['path'],'error':repr(ex)})
               report['scene_material_texture_candidates']=[{k:e[k] for k in ('path','off','size','type')} for e in target if e['path'].startswith(('/Scenes/','/Materials/','/Textures/'))]
               print('R57_DRIVE_CANDIDATES',len(report['images']),len(report['scene_material_texture_candidates']))
               # Candidate discovery only: do not replace selector, warning or vehicle model assets.
@@ -164,7 +178,7 @@ jobs:
               # Validate byte-exact round-trip on a disposable in-memory copy only.
               # This is not a QNX transaction or a proposed vehicle install.
               target=next(e for e in entries if e['path'].endswith('/d4_wizard_maingroups_car_enabled.png') and '/thumbnails/' not in e['path'])
-              raw=original[target['off']:target['off']+target['size']]
+              raw=entry_bytes(target)
               end=png_end(raw[4:]);off=target['off']+4
               old=bytes(raw[4:4+end]);candidate=bytearray(original)
               # No invalid PNG written: simulate replacing a verified equal-sized entry with itself.
