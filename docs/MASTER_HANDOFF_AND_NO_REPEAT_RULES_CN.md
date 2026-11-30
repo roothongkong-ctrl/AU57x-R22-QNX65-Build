@@ -2,10 +2,13 @@
 
 更新：2026-11-30 16:09（用户当地时间）
 研发分支：`mu1005-si-cprx-real-review`
-最新交接：**R442（复用真实RAM文件系统及原厂内核）**
+最新交接：**R443（独立可写配对目录，待CI）**
 状态：**研发中 / NO INSTALL / 无线首连未验收**
 
-## 新对话先读：R442 接续卡（覆盖下方历史任务及旧进度）
+## 新对话先读：R443 接续卡（覆盖下方历史任务及旧进度）
+
+- R443 用户要求继续。复用 R442 原版四组件、精确OEM kernel/libc、已通过的 flash RAM 文件系统及启动链，仅将 WCP_DATA 从不支持子目录的 /dev/shmem 改为新建 /ramdisk/r443-data（0700），先实际写/删探针，再调用原作者启动器。按作者 wcp_ctl.sh 中 WCP_DATA/pk.txt 契约检查原版自动生成的文件为非空常规文件，仅记录存在性，不读取或上传配对身份/密钥。工作流要求 PAIR_DIR_WRITABLE、PAIR_PUBLIC_KEY_FILE_CREATED、原版仍运行且无 kWriteErr / 配对创建失败；禁止把启动或公钥文件等同于手机认证。没有改变 donor、原厂固件、授权或硬件，不引入伪造认证。CI尚未出结果；若仍失败读取实际日志，不循环重复已通过启动测试。蓝牙适配仍为独立真实阻塞，未生成实车包。
+
 - R442 run46412709466/job141827433141 SUCCESS，已核对实际日志：RAMDISK_WRITABLE、ORIGINAL_LAUNCHER_EXEC、原版 wcp_receiver 0.4.0-touch srcvers320.17、AirPlay servers started、TCP5000 listening、Bonjour注册、等待 pair-setup/pair-verify、ORIGINAL_LAUNCHER_ALIVE NO_PHONE_NO_MFI；本次8秒观察未见SIGSEGV。实际另有配对身份读取/创建 err=-6747 kWriteErr、加入多播组 errno249，guest WCP_DATA=/dev/shmem（不支持子目录，可能导致身份写入错误，具体未证），无实体网卡/芯片/手机。runner rc1 是外层退出状态行缺失，非原版接收器退出1。原版接收器启动/监听已证，不再重复此测试；不要把监听当作认证或实际会话成功。下一项优先使用真实可写专用数据目录的兼容性及本车蓝牙接入，避免测试身份写入持久原厂目录，不改原厂，不动仪表投屏；此轮只核对日志与同步记录，无运行代码修改，无新CI，无实车包。
 
 
