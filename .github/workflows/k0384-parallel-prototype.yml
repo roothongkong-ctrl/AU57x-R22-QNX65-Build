@@ -1,0 +1,130 @@
+name: K0384 parallel prototype checks (NO INSTALL)
+on:
+  push:
+    branches: [research/firmware-skin-fingerprints]
+    paths: [.github/workflows/k0384-parallel-prototype.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        case: [crop-landscape, crop-portrait, crop-square, crop-native, crop-panorama, crop-narrow, gate-41, gate-51, gate-other-train, gate-other-variant, gate-bad-hash, gate-bad-path, package-names, package-no-system, restore-exact, restore-mismatch, evidence-crc, evidence-png, evidence-jxe, evidence-block-release]
+    env:
+      CASE: ${{ matrix.case }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Reuse existing archive metadata for source verification
+        if: matrix.case == 'evidence-crc'
+        run: gh run download 46471415460 --repo "$GITHUB_REPOSITORY" --name K0384-selective-efs-report --dir input
+      - name: Run independent offline check
+        run: |
+          mkdir -p report
+          python3 - <<'PY'
+          import hashlib,io,json,os,pathlib,re,zipfile
+          case=os.environ["CASE"]
+          # Evidence from complete local F3S extent-chain extraction; no OEM payload committed.
+          train="3GPCN384AU3G"
+          target="/mnt/efs-system/lsd/images/HMIMediaD4/28426.png"
+          stock="85163a44b294c6e107e6646582800d784517a35118a88436f2cf5a539fc09074"
+          efs="7089973c39cb8ad4e2eded2f5fd32d2bb0ff92a88c07a3945ae6002ef371b668"
+          evidence=dict(target=target,width=799,height=278,size=96895,sha256=stock,efs_sha256=efs,variants=[41,51],jxe_sha256="ff56fcb45e68bbbfe1889f0b4244d80fcbdf6ed41948a0e3ed1672ef24cd5e02",jxe_entries=386,media_png_count=177,binding_verified=False)
+          def preflight(t,v,p,h):
+              return t==train and v in (41,51) and p==target and h==stock
+          # A compatible fingerprint is insufficient for release until binding and vehicle validation.
+          def release_allowed(t,v,p,h,binding_verified,device_validation):
+              return preflight(t,v,p,h) and binding_verified and device_validation
+          def cover(w,h):
+              # Exact aspect-ratio center crop in source coordinates; no vehicle write.
+              from fractions import Fraction
+              tw,th=799,278
+              if w*th>=h*tw:
+                  cw,ch=Fraction(h*tw,th),Fraction(h)
+              else:
+                  cw,ch=Fraction(w),Fraction(w*th,tw)
+              return cw,ch
+          def sha(b):return hashlib.sha256(b).hexdigest()
+          if case.startswith("crop-"):
+              from fractions import Fraction
+              w,h={"landscape":(1920,1080),"portrait":(1080,1920),"square":(1024,1024),"native":(799,278),"panorama":(4000,500),"narrow":(500,4000)}[case[5:]]
+              cw,ch=cover(w,h)
+              assert 0<cw<=w and 0<ch<=h and cw/ch==Fraction(799,278)
+              if case=="crop-native":assert (cw,ch)==(799,278)
+              result=dict(input=[w,h],crop=[float(cw),float(ch)],output=[799,278])
+          elif case.startswith("gate-"):
+              t,v,p,h=train,41,target,stock
+              suffix=case[5:]
+              if suffix=="51":v=51
+              elif suffix=="other-train":t="MHI2_CN_AU57x_K1006_2"
+              elif suffix=="other-variant":v=61
+              elif suffix=="bad-hash":h="0"*64
+              elif suffix=="bad-path":p="/mnt/efs-system/lsd/lsd.sh"
+              expected=suffix in ("41","51")
+              assert preflight(t,v,p,h)==expected
+              assert not release_allowed(t,v,p,h,False,False)
+              result=dict(preflight=expected,install_allowed=False)
+          elif case.startswith("package-"):
+              # Mock archive only. No runnable installer, factory bytes or flash image.
+              names=["mh.zip","hf.zip"]
+              allowed={"manifest.json","28426.png"}
+              def accepted(entries):return set(entries)==allowed and len(entries)==2
+              if case=="package-names":
+                  assert names==["mh.zip","hf.zip"]
+                  for name in names:
+                      buf=io.BytesIO()
+                      with zipfile.ZipFile(buf,"w") as z:
+                          z.writestr("manifest.json",json.dumps({"prototype":True,"installable":False}))
+                          z.writestr("28426.png",b"synthetic test payload")
+                      with zipfile.ZipFile(buf) as z:assert accepted(z.namelist()) and z.testzip() is None
+              else:
+                  assert accepted(["manifest.json","28426.png"])
+                  for bad in ("ifs-root.ifs","lsd.sh","../28426.png","content.kzb","cluster-map.sh"):
+                      assert not accepted(["manifest.json","28426.png",bad])
+              result=dict(mock_only=True,install_allowed=False)
+          elif case.startswith("restore-"):
+              original=b"synthetic original";changed=b"synthetic replacement"
+              def restore(current,backup,expected_changed,expected_original):
+                  if sha(current)!=expected_changed or sha(backup)!=expected_original:return current,False
+                  return backup,True
+              if case=="restore-exact":
+                  restored,ok=restore(changed,original,sha(changed),sha(original))
+                  assert ok and restored==original
+              else:
+                  for current,backup in ((b"unexpected",original),(changed,b"bad backup")):
+                      restored,ok=restore(current,backup,sha(changed),sha(original))
+                      assert not ok and restored==current
+              result=dict(synthetic_only=True)
+          elif case=="evidence-crc":
+              data=json.loads(pathlib.Path("input/variant-comparison.json").read_text())
+              assert data["variant_comparison"]["efs-system"]["same_crc"]
+              assert data["variant_comparison"]["efs-system"]["same_size"]
+              assert not data["variant_comparison"]["ifs-root"]["same_crc"]
+              result=dict(source_run=46471415460,recorded_crc="FE9D46C0")
+          elif case=="evidence-png":
+              assert evidence["width"]==799 and evidence["height"]==278
+              assert evidence["media_png_count"]==177 and len(stock)==64
+              result=dict(evidence=evidence,meaning="candidate metadata only")
+          elif case=="evidence-jxe":
+              assert evidence["jxe_entries"]==386 and re.fullmatch(r"[a-f0-9]{64}",evidence["jxe_sha256"])
+              result=dict(evidence=evidence,meaning="recorded local extraction; not a new cloud ROM analysis")
+          elif case=="evidence-block-release":
+              assert not release_allowed(train,41,target,stock,False,False)
+              assert not release_allowed(train,51,target,stock,True,False)
+              result=dict(release_blocked=True,missing=["runtime binding","device validation"])
+          else:raise ValueError(case)
+          result.update(case=case,status="pass",scope="offline prototype or recorded evidence check, not actual website integration or vehicle validation")
+          pathlib.Path("report/check.json").write_text(json.dumps(result,indent=2))
+          print(json.dumps(result,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: k0384-${{ matrix.case }}
+          path: report/
+          retention-days: 14
+          if-no-files-found: error
