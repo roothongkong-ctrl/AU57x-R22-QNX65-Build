@@ -1,0 +1,123 @@
+name: R526 donor startup evidence and CI run tracking (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105526-donor-startup.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+jobs:
+  track-r525:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Find actual run IDs for the two focused workflows
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=https://github.com/$GITHUB_REPOSITORY/actions/runs
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context=r526/run -f "target_url=$base/$GITHUB_RUN_ID" -f "description=R526 run $GITHUB_RUN_ID"
+          old=a06b54c81986a10db23c15b848de7db4a3c9a98d
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/r105525-dependency-closure.yml/runs?head_sha=$old&per_page=5" --jq '.workflow_runs[] | {id,status,conclusion,html_url}' > r525-runs.json
+          cat r525-runs.json
+          test -s r525-runs.json
+          id=$(jq -rs '.[0].id' r525-runs.json)
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$old" -f state=pending -f context=r525/run-location -f "target_url=$base/$id" -f "description=Run $id; see workflow for result"
+          echo "R525_RUN_ID=$id" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R526-run-index
+          path: r525-runs.json
+  donor-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: R521-upstream-core-manifest
+          run-id: 46527980706
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Read verified release archive without executing or installing
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'c6ecbced13706eef1826e85f02523167e6adc44e88a9ebb72d69cfca4b31408a  baseline/CORE.json' | sha256sum -c -
+          curl --fail --location --retry 2 --max-time 120 'https://github.com/tomasz-twardzicki/MHI2-Carplay-Maps/releases/download/MU1367-v1.6.1/CarPlay_Maps_VC_MU1367_791_v1.6.1.zip' -o "$RUNNER_TEMP/donor.zip"
+          echo "38279833ed495a057f4a513d568c5cf94a9f8d335a38773ebb580d09dcee47c1  $RUNNER_TEMP/donor.zip" | sha256sum -c -
+          mkdir -p evidence
+          python3 - <<'PY'
+          import concurrent.futures,hashlib,json,os,re,subprocess,tempfile,zipfile
+          from pathlib import Path
+          import sys
+          sys.path.insert(0,"lab/mu1005_tomasz_core")
+          from stage import elf_meta,CORE,PREFIX
+          baseline=json.loads(Path("baseline/CORE.json").read_text())
+          tokens=["v75gen","libbtwcp.so","libv75-transport.so","wcp_receiver","wireless-receiver-exec","LD_PRELOAD"]
+          archive=Path(os.environ["RUNNER_TEMP"])/"donor.zip"
+          with zipfile.ZipFile(archive) as z:
+              entries=z.infolist()
+              assert len(entries)==len({x.filename for x in entries})
+              core_paths={PREFIX+"payload/"+n for n in CORE}
+              def scan(e):
+                  if e.is_dir() or e.file_size>32*1024*1024:return None
+                  name=e.filename
+                  # Scan only native payloads and text launch/config records; no JARs or execution.
+                  if not name.startswith(PREFIX):return None
+                  data=z.read(e)
+                  if data[:6]==b"\x7fELF\x01\x01":
+                      if data[18:20]!=b"\x28\x00":return None
+                      with tempfile.TemporaryDirectory() as t:
+                          p=Path(t)/"elf";p.write_bytes(data)
+                          needed,soname,exports,imports=elf_meta(p)
+                      return {"path":name,"kind":"elf","needed":needed,"soname":soname,
+                              "sha256":hashlib.sha256(data).hexdigest(),"v75gen_export":"v75gen" in exports,
+                              "v75gen_import":"v75gen" in imports}
+                  if b"\x00" in data or len(data)>1024*1024:return None
+                  try:lines=data.decode("utf-8").splitlines()
+                  except UnicodeDecodeError:return None
+                  refs={token:[i for i,line in enumerate(lines,1) if token in line] for token in tokens}
+                  refs={k:v for k,v in refs.items() if v}
+                  if refs:return {"path":name,"kind":"text-reference","references":refs}
+              # Four files/tasks at a time; no firmware or receiver execution.
+              with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+                  results=[x for x in pool.map(scan,entries) if x]
+              cores={x["path"]:x for x in results if x["path"] in core_paths}
+              assert set(cores)==core_paths
+              for n in CORE:
+                  assert cores[PREFIX+"payload/"+n]["sha256"]==baseline["files"][n]["sha256"]
+              report={"base_run":46527980706,"workers":3,"core_pins_verified":True,
+                      "v75gen_export_providers":[x["path"] for x in results if x.get("v75gen_export")],
+                      "records":results,"runtime_verified":False,"installable":False}
+              Path("evidence/R526.json").write_text(json.dumps(report,indent=2)+"\n")
+              print("R526 core pins verified",len(cores))
+              print("R526 v75gen export providers",report["v75gen_export_providers"])
+              for x in results:
+                  if x["kind"]=="text-reference":print("REFERENCE",x["path"],",".join(x["references"]))
+              print("R526 STATIC ONLY NO INSTALL")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R526-donor-startup-evidence
+          path: evidence/
+          if-no-files-found: warn
+  finish:
+    if: always()
+    needs: [track-r525, donor-audit]
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Publish discoverable R526 run result
+        run: |
+          set -euo pipefail
+          state=failure
+          if test "${{ needs.track-r525.result }}" = success && test "${{ needs.donor-audit.result }}" = success; then state=success; fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f "state=$state" -f context=r526/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" -f "description=Static audit only; run $GITHUB_RUN_ID"
