@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           b=lab/mu1005_congo_final
-          gcc -std=c99 -Wall -Wextra -Werror -Iproject/source/legacy_mu1005/bluetooth -I"$b" "$b/test_r513_profile.c" -o /tmp/r513
+          gcc -std=c99 -Wall -Wextra -Werror -Iproject/source/legacy_mu1005/bluetooth -Iproject/source/src -Ilab/mu1005_route4_5 -Ilab/mu1005_stock_reconnect -Ilab/mu1005_paired_start -I"$b" "$b/congo_profile_entry.c" "$b/test_r513_profile.c" -o /tmp/r513
           /tmp/r513
   qnx-arm:
     runs-on: ubuntu-24.04
@@ -27,6 +27,7 @@ jobs:
           docker run --rm -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 bash -ec '
             b=lab/mu1005_congo_final
             C=arm-unknown-nto-qnx6.5.0eabi-gcc
-            "$C" -std=gnu99 -D_QNX_SOURCE -O2 -Wall -Wextra -Werror -Iproject/source/legacy_mu1005/bluetooth -I"$b" -c "$b/test_r513_profile.c" -o /tmp/r513.o
+            "$C" -std=gnu99 -D_QNX_SOURCE -O2 -Wall -Wextra -Werror -Iproject/source/legacy_mu1005/bluetooth -Iproject/source/src -Ilab/mu1005_route4_5 -Ilab/mu1005_stock_reconnect -Ilab/mu1005_paired_start -I"$b" -c "$b/congo_profile_entry.c" -o /tmp/r513.o
+            "$C" -std=gnu99 -D_QNX_SOURCE -O2 -Wall -Wextra -Werror -Iproject/source/legacy_mu1005/bluetooth -Iproject/source/src -Ilab/mu1005_route4_5 -Ilab/mu1005_stock_reconnect -Ilab/mu1005_paired_start -I"$b" -c "$b/test_r513_profile.c" -o /tmp/r513-test.o
             arm-unknown-nto-qnx6.5.0eabi-readelf -h /tmp/r513.o | grep -E "Machine:.*ARM"
           '
