@@ -1,0 +1,42 @@
+name: R105.411 isolate QNX ARM and Thumb NEON execution (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105411-neon-probe.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cpu-instruction:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [arm, thumb]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - name: Execute exact NEON instruction class in isolated SDK guest
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          set -euxo pipefail
+          mkdir evidence
+          git init toolchain
+          git -C toolchain remote add origin https://github.com/luka-dev/qnx65-armv7-toolchain
+          git -C toolchain fetch --depth 1 origin baa45224f18ae6b13c2e9c77c6663bb8181eb6a1
+          git -C toolchain checkout --detach FETCH_HEAD
+          command -v qemu-system-arm || { sudo apt-get update -qq; sudo apt-get install -y -qq qemu-system-arm; }
+          docker run --rm -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 arm-unknown-nto-qnx6.5.0eabi-gcc -std=gnu99 -D_QNX_SOURCE -O2 -m"$MODE" -march=armv7-a -mfpu=neon -mfloat-abi=softfp lab/mu1005_congo_final/neon_probe.c -o neon-probe
+          docker run --rm -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 arm-unknown-nto-qnx6.5.0eabi-objdump -d neon-probe > evidence/instructions.txt
+          cp toolchain/tests/qemu-run.sh toolchain/tests/qemu-neon.sh
+          python3 lab/mu1005_congo_final/neon_probe_guest.py toolchain/tests/qemu-neon.sh
+          QNX_CONGO_BOOT_DRIVER="$PWD/lab/mu1005_congo_final/original_daemon_boot.py" QEMU_KEEP_LOG="$PWD/evidence/qemu.log" bash toolchain/tests/qemu-neon.sh "$PWD/neon-probe" 8.5 | tee evidence/result.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R105411-${{ matrix.mode }}-NEON-NO-INSTALL
+          path: evidence/
