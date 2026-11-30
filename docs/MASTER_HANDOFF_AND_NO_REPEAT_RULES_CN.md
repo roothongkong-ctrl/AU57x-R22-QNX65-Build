@@ -2,10 +2,13 @@
 
 更新：2026-11-30 16:09（用户当地时间）
 研发分支：`mu1005-si-cprx-real-review`
-最新交接：**R441（补齐原版接收器启动链，待CI）**
+最新交接：**R442（复用真实RAM文件系统及原厂内核）**
 状态：**研发中 / NO INSTALL / 无线首连未验收**
 
-## 新对话先读：R441 接续卡（覆盖下方历史任务及旧进度）
+## 新对话先读：R442 接续卡（覆盖下方历史任务及旧进度）
+
+- R441 run46411910857/job141824712637 观察工作流SUCCESS但实际 ORIGINAL_LAUNCHER_EXIT code=11，不能当成启动成功。旧 R316/317/318 已证明此前同族 launcher exit11 为缺少可写 /ramdisk；R317 run46143270750 flash后端真实可写并通过原 launcher，receiver 随后 ip=0 SIGSEGV，block 后端失败。R441 遗漏此前已知 RAM 前置条件，重复了已知边界，明确记录。R442 只复用已成功 flash RAM 后端，组合 R441 精确 OEM kernel/libc 和 AID12.3 完整原始组件；新增实际 mkdir/rmdir 检查，任意退出、崩溃不计通过。不同于 R317 SDK kernel/790，勿再次重复同组合。未绕过原作者校验、未运行车辆、未生成实车包。真正 MU1005 蓝牙适配仍未完成；若此次原版仍不兼容，不能用反复模拟代替真实适配，应明确停止或转回已验证的其他路线。
+
 
 - R441 复核实际旧日志：R309 裸 receiver 两版在 QNX SIGSEGV；R312 run46142095717/job140970060944 SUCCESS 已明确实际 v75gen provider 是同 profile 的 libomonob-wireless-maps.so，原 launcher 使用 /dev/shmem/wcp_receiver、/mnt/app/carplaymaps/libomonob-wireless-maps.so 和 libv75-transport.so。R440 四件未包含 maps provider，不能据基础库存在宣称可以运行。R441 新增一次实际原始启动链试验，四件固定 SHA、原始 launcher 而非裸 receiver、原厂 kernel/libc、仅隔离 QNX guest，不注入原厂蓝牙，不改变授权/认证，不发布 donor 文件。该专项有新的实际启动路径，非重复裸 receiver 测试；结果未出。未完成 MU1005 蓝牙适配，也没有实车包，不夸大进度。用户已同意停车试验优先，保留必要安全/兼容限制。
 
