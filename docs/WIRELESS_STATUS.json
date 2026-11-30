@@ -20,7 +20,8 @@
       "blocker": "真实 MU1005 BluetoothServices 对象、原厂线程/生命周期授权、回收证明；现有适配器的实际调用方缺失",
       "runs": [
         46452054536,
-        46452874971
+        46452874971,
+        46464248618
       ],
       "latest_change": "实际蓝牙挂接期间独立授权撤销时，保留已挂接对象并进入仅退出状态"
     },
@@ -30,7 +31,8 @@
       "status": "PARTIAL",
       "blocker": "真实原厂 libairplay 句柄所属进程/会话及有线优先的认证租约；静态 APSMFiSAP_Exchange 调用图不等于 iAP2 认证接通",
       "runs": [
-        46456037163
+        46456037163,
+        46464248618
       ],
       "latest_change": "原厂认证调用结束后重新验证独立控制会话权限，防止旧会话发送认证响应"
     },
@@ -44,7 +46,8 @@
         46438577476,
         46438578115,
         46437399411,
-        46446236477
+        46446236477,
+        46464248618
       ]
     }
   ],
@@ -55,8 +58,8 @@
   ],
   "first_connection": "manual",
   "history_preserved": true,
-  "latest_review": "R462 exact independent phone and AU57x ARM test binaries in one QNX guest, two orders; no installation",
-  "next_action": "Read actual guest logs; fix only newly exposed issue; physical OEM owner and MFi still pending.",
+  "latest_review": "R463 receiver read-only TCP/RTSP reachability submitted; R462 both actual QNX jobs passed",
+  "next_action": "Verify actual unchanged receiver read-only control responses; do not mistake simulated phone control for OEM Bluetooth/MFi integration.",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
     "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
@@ -158,7 +161,7 @@
         15400235661
       ]
     },
-    "qnx_scope": "Both actual control and independent phone cross-compiled separately, not yet run together; use QNX loopback, no physical RF/MFi",
+    "qnx_scope": "Both independent phone and control ran together on QNX ARM; 4301 acknowledged; no physical RF/MFi/media",
     "r459": {
       "run": 46462840486,
       "result": "BOTH_PHONE_RECEIVED_4301_BUT_FINAL_ACK_NOT_VERIFIED",
@@ -176,6 +179,14 @@
         142006060033
       ]
     },
-    "r462": "SUBMITTED_PENDING"
+    "r462": {
+      "run": 46464248618,
+      "status": "BOTH_QNX_ARM_INTEROP_PASS",
+      "jobs": [
+        142008450398,
+        142008451070
+      ],
+      "scope": "real QNX ARM loopback with independent simulated phone, mock auth and hardware assertions only"
+    }
   }
 }
