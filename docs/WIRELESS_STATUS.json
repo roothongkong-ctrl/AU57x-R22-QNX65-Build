@@ -58,7 +58,7 @@
   ],
   "first_connection": "manual",
   "history_preserved": true,
-  "latest_review": "R490 new USB-assisted pairing route submitted; existing OEM driver contains transport ID and Wi-Fi config logic, full USB-to-wireless pairing support not established.",
+  "latest_review": "R491 software handoff work in parallel with R490 exact firmware audit; native pairing support not yet established",
   "next_action": "Review actual R490 USB-assisted pairing findings before deciding whether the original USB pairing handoff can be reused; no copying old session credentials or claiming wireless authentication.",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
@@ -524,8 +524,14 @@
       ]
     },
     "r490": {
+      "status": "FOUR_LANE_AUDIT_RUNNING",
+      "scope": "New specific USB-assisted first wireless pairing audit of exact retained OEM archive: pinned USB iAP2 driver, stock AirPlay receiver, SI/DIO controller, actual extracted configuration and transport inventory. Four independent local parallel lanes, one shared archive download/extraction. No raw OEM bytes or pairing records exported; static leads do not establish native wireless support.",
+      "run": 46491162084,
+      "job": 142103813937
+    },
+    "r491": {
       "status": "SUBMITTED",
-      "scope": "New specific USB-assisted first wireless pairing audit of exact retained OEM archive: pinned USB iAP2 driver, stock AirPlay receiver, SI/DIO controller, actual extracted configuration and transport inventory. Four independent local parallel lanes, one shared archive download/extraction. No raw OEM bytes or pairing records exported; static leads do not establish native wireless support."
+      "scope": "new optional USB-assisted first-pairing coordinator reuses existing paired start and fresh native wireless authentication; requires genuine original consent/persist and teardown callbacks. Six independent host scenarios plus ARM link; no device writes or credential copies. No claim that MU1005 supplies callbacks."
     }
   },
   "development_substeps": {

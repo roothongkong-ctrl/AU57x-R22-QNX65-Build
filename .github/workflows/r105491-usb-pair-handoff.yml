@@ -1,0 +1,53 @@
+name: R491 USB-assisted pairing handoff integration (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105491-usb-pair-handoff.yml','lab/mu1005_usb_pair_handoff/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        mode: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile actual paired start and new handoff coordinator
+        run: |
+          set -euxo pipefail
+          s=project/source/src
+          l=lab/mu1005_paired_start
+          u=lab/mu1005_usb_pair_handoff
+          cc -std=c99 -Wall -Wextra -Werror -O1 -g -fsanitize=undefined -fno-sanitize-recover=all -I"$s" -I"$l" -Iproject/source/legacy_mu1005/bluetooth "$u/check.c" "$u/usb_pair_handoff.c" "$l/paired_start.c" "$s/cp_wcp_autoconnect.c" -o /tmp/r491
+      - name: Run independent USB pairing scenario
+        env:
+          MODE: ${{ matrix.mode }}
+        run: /tmp/r491 "$MODE"
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - name: Cross compile and link existing modules with new coordinator
+        run: |
+          set -euxo pipefail
+          mkdir output
+          docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 bash -ec '
+            C=arm-unknown-nto-qnx6.5.0eabi-gcc
+            s=project/source/src
+            l=lab/mu1005_paired_start
+            u=lab/mu1005_usb_pair_handoff
+            "$C" -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -O2 -fPIC -shared -Wl,--no-undefined -I"$s" -I"$l" -Iproject/source/legacy_mu1005/bluetooth "$u/usb_pair_handoff.c" "$l/paired_start.c" "$s/cp_wcp_autoconnect.c" -lc -o output/libusb_pair_review.so
+            arm-unknown-nto-qnx6.5.0eabi-readelf -sW output/libusb_pair_review.so | grep -E "mu_usb_pair_(arm|finish)"
+          '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R491-USB-pair-handoff-ARM-NO-INSTALL
+          path: output/
