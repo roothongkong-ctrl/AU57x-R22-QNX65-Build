@@ -1,4 +1,4 @@
-name: NAS 3.723 R29 delta-only resource loader evidence (NO INSTALL)
+name: NAS 3.723 R30 delta-only resource loader evidence (NO INSTALL)
 on:
   push:
     branches: [mu1005-si-cprx-real-review]
@@ -17,9 +17,10 @@ jobs:
       - name: Reuse existing evidence without firmware extraction or QNX rebuild
         run: |
           set -euo pipefail
-          mkdir -p evidence/{r05,r09,r12,r70,r42c,r28} report
+          mkdir -p evidence/{r05,r09,r09app70,r12,r70,r42c,r28} report
           gh run download 46327785861 --repo "$GITHUB_REPOSITORY" -n nas723-r05-background-target-evidence -D evidence/r05
           gh run download 46327785716 --repo "$GITHUB_REPOSITORY" -n nas723-r09-stage2-evidence -D evidence/r09
+          gh run download 46327785716 --repo "$GITHUB_REPOSITORY" -n nas723-r09-app70-evidence -D evidence/r09app70
           gh run download 46327785706 --repo "$GITHUB_REPOSITORY" -n nas723-r12-encrypted-review -D evidence/r12
           gh run download 46222280974 --repo "$GITHUB_REPOSITORY" -n MediaSkin-R70-HWG-cache-audit-NO-INSTALL -D evidence/r70
           gh run download 46166662080 --repo "$GITHUB_REPOSITORY" -n MediaSkin-R42C-stock-contract-NO-INSTALL -D evidence/r42c
@@ -32,9 +33,10 @@ jobs:
           root=Path('evidence'); out=Path('report')
           build=json.loads((root/'r09/build.json').read_text())
           handoff=json.loads((root/'r12/build.json').read_text())
-          reservation=json.loads((root/'r09/resource-reservation.json').read_text())
+          reservation=json.loads((root/'r09app70/resource-reservation.json').read_text())
           stock={x['class']:x['sha256'] for x in json.loads((root/'r05/converted-targets.json').read_text())}
           assert build['candidates']==handoff['candidates']
+          assert len(reservation['rows'])==3 and all(x['filename_unused'] and x['stock_image_dirs'] for x in reservation['rows'])
           assert len(build['checks'])==3 and all(x['abi_exit']==0 for x in build['checks'])
           assert all(x['class'] in stock for x in build['candidates'])
           assert (root/'r12/candidate-review.cms').stat().st_size>0
@@ -63,6 +65,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: nas723-r29-delta-evidence-NO-INSTALL
+          name: nas723-r30-delta-evidence-NO-INSTALL
           path: report/
           retention-days: 14
