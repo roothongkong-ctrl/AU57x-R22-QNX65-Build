@@ -113,3 +113,9 @@
 - R48加密候选已取回、解密，CarScreenBag9.class SHA256与原云端报告一致；R50另对实际R48A CarScreenBag1.charismaMain 新增一次29003/500独立装饰调用，并将已有CarScreenBag9.charismaMain3D的独立helper透明度调整为0.10。CarScreenBag1其他24个方法反汇编一致；其余类无改动。主机Java验证helper的编号、深度、透明度及空值保护通过。
 - 合并审查JAR为229124字节，低于现有V2 262144上限，ZIP CRC通过。实际原厂3D图标/车辆模型、选择及警告可见性尚未证实；普通Java替身不等于真实3D合成。此轮不交付安装包，不声称恢复图标或完成驾驶模式；若不能验证安全显示，保留原厂驾驶模式。后续需一次性针对两个页面做停驶状态验证，必要时先恢复原厂图标。新款白色线条图标仍待资源许可、位置和动态选中状态适配。
 - 本地可复用候选生成器：/tmp/r50/MenuOpacityR50.java、/tmp/r50/CarDecorationR50.java；审查产物 /tmp/r50/combined-NO-INSTALL.jar。该路径是本轮本地环境，不保证跨环境持久。已保存源代码逻辑和证据，禁止重跑旧QNX基础检查。安装恢复流程和四张正式壁纸未改。作者匆匆那年保留。
+
+## 15. R51 主菜单独立测试包（2026-11-30）
+- R51 以实际R48A为基线，仅使用R50 menu-review.jar（198402字节），仅 SystemScreenBag1.class 修改并增加 NasMenuBackgroundR50.class；其余10个原类、JAR备注、四张PNG完全一致。主菜单背景控件透明度25%，系统设置不变；车辆驾驶模式保持R48A原厂，不合入未验证的R50车辆候选。
+- 实际文件检查：ZIP CRC、清单重算、包差异与全部shell语法通过；隔离主机实际脚本模拟 R48A -> R51 -> 原厂恢复，三个事务均R32_CORE_OK；原启动脚本和无关文件保留。Java -Xverify:all 替身测试输出 MENU_ALPHA_PASS / SYSTEM_SETUP_UNCHANGED / EXCEPTION_GUARD_PASS。不是实车3D图标显示证明。
+- 已生成 R51 mh.zip/hf.zip 主菜单专项候选，配套恢复包保留原有逻辑。只有主菜单显示需要验证，其他页面不必重复。车辆3D候选仍无真实显示证据，保持原厂；后续不能以ABI通过代替显示验收。
+- 公开 oneaudi/audi-icon README 提供16/24/48px与24px active样式，但公开仓库未找到明确再分发授权，暂不将其资源装入软件包；优先恢复原厂动态选中图标，不把静态图标画在背景上。来源 https://github.com/oneaudi/audi-icon 。
