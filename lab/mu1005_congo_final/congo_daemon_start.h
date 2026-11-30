@@ -34,6 +34,9 @@ typedef struct {
  int phase;
  MuCongoStartReason reason;
  int detail, timed_out;
+ uint64_t stop_deadline;
+ unsigned stop_sent;
+ int stop_failed;
 } MuCongoDaemonStart;
 /* 0 pending; 1 both exact original listeners verified; -1 terminal.
  * The config and its strings are immutable until both children retire. */
@@ -41,4 +44,10 @@ int mu_congo_daemon_begin(MuCongoDaemonStart*,const MuCongoDaemonConfig*,uint64_
 int mu_congo_daemon_tick(MuCongoDaemonStart*,uint64_t);
 /* 0 retired; 1 still live; -1 unknown. Never signal/kill. */
 int mu_congo_daemon_reap(MuCongoDaemonStart*);
+/* After admission revocation and OEM withdrawal, request graceful exit of
+ * only the exact direct children, main then pair. Caller is sole waiter;
+ * released() proves OEM owner/hardware quiescence each time, not PID absence.
+ * 0 children gone, 1 pending, -1 uncertain/timeout (no escalation).
+ * Not a proof of OEM restoration. Never reuse the state after failure. */
+int mu_congo_daemon_stop_tick(MuCongoDaemonStart*,uint64_t,int(*)(void*),void*);
 #endif

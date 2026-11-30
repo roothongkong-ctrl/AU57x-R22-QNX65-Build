@@ -2,12 +2,20 @@ name: R105.396 consolidated first-connect startup (NO INSTALL)
 on:
   push:
     branches: [mu1005-si-cprx-real-review]
-    paths: ['.github/workflows/r105396-first-start.yml','lab/mu1005_congo_final/congo_daemon_start.*','lab/mu1005_congo_final/congo_first_start.*','lab/mu1005_congo_final/congo_child_exec.c','lab/mu1005_congo_final/test_first_revocation.c','lab/mu1005_congo_final/test_daemon_diagnostics.c']
+    paths: ['.github/workflows/r105396-first-start.yml','lab/mu1005_congo_final/congo_daemon_start.*','lab/mu1005_congo_final/congo_first_start.*','lab/mu1005_congo_final/congo_child_exec.c','lab/mu1005_congo_final/test_first_revocation.c','lab/mu1005_congo_final/test_daemon_diagnostics.c','lab/mu1005_congo_final/test_child_stop.c']
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
 jobs:
+  child-stop:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -eux
+          cc -std=gnu99 -Wall -Wextra -Werror -O2 lab/mu1005_congo_final/congo_daemon_start.c lab/mu1005_congo_final/test_child_stop.c -o /tmp/child-stop
+          timeout 15 /tmp/child-stop
   daemon-diagnostics:
     runs-on: ubuntu-24.04
     steps:
@@ -48,7 +56,7 @@ jobs:
             "$C" -std=gnu99 -D_QNX_SOURCE -O2 -Wall -Wextra -Werror "$l/congo_child_exec.c" -lc -o output/mu1005-congo-exec
             "$C" -std=gnu99 -D_QNX_SOURCE -O2 -Wall -Wextra -Werror -fPIC -shared -Wl,--no-undefined -I"$b" -I"$s" -Ilab/mu1005_route4_5 -Ilab/mu1005_stock_reconnect -Ilab/mu1005_paired_start "$l/congo_daemon_start.c" "$l/congo_first_start.c" -Lprior -lmu1005_bt_runtime_review -lsocket -lc -o output/libmu1005_congo_first_start_review.so
             "$R" -h -d -sW output/libmu1005_congo_first_start_review.so > output/elf.txt
-            for sym in mu_congo_first_begin mu_congo_first_tick mu_congo_first_retire; do grep -F "$sym" output/elf.txt; done
+            for sym in mu_congo_first_begin mu_congo_first_tick mu_congo_first_retire mu_congo_daemon_stop_tick; do grep -F "$sym" output/elf.txt; done
             grep -F libmu1005_bt_runtime_review.so output/elf.txt
           '
           cp prior/libmu1005_bt_runtime_review.so output/

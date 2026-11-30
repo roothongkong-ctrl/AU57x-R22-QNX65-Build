@@ -2,10 +2,13 @@
 
 更新：2026-11-30 16:09（用户当地时间）
 研发分支：`mu1005-si-cprx-real-review`
-最新交接：**R436（原厂接口与上游实际适配范围复核）**
+最新交接：**R437（临时试运行的子进程退出准备）**
 状态：**研发中 / NO INSTALL / 无线首连未验收**
 
-## 新对话先读：R436 接续卡（覆盖下方历史任务及旧进度）
+## 新对话先读：R437 接续卡（覆盖下方历史任务及旧进度）
+
+- R437 用户同意现有组件临时试运行路线，不刷原厂。复核 R415 原版 daemon 启动及 R396/430 supervisor：以前只有 waitpid 回收，无主动退出。此次新增 mu_congo_daemon_stop_tick，仅在准入撤销且真实OEM/硬件撤回证明通过后，以 SIGTERM 请求本 supervisor 自己启动的直接子进程退出，wcpd 先、wcppaird 后，sole waiter、10秒有界、超时保持失败，不按名字杀进程、不发 SIGKILL，不触碰原厂进程。真实 Linux fork 测试覆盖退出顺序、未授权不发信号、其他进程不受影响、超时不升级；QNX ARM 编译复用已有 CI。该 API 尚未接入真实 OEM owner/受控退出回调，子进程结束不等于原厂恢复，未验证 donor 信号处理或子进程派生，不能据此发实车执行包。下一步先核对真实 CI，之后必须验证 donor 实际受控退出及 OEM 授权入口，而非重复模拟认证。用户不需重新上车检测。NO INSTALL。
+
 
 - R436 复核现有原厂生命周期入口 si_mu1005_owner.h、R105.006、R334、原始 donor lifecycle：依赖真实原厂运行时 admitted/cleanup/owner 回调，当前只是契约及静态证据；R434 的有线FD与DIO映射不能提供这些回调。公开上游 tomasz-twardzicki/MHI2-Carplay-Maps MU1367-v1.6.1 固定 fda1104067d1ed653a194c50c222ba3fecde375f 仍是 R393 已审计同版本，原始 receiver pin 76ed060794b2f5ded1d5fb148b7c99980bcd4045；作者报告实车成功的是 MU1367，不是 MU1005，停止重复分析该发布。omonob/VW-MHI2-Wireless-Carplay-Maps 最新公开 release 页面列 MU1367/MU1440 实验移植，未找到 MU1005。joeyQuery/MHI2-wirelessCarPlay main 仍为 R393 同一 3db007ae20226adc3e1aab4ca85c6626c09178f8；补读 roadmap TRACE-015–017，RFCOMM channel 静态闭环但 IapDevice endpoint pathname 与 publication 仍未闭环，不能当作新的实车 MFi 入口。不要继续重复同一来源/版本，不增加无关fixture。下一步只在取得新的真实原厂可调用生命周期接口或经过验证的独立测试台/硬件访问后开展纯软件接线；若缺该条件，明确说明阻塞并与用户讨论台架或正规有线转无线适配器方案（后者不等于纯软件）。本轮仅核对已有源码和公开上游，未新增运行代码、CI、安装包，NO INSTALL。保留共享分支其他壁纸项目提交，不回退。
 

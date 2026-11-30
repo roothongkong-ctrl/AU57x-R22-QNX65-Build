@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <spawn.h>
+#include <signal.h>
 static int path_ok(const char*p){
  if(!p||*p!='/'||strlen(p)>200||strstr(p,"/../")||strstr(p,"/./"))return 0;
  for(;*p;p++)if(!((*p>='a'&&*p<='z')||(*p>='A'&&*p<='Z')||(*p>='0'&&*p<='9')||*p=='/'||*p=='_'||*p=='.'||*p=='-'))return 0;
@@ -129,4 +130,34 @@ int mu_congo_daemon_reap(MuCongoDaemonStart*s){
  s->phase=-1;
  int a=child_live(&s->daemon,NULL),b=child_live(&s->pair,NULL);
  return a<0||b<0?-1:(a||b?1:0);
+}
+
+/* Supervisor is the sole waiter for these spawn-created direct children.
+ * Never search by name, signal a process group, or escalate to SIGKILL.
+ * Release proof must cover the OEM transport/receiver and absence of
+ * ongoing hardware operations; a mere idle snapshot is not sufficient. */
+int mu_congo_daemon_stop_tick(MuCongoDaemonStart*s,uint64_t now,
+ int(*released)(void*),void*ctx){
+ if(!s||s->phase!=-1||!released)return -1;
+ if(s->stop_failed)return -1;
+ if(!s->daemon&&!s->pair)return 0;
+ if(!s->stop_deadline){
+  if(now>UINT64_MAX-10000u){s->stop_failed=1;return -1;}
+  s->stop_deadline=now+10000u;
+ }
+ if(now>=s->stop_deadline){s->stop_failed=1;return -1;}
+ if(released(ctx)!=1)return 1;
+ /* Stop wireless main first, then its pairing helper. Retain the PID
+  * until waitpid confirms exit; no PID reuse window with sole waiter. */
+ pid_t *pid=s->daemon?&s->daemon:&s->pair;
+ unsigned bit=s->daemon?1u:2u;
+ int live=child_live(pid,NULL);
+ if(live<0){s->stop_failed=1;return -1;}
+ if(!live)return s->daemon||s->pair?1:0;
+ if(!(s->stop_sent&bit)){
+  if(released(ctx)!=1)return 1;
+  if(kill(*pid,SIGTERM)!=0){s->stop_failed=1;return -1;}
+  s->stop_sent|=bit;
+ }
+ return 1;
 }
