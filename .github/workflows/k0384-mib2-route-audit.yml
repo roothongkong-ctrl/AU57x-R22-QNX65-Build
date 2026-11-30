@@ -1,0 +1,61 @@
+name: Cross-platform stock evidence and route audit (NO INSTALL)
+on:
+  push:
+    branches: [research/firmware-skin-fingerprints]
+    paths: [.github/workflows/k0384-mib2-route-audit.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Reuse real stock fingerprints and legacy archive evidence
+        run: |
+          mkdir -p mib2 legacy report
+          gh run download 46469512823 --repo "$GITHUB_REPOSITORY" --name AU57x-K1006-2-stock-skin-fingerprints --dir mib2
+          gh run download 46471415460 --repo "$GITHUB_REPOSITORY" --name K0384-selective-efs-report --dir legacy
+      - name: Check independent platform routing without modifying original installer
+        run: |
+          python3 - <<'PY'
+          import json,pathlib
+          m=json.loads(pathlib.Path("mib2/stock-fingerprints.json").read_text())
+          l=json.loads(pathlib.Path("legacy/variant-comparison.json").read_text())
+          kzb=next(r for r in m["resources"] if r["path"].endswith("/content.kzb"))
+          assert kzb["sha256"]=="c5206df5814e48e5f521203ac18cc72ed136afaa06f7fef8f285e64a42a2111e"
+          assert kzb["size"]==53119874 and m["content_kzb_matches_car"]
+          assert l["variant_comparison"]["efs-system"]["same_crc"]
+          # K0384 observations are from complete local EFS extent reconstruction.
+          # They are recorded metadata, not a fresh cloud extraction.
+          legacy={"train":"3GPCN384AU3G","variants":[41,51],"efs_sha256":"7089973c39cb8ad4e2eded2f5fd32d2bb0ff92a88c07a3945ae6002ef371b668","target":"/mnt/efs-system/lsd/images/HMIMediaD4/28426.png","candidate_sha256":"85163a44b294c6e107e6646582800d784517a35118a88436f2cf5a539fc09074","candidate_size":[799,278],"mib2_music_ids_present":False,"content_kzb_present":False,"binding_verified":False}
+          def identify(train,path,sha):
+              if train=="MHI2_CN_AU57x_K1006_2" and path=="/mnt/app/eso/content.kzb" and sha==kzb["sha256"]:return "existing_mib2"
+              if train==legacy["train"] and path==legacy["target"] and sha==legacy["candidate_sha256"]:return "legacy_research_only"
+              return "reject"
+          cases=[
+            ("MHI2_CN_AU57x_K1006_2","/mnt/app/eso/content.kzb",kzb["sha256"],"existing_mib2"),
+            (legacy["train"],legacy["target"],legacy["candidate_sha256"],"legacy_research_only"),
+            (legacy["train"],"/mnt/app/eso/content.kzb",kzb["sha256"],"reject"),
+            ("MHI2_CN_AU57x_K1006_2",legacy["target"],legacy["candidate_sha256"],"reject"),
+            (legacy["train"],legacy["target"],"0"*64,"reject"),
+            ("unknown",legacy["target"],legacy["candidate_sha256"],"reject"),
+          ]
+          results=[]
+          for t,p,h,expect in cases:
+              got=identify(t,p,h)
+              assert got==expect
+              results.append(dict(train=t,path=p,result=got))
+          result=dict(source_runs=[46469512823,46471415460],legacy_local_observations=legacy,checks=results,legacy_install_allowed=False,scope="stock evidence and routing audit only; not production integration, actual display or vehicle test")
+          pathlib.Path("report/route-audit.json").write_text(json.dumps(result,indent=2))
+          print(json.dumps(result,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: K0384-MIB2-route-audit
+          path: report/
+          if-no-files-found: error
+          retention-days: 14
