@@ -91,3 +91,8 @@
 - R46 布局检查 run 46342102841 成功，原厂 FM/AM NowPlayingScreen 位于 TunerScreenBag3，独立于已成功的电台列表、控制与设置页。实际 R45 JAR 增量候选 radio-review.jar 为196907字节，ZIP CRC检查通过；仅 TunerScreenBag3 的 tunFmNowPlayingScreen 与 tunAmNowPlayingScreen 各新增一次原有 NasBackground723 调用；23个非目标方法反汇编一致，另外10个类字节一致。未做实车显示验收。
 - 汽车 charismaMain 与 charismaMain3D 返回 ScreenWidget3D；原厂 background 装饰控件默认隐藏并受原厂条件控制；车辆模型另有 ChoiceImageWidget，深度60/59，原厂装饰深度500。不能强行开启已有背景或改变驾驶模式、提示、条件、原厂控件层级。R47 仅生成独立装饰层候选并核对3D add接口；提交3b9b842b00cb47cbbdc8cefe3ded43c34871750c，未验收、禁止把候选标作可安装包。正式车辆图需深色低干扰，确保原车提示可读；不能证实则保留原厂背景。
 - 现阶段仍8个累计实车成功，剩余2个；保留 R45 安装恢复流程和作者标识。未交付 R46/R47 安装包。
+
+## 11. R48 / R48A（2026-11-30）
+- R47 run 46342560030 失败发生于 javap 对 ScreenWidget3D 的直接方法列表 grep，实际该类 extends ScreenWidget，不能将继承方法未在子类声明误判为接口不存在。R48 修正继承检查并审查 paint/render/has3DBackground；run 46343421021，尚未证实实际显示。
+- R48A 以 R45 实际包为基线，仅 TunerScreenBag3.class 改动（FM/AM详情），JAR 196907字节，其他类和 JAR 注释完全一致。三张已选奥迪风格图与一张无汽车的暗金场景图转换为800×480 RGBA，不含测试大字，重新使用原 Java 校验工具生成清单。没有启用新驾驶模式3D补丁；原厂驾驶模式保持。第四图仅预置给已有车辆背景入口。
+- 本地实际文件模拟：R45 安装 -> R48A 升级 -> R48A 配套恢复均 R32_CORE_OK，原厂启动脚本及无关文件保留；ZIP CRC、包内差异及脚本语法通过。安装恢复逻辑仅改变版本日志和说明；V2大小上限、所有保护不变。作者匆匆那年保留。R48A 候选仍需实车验证，不能称最终全部完成。
