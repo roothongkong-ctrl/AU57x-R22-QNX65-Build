@@ -54,3 +54,9 @@ C 备用：Congo / LuKa 可移植组件；复用现有实现及上游许可，�
 - R479 四项桥接主机验证通过；修复后联合 run 46481293377 仍在原厂 transport init 之前停住，模拟手机到桥接已接通。
 - R480 run 46481982566 精确原厂 ACP 静态分析通过：ipod_i2c_init 调用 open/devctl，ipod_main 先 ACP 再 driver/transport。与无实体 /dev/i2c8 的两次 guest 现象一致；没有保留确切运行 errno，不能断言已接通实体认证。
 - R481 将联合工作流改为仅手动触发，要求新的原厂接口证据或测试环境，不再因普通桥接修改自动重复下载与启动同一硬件缺失 guest。已通过协议与安全检查保留，不重新测试。现有原厂 MFi 适配必须取得真实 owner/会话，有线优先，退出恢复。无新证据不能宣称软件接线已完成或发安装包。保留 R466 可选只读观察器，不索取用户已提交的旧资料。
+
+## R492 后：用户批准优先直接复用 Congo 的原厂有线接收器架构（2026-12-01）
+- 已核验 R492 两个 Actions 合计10/10通过（46492443148、46492443169），不重跑。保留 USB 辅助配对协调器为可选路径，不作为无线首连必须条件。
+- Congo 固定 223b42f90bf7c15fbbbef23259da36caa9bd4994 的技术文档明确采用原厂 dio_manager、iAP2 client 和 HMI，额外无线组件为 libbthook、wcpd、wcppaird、libwcpstart。公开固定提交提供安装归档、脚本和技术文档，不能假定所有 C 源码公开。已有 lab/mu1005_congo_final 的 daemon/first-start/native-wire/生命周期成果直接保留，不重写。只以用户选择的架构作为优先接入路线，不把高通 QC 二进制当作 Tegra 兼容版，不动仪表投屏。实际差异：QC Cinemo /dev/otg-cinemo 与 MU1005 libiap2client/mm-ipod /dev/ipod0 不同，原厂蓝牙 owner 和 DIO 无线会话入口仍缺真实绑定；保留原厂认证和 USB 仲裁。
+- 新模拟器候选 https://github.com/iscle/qemu-mhi2 ：Tegra3 模型和 H4 接口有价值，但公开支持的 AU37x P5089、VWG11 K3342、POG11 K5126 不含 AU57x K1006_2，构建器拒绝不同固件。无线文档 https://github.com/iscle/qemu-mhi2/blob/main/tools/mhi2/WIRELESS.md 明确目前只模拟车机作为 Wi-Fi 客户端接入开放 AP，不支持外部客户端接入车机热点；蓝牙需要外接 H4 后端，真实手机配对未验收。不能替代完整无线首连环境或真实 MFi，暂不重复重建 SDK/运行旧测试。可在有适配 profile 和新运行证据时作为独立实验。
+- 下一步针对 MU1005 实际原厂调用者、同一认证会话和 DIO 入口；无新接口证据不强制启用 donor 或声称完成。剩余3项，本次仅核对上游原文和已有代码、更新路线，不新增运行代码、不触发 CI、不生成安装包。
