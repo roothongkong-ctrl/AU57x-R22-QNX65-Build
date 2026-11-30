@@ -1,0 +1,93 @@
+name: NAS 3.723 R35 exact new bitmap loader mapping (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/nas723-loader-r35.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  original-runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract only missing stock Java lookup implementation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          mkdir firmware original-tools evidence
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          archive="$PWD/firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z"
+          echo "6946216d1f87f073aefc873a4252b9b952d261e3b9fd2fedf403d26ea2f2db94  $archive" | sha256sum -c -
+          git fetch --depth 1 origin 713fddea9bb11acfdb1df7eff02ca645011ad6d6
+          git archive FETCH_HEAD tools/mu1005_extract_app70.py | tar -x -C original-tools
+          git fetch --depth 1 origin 7c7ced59f733c0fea86685ee896154bc2e82eb14
+          git archive FETCH_HEAD tools/mu1005_extract_stage2.py | tar -x -C original-tools
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv /tmp/extract-venv
+          /tmp/extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+          /tmp/extract-venv/bin/python original-tools/tools/mu1005_extract_stage2.py "$archive" "$RUNNER_TEMP/original/stage2" --toolkit extractor --qnxmount qnxmount --report evidence/stage2-summary.json
+      - name: Trace actual HMIService image implementation and numeric lookup
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          JXE="$RUNNER_TEMP/original/stage2/filesystems/stage2/ifs/lsd.jxe"
+          echo "a5979e98eb765c942f8b2e2beca36c74ad4b4db31a08c1bf64e4b4f1da3d2787  $JXE" | sha256sum -c -
+          git init /tmp/jxe2jar
+          git -C /tmp/jxe2jar remote add origin https://github.com/luka-dev/jxe2jar.git
+          git -C /tmp/jxe2jar fetch --depth 1 origin 9eeb45bbf14bf8afe3452c7be96a4d1f0206a286
+          git -C /tmp/jxe2jar checkout --detach FETCH_HEAD
+          python3 /tmp/jxe2jar/src/jxe2jar.py "$JXE" "$RUNNER_TEMP/stock.jar" > evidence/conversion.log 2>&1
+          gh run download 46329714427 --repo "$GITHUB_REPOSITORY" -n nas723-r30-delta-evidence-NO-INSTALL -D previous
+          python3 - "$RUNNER_TEMP/stock.jar" <<'PY'
+          import sys,zipfile,subprocess,re,json,concurrent.futures
+          from pathlib import Path
+          jar=sys.argv[1]
+          prior=json.loads(Path("previous/delta-status.json").read_text())
+          assert prior["qnx_generic_fs_lock_proven"]
+          assert all(x["filename_unused"] for x in prior["resource_reservation"]["rows"])
+          names=[]
+          with zipfile.ZipFile(jar) as z:
+              for n in z.namelist():
+                  if not n.endswith(".class") or not n.startswith(("de/audi/","de/esolutions/","fi/hybrid/")):continue
+                  b=z.read(n)
+                  if (b"getImage" in b and b"(IIII)Ljava/lang/Object;" in b) or ("Resource" in n and any(k in b for k in (b".png",b"/images/",b"getResourceID",b"getImagePath"))) or ("Image" in n and any(k in b for k in (b"/images/",b".png",b"getResourceURI"))):
+                      names.append(n[:-6].replace("/","."))
+          print("CANDIDATES",len(names))
+          assert names and len(names)<1000
+          def inspect(n):
+              r=subprocess.run(["javap","-J-Xmx128m","-classpath",jar,"-c","-p","-s",n],capture_output=True,text=True,check=True,timeout=45)
+              blocks=re.split(r"(?m)(?=^  (?:public|private|protected|static|final|synchronized|native)\b)",r.stdout)
+              matched=[]
+              for b in blocks:
+                  if re.search(r"descriptor: \(IIII\)Ljava/lang/Object;|String .*?(?:\.png|/images/)|(?:getImagePath|getResourceID|getResourceURI|getImageFile|getImageName)\(",b):
+                      matched.append(b)
+              if matched:
+                  Path("evidence",n.replace(".","_")+".txt").write_text("\n".join(matched))
+              return {"class":n,"method_blocks":len(matched)}
+          with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+              rows=list(pool.map(inspect,names))
+          hits=[x for x in rows if x["method_blocks"]]
+          assert hits
+          print(json.dumps(hits,indent=2))
+          Path("evidence/lookup-index.json").write_text(json.dumps({"classes":hits,"resource_loader_runtime_proven":False,"install_authorized":False},indent=2))
+          # The stock renderer and resource registry are not launched by javap.
+          # This only establishes the actual lookup methods to resolve new IDs.
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nas723-r35-stock-image-mapping-NO-INSTALL
+          path: evidence/
+          retention-days: 14
