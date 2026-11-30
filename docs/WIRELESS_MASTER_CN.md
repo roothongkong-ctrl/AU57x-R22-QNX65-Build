@@ -38,7 +38,7 @@ C 备用：Congo / LuKa 可移植组件；复用现有实现及上游许可，�
 ## R465/R466 最新验收
 - [R465](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46466685591) 四项独立模拟手机安全场景通过；原厂硬件仍未接通。
 - [R466](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46468089147) 原有只读观察器 ARM 编译、六项主机脚本检查、SD ZIP 校验通过；[只读检查包](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46468089147/artifacts/15400893778)，未上车执行，不是安装包。
-- 优先复用旧 R417_RESULT.txt；没有旧报告且用户愿意时，仅停车用绿屏手动执行一次 R466，回传 R466-result.txt。只读快照不是 owner 授权，可能仍需新接口证据。没有新增证据则标注阻塞，不再凑版本或重复模拟测试。
+- 用户明确确认旧 R417_RESULT.txt 没有生成或不存在，不再索要。已重新查看实车绿屏照片、SD目录截图、R416/R417/R425 脚本及 Custom.zip（84项，仪表投屏安装包而非无线报告）。绿屏显示 custom.sh execution finished，确认入口执行结束，不证明内部采集成功或原厂 owner 授权。R466 仅保留为可选工具，不要求用户重复上车。今后先检查已有上传、历史照片及 GitHub 归档；不重复索取已有资料，不公开照片或设备标识。真实 owner 未证实，缺新证据时如实标注阻塞。
 
 ## 研发规则
 每轮先看账本、实际日志和已有代码，再做实际接入。最多20个独立云端任务，不为凑数重复测试。版本号仅用于追踪，不代替实际进度。区分静态、编译、隔离 QNX、真实手机及车辆证据；禁止把云端 success 当实车成功。保留真实认证、兼容检查、有线优先、可恢复；不把 NO INSTALL 产物当装车包。固件原始文件及凭据不新增到公开 Git 树，已有归档只引用。
