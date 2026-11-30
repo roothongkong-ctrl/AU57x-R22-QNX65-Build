@@ -74,10 +74,64 @@ def audit_boundary(root,out,rows):
             "weak_imports":weak,"strong_without_candidate":[s for s,v in strong.items() if not v]}
     return {"status":"STATIC_CANDIDATES_ONLY","missing_named_files":sorted(missing),
         "readelf_errors":errors,"inspected":sorted(providers),
-        "boundaries":boundaries,"runtime_abi_verified":False,"installable":False,
+        "boundaries":boundaries,"native_ingress_candidates":ingress_candidates(providers),"runtime_abi_verified":False,"installable":False,
         "limitations":"Symbol names and DT_NEEDED only; no loader scope, relocation, private hook offsets, calling convention, authentication or live session verified."}
 
+
+def ingress_candidates(providers):
+    # Compare original process imports against donor Bluetooth exports.
+    # Names are static evidence, never a verified preload or runtime hook.
+    donor=providers.get("upstream/libbtwcp.so")
+    if donor is None:return []
+    result=[]
+    for label,(needed,sonames,exports,imports) in sorted(providers.items()):
+        if not label.startswith("oem/"):continue
+        if label.rsplit("/",1)[-1] not in {"btstack","bluetooth","dio_manager",
+                "libasimmxconnectivity_bluetooth_iapproxy.so","libiap2client.so.1"}:continue
+        shared=sorted(set(imports)&donor[2])
+        if shared:
+            result.append({"native_provider":label,"overlapping_imports":shared,
+                "required_imports":[x for x in shared if imports[x]],
+                "existing_dependency_on_donor":bool(set(needed)&({"libbtwcp.so"}|set(donor[1]))),
+                "native_hook_verified":False})
+    return result
+
+def summarize_boundary(audit):
+    lines=["### R523 native Bluetooth evidence (static only)",
+           "", "| Component | Required imports | No candidate | Multiple candidates |",
+           "|---|---:|---:|---:|"]
+    for name,entry in sorted(audit["boundaries"].items()):
+        strong=entry["strong_imports"]
+        lines.append(f"| {name} | {len(strong)} | {sum(not v for v in strong.values())} | {sum(len(v)>1 for v in strong.values())} |")
+    lines += ["", f"Native ingress candidates: {len(audit['native_ingress_candidates'])}",
+              f"Missing named files: {len(audit['missing_named_files'])}",
+              f"Readelf errors: {len(audit['readelf_errors'])}",
+              "Runtime ABI / authorization / live handover: NOT VERIFIED.",
+              "NO INSTALL. Full candidate details in CORE.json."]
+    return "\n".join(lines)+"\n"
+
+def self_test():
+    from unittest.mock import patch
+    d=" 0x00000001 (NEEDED) Shared library: [libx.so]\n 0x0000000e (SONAME) Library soname: [libbtwcp.so]\n"
+    t="""  1: 00000000 0 FUNC GLOBAL DEFAULT UND connect@V1 (2)
+  2: 00000000 0 FUNC WEAK DEFAULT UND optional
+  3: 00000010 4 FUNC GLOBAL DEFAULT 8 entry@@V1
+  4: 00000020 4 FUNC GLOBAL HIDDEN 8 hidden
+"""
+    with patch.object(subprocess,"check_output",side_effect=[d,t]):
+        needed,soname,exports,imports=elf_meta(Path("fixture"))
+    assert needed==["libx.so"] and soname==["libbtwcp.so"]
+    assert exports=={"entry","entry@V1"} and imports=={"connect@V1":True,"optional":False}
+    providers={"upstream/libbtwcp.so":(needed,soname,exports,imports),
+               "oem/bin/btstack":([],[],set(),{"entry":True,"hidden":True}),
+               "oem/bin/unrelated":([],[],set(),{"entry":True})}
+    hits=ingress_candidates(providers)
+    assert len(hits)==1 and hits[0]["overlapping_imports"]==["entry"]
+    assert hits[0]["native_hook_verified"] is False
+    print("R523_STATIC_INTERFACE_SELF_TEST_PASS")
+
 def main(archive,root,out):
+    self_test()
     assert sha(archive.read_bytes())==RELEASE,"Wrong upstream archive"
     matches=[p for p in root.rglob("libairplay.so") if p.is_file() and sha(p.read_bytes())==AIRPLAY]
     assert matches,"Exact common OEM AirPlay library missing"
@@ -109,6 +163,12 @@ def main(archive,root,out):
        "remaining":"MU1005-specific btstack hook, native ownership and wired handover; upstream display wrapper may need replacement"}
     result["r522_native_boundary"]=audit_boundary(root,out,rows)
     (out/"CORE.json").write_text(json.dumps(result,indent=2)+"\n")
-    print(json.dumps(result,indent=2))
+    import os
+    summary=summarize_boundary(result["r522_native_boundary"])
+    print(summary)
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"],"a",encoding="utf-8") as f:f.write(summary)
     print("R521_EXACT_UPSTREAM_CORE_STAGED")
-if __name__=="__main__":main(*(Path(p) for p in sys.argv[1:]))
+if __name__=="__main__":
+    if sys.argv[1:]==["--self-test"]:self_test()
+    else:main(*(Path(p) for p in sys.argv[1:]))
