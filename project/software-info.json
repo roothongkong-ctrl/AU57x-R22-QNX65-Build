@@ -1,0 +1,13 @@
+{
+  "name": "AU57x Wireless CarPlay",
+  "name_zh": "奥迪 AU57x 无线 CarPlay",
+  "author": "匆匆那年",
+  "author_scope": "本项目原创适配、维护与整合；保留所有第三方原作者和许可",
+  "version": "R105.404",
+  "target_firmware": "MHI2_CN_AU57x_K1006_2",
+  "target_mu": "1005",
+  "status": "development / NO INSTALL / NOT VEHICLE VERIFIED",
+  "license": "GPL-3.0",
+  "third_party_notice": "NOTICE_THIRD_PARTY_CN.md",
+  "release_version": null
+}
