@@ -58,7 +58,7 @@
   ],
   "first_connection": "manual",
   "history_preserved": true,
-  "latest_review": "R487 callback boundary safety repair, parallel six independent new cases; R486 retained proof passed",
+  "latest_review": "R487 all 18 jobs pass; R486 original guest diagnostic not yet accepted",
   "next_action": "Execute original four-process diagnostic after retained virtual-device contract verification; actual native I2C commands still rejected, no successful authentication claim.",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
@@ -430,14 +430,26 @@
       "outer_harness": "failure exit1 after guest exit0; original firmware stage skipped"
     },
     "r486": {
-      "status": "RETAINED_VIRTUAL_CONTRACT_VERIFIED_OEM_EXTRACTION_IN_PROGRESS",
+      "status": "DIAGNOSTIC_WORKFLOW_PASS_REVIEW_REQUIRED",
       "scope": "verify exact unchanged lab test source and retained actual guest output before proceeding to original four-process experiment; no repeat virtual selftest",
       "run": 46486259693,
       "job": 142086516711
     },
     "r487": {
-      "status": "SUBMITTED",
-      "scope": "Actual Bluetooth autoconnect policy fix; recheck owner/wired/paired after observation and native open. Retain outstanding uncertain request until original cancellation. Six new independent callback-interruption tests plus existing automatic regression if triggered. No new OEM guest test."
+      "status": "ALL_18_JOBS_PASS",
+      "scope": "Host and ARM software policy/integration checks, not actual OEM radio or authentication.",
+      "runs": {
+        "callback": 46486849242,
+        "controller": 46486848844,
+        "regression": 46486848865,
+        "integrated_24ghz": 46486848776
+      },
+      "passed": {
+        "callback": 6,
+        "controller": 1,
+        "regression": 9,
+        "integrated_24ghz": 2
+      }
     }
   },
   "development_substeps": {
