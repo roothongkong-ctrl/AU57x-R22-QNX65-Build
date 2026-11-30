@@ -58,8 +58,8 @@
   ],
   "first_connection": "manual",
   "history_preserved": true,
-  "latest_review": "R486 four-process diagnostic success; R487 all 18 software checks passed; genuine original transport remains uninitialized",
-  "next_action": "Do not repeat the same diagnostic or make native authentication commands succeed artificially. Genuine Bluetooth transport and original MFi owner/session require supported OEM interface evidence; integrate real receiver and recovery only when ownership is proven. No installation-ready package.",
+  "latest_review": "R488 reuse existing startup code with strict proof values, four focused jobs",
+  "next_action": "Read R488 actual results; genuine OEM Bluetooth/MFi provider remains blocked pending legitimate runtime evidence. Do not rerun same virtual rejection diagnostic.",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
     "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
@@ -468,6 +468,10 @@
         "regression": 9,
         "integrated_24ghz": 2
       }
+    },
+    "r488": {
+      "status": "SUBMITTED",
+      "scope": "exact boolean proofs in existing OEM wireless dispatch and deferred start pump; four new host fault groups; no changes to stock firmware or mock authorization"
     }
   },
   "development_substeps": {
@@ -484,6 +488,15 @@
     "completed": [
       "Virtual device runtime: generic resource-manager and devctl test only",
       "Original driver to virtual device: actual QNX diagnostic command reaches test endpoint, rejected as intended; no successful native I2C/auth"
+    ]
+  },
+  "development_major": {
+    "remaining": 3,
+    "scope": "User-approved grouped plan; 6 existing unfinished substeps retained",
+    "items": [
+      "Original wireless interface binding (Bluetooth, real authentication, existing Wi-Fi)",
+      "Integrate existing receiver/start/media/reconnect/teardown",
+      "First-connect SD test and rollback packages"
     ]
   }
 }

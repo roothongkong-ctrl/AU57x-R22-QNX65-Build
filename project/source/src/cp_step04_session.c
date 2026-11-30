@@ -228,8 +228,13 @@ int cp_s4_wireless_pump(struct cp_step04_session *s){
  if(!s->wifi_request_pending&&
     (s->wireless.start_sent||!s->wireless.availability_seen))return CP_WL_NOT_READY;
  if(s->wireless_proof(s->wireless_ctx,s->epoch,s->link.generation,&p)!=1||
-    p.wired_active||!p.sole_dio_owner||
-    !p.verified_control_session||!p.live_hotspot)return CP_WL_NOT_READY;
+    p.wired_active!=0||p.sole_dio_owner!=1||
+    p.verified_control_session!=1||p.live_hotspot!=1){
+  s->wireless.authenticated=0;
+  s->wireless.hotspot_ready=0;
+  s->wireless.airplay_ready=0;
+  return CP_WL_NOT_READY;
+ }
  if(s->wifi_request_pending){
   /* This is an internal replay of a previously decoded 5702 trigger,
    * not an invented phone message or authentication event. No raw
@@ -239,7 +244,10 @@ int cp_s4_wireless_pump(struct cp_step04_session *s){
   if(r==CP_WL_OK||r==CP_WL_LIMIT_REACHED)s->wifi_request_pending=0;
   return r;
  }
- if(!p.network_airplay_ready)return CP_WL_NOT_READY;
+ if(p.network_airplay_ready!=1){
+  s->wireless.airplay_ready=0;
+  return CP_WL_NOT_READY;
+ }
  s->wireless.authenticated=1;
  s->wireless.hotspot_ready=1;
  s->wireless.airplay_ready=1;

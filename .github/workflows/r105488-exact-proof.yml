@@ -1,0 +1,28 @@
+name: R488 exact wireless proof integration (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105488-exact-proof.yml','lab/mu1005_exact_proof/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        case: [auth, wifi, receiver, state]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build actual Wi-Fi and startup control modules
+        run: |
+          set -euxo pipefail
+          s=project/source/src
+          cc -std=c99 -Wall -Wextra -Werror -g -O1 -fsanitize=undefined -fno-sanitize-recover=all -I"$s" lab/mu1005_exact_proof/check.c "$s/cp_oem_boundary.c" "$s/cp_wireless.c" "$s/cp_csm.c" "$s/cp_event.c" -o /tmp/r488-check
+      - name: Verify invalid evidence cannot start Wi-Fi or CarPlay
+        env:
+          CASE: ${{ matrix.case }}
+        run: /tmp/r488-check "$CASE"

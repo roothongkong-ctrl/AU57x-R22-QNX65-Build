@@ -12,7 +12,7 @@ static uint16_t rd16(const uint8_t *p) {
     return (uint16_t)(((uint16_t)p[0]<<8)|p[1]);
 }
 static int ready(const struct cp_wireless *s) {
-    return s && s->authenticated && s->hotspot_ready && s->session && s->send;
+    return s && s->authenticated==1 && s->hotspot_ready==1 && s->session && s->send;
 }
 void cp_wireless_init(struct cp_wireless *s, const struct cp_session *session,
                       cp_send_csm sender,void *sender_context) {
@@ -68,8 +68,8 @@ static int transmit(struct cp_wireless *s,int start) {
 }
 int cp_wireless_start_if_ready(struct cp_wireless *s){
  int r;
- if(!ready(s)||!s->availability_seen||s->wireless_available!=1||
-    !s->airplay_ready)return CP_WL_NOT_READY;
+ if(!ready(s)||s->availability_seen!=1||s->wireless_available!=1||
+    s->airplay_ready!=1)return CP_WL_NOT_READY;
  if(s->start_sent>=START_MAX)return CP_WL_LIMIT_REACHED;
  r=transmit(s,1);
  if(r==CP_WL_OK)s->start_sent++;
