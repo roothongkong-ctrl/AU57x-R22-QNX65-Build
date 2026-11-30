@@ -19,7 +19,7 @@ jobs:
           set -euo pipefail
           mkdir -p firmware report
           gh run download 46357888342 --repo "$GITHUB_REPOSITORY" --name Audi-K0384-original --dir firmware
-          (cd firmware && sha256sum -c K0384.sha256)
+          sha256sum -c firmware/K0384.sha256
           7z t firmware/K0384.rar > "$RUNNER_TEMP/archive-test.txt"
           tail -n 6 "$RUNNER_TEMP/archive-test.txt"
           7z l -slt firmware/K0384.rar > "$RUNNER_TEMP/k0384-list.txt"
