@@ -27,6 +27,7 @@ int mu_bt_pulse_idle(MuBtPulse*p){return p&&load(&p->pending)==0;}
 #if defined(__QNXNTO__) && defined(__arm__) && UINTPTR_MAX == UINT32_MAX
 #include "bt_owner_identity.h"
 #include "bt_startup_snapshot.h"
+#include "bt_live_match.h"
 #include <time.h>
 /* Native util::SharedPtrDefaultBase is three words, not two. */
 typedef struct {uint32_t control,object,counter;} Share;
@@ -125,30 +126,25 @@ static int begin(const MuBtQueuePulseBinding*b,const MuBtNotifyBinding*boot,int(
     au100_route_select(boot->proof.route_evidence)!=AU100_GRAFT_RFCOMM_ROUTE))return -1;
  if(b->enter(b->lease_context)!=1)return -1;
  if(!boot&&o->owner_ready(o->opaque)!=1){b->leave(b->lease_context);return -1;}
- /* Use the actual initialized stock instance instead of requiring an
-  * externally guessed pointer. Resolve under the existing lifetime lease.
-  * Copy both bindings; q stores them by value before this call returns. */
- if(!o->services_address||!o->comm_load_bias||!b->util_load_bias){
-  uint32_t s=o->services_address,u=b->util_load_bias,m=o->comm_load_bias;
-  if(!s)s=mu_bt_sdk_service_address(o->read_live,o->opaque);
-  if(!s){b->leave(b->lease_context);return -1;}
-  if(!u||!m){
-   uint32_t actual_u,actual_m;
-   if(!mu_bt_library_biases(o->read_live,o->opaque,&actual_u,&actual_m)||
-      (u&&u!=actual_u)||(m&&m!=actual_m)){
-    b->leave(b->lease_context);return -1;
-   }
-   u=actual_u;m=actual_m;
+ /* Resolve the live original instance and both mapped libraries even
+  * when a caller supplies all three addresses. Never accept cached pointers
+  * solely because their bytes resemble a valid older OEM object. */
+ {
+  MuBtLiveMatch match;
+  if(!mu_bt_match_live(o->read_live,o->opaque,o->services_address,
+       b->util_load_bias,o->comm_load_bias,&match)){
+   b->leave(b->lease_context);return -1;
   }
-  discovered=*b;discovered.owner.services_address=s;
-  discovered.owner.comm_load_bias=m;discovered.util_load_bias=u;
+  discovered=*b;discovered.owner.services_address=match.service;
+  discovered.owner.comm_load_bias=match.comm;discovered.util_load_bias=match.util;
   b=&discovered;o=&b->owner;
   if(boot){
-   discovered_boot=*boot;discovered_boot.owner.services_address=s;
-   discovered_boot.owner.comm_load_bias=m;boot=&discovered_boot;
+   discovered_boot=*boot;discovered_boot.owner.services_address=match.service;
+   discovered_boot.owner.comm_load_bias=match.comm;boot=&discovered_boot;
   }
  }
- if(!mu_bt_sdk_lifecycle_sites(o->read_live,o->opaque)||!resolve(b)||!mu_bt_sdk_started(o->services_address,o->read_live,o->opaque)||
+ if(!mu_bt_sdk_lifecycle_sites(o->read_live,o->opaque)||!resolve(b)||
+    mu_bt_sdk_service_address(o->read_live,o->opaque)!=o->services_address||
     !(boot?mu_bt_osapi_target(o->comm_load_bias,o->read_live,o->opaque,&id):
       mu_bt_osapi_identity(o->comm_load_bias,tid(),o->read_live,o->opaque,&id))||
     o->read_live(o->opaque,id.factory,f,sizeof f)!=1||le(f+4)!=id.shared_control||

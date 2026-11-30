@@ -1,0 +1,32 @@
+name: R511 live OEM address matching
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105511-live-match.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  match-host:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          b=project/source/legacy_mu1005/bluetooth
+          gcc -std=c99 -Wall -Wextra -Werror -I"$b" tests/test_bt_live_match.c -o /tmp/r511
+          /tmp/r511
+  qnx-arm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - run: |
+          docker run --rm -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 bash -ec '
+            b=project/source/legacy_mu1005/bluetooth
+            C=arm-unknown-nto-qnx6.5.0eabi-gcc
+            "$C" -std=gnu99 -D_QNX_SOURCE -O2 -Wall -Wextra -Werror -fPIC -I"$b" -c "$b/bt_queue_pulse.c" -o /tmp/r511.o
+            arm-unknown-nto-qnx6.5.0eabi-readelf -h /tmp/r511.o | grep -E "Machine:.*ARM"
+          '
