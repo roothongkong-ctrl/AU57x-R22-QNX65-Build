@@ -1,0 +1,50 @@
+name: NAS 3.723 R83 checksum optimization test (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/nas723-r83-speed.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: lab/nas723_delta
+          persist-credentials: false
+      - name: Test all SHA padding boundaries and streamed chunks
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/r83speed
+          cd /tmp/r83speed
+          cp "$GITHUB_WORKSPACE/lab/nas723_delta/LegacySha256R83.java" .
+          git -C "$GITHUB_WORKSPACE" fetch --depth 1 origin 6c9caaa91fb5210180515357d1669f994992a226
+          git -C "$GITHUB_WORKSPACE" show 6c9caaa91fb5210180515357d1669f994992a226:lab/nas723_delta/LegacySha256R63.java > LegacySha256R63.java
+          cat > Test.java <<'JAVA'
+          import java.util.Random;
+          import java.security.MessageDigest;
+          public class Test {
+            static String ref(byte[] a)throws Exception{byte[] d=MessageDigest.getInstance("SHA-256").digest(a);StringBuffer b=new StringBuffer();for(int i=0;i<d.length;i++){String s=Integer.toHexString(d[i]&255);if(s.length()==1)b.append('0');b.append(s);}return b.toString();}
+            public static void main(String[] a)throws Exception{
+              Random r=new Random(83);
+              for(int len=0;len<257;len++){byte[] b=new byte[len];r.nextBytes(b);String h=ref(b);if(!h.equals(LegacySha256R83.digest(b)))throw new Error("length "+len);for(int step=1;step<72;step++){LegacySha256R83 s=new LegacySha256R83();for(int p=0;p<len;p+=step)s.update(b,p,Math.min(step,len-p));if(!h.equals(s.finish()))throw new Error("stream "+len+" "+step);}}
+              byte[] b=new byte[53119874];r.nextBytes(b);String h=ref(b);
+              for(int i=0;i<2;i++){if(!h.equals(LegacySha256R63.digest(b))||!h.equals(LegacySha256R83.digest(b)))throw new Error("warm up");}
+              for(int i=0;i<3;i++){long t=System.nanoTime();if(!h.equals(LegacySha256R63.digest(b)))throw new Error("old");long m=System.nanoTime();if(!h.equals(LegacySha256R83.digest(b)))throw new Error("new");long e=System.nanoTime();System.out.println("R83_SHA_HOST_MS old="+(m-t)/1000000+" new="+(e-m)/1000000);}
+              System.out.println("R83_SHA_TEST_OK 18247 STREAM CASES + 53119874 BYTES");
+            }
+          }
+          JAVA
+          javac --release 8 *.java
+          python3 - <<'PY'
+          import pathlib
+          for p in pathlib.Path('.').glob('Legacy*.class'):
+              b=bytearray(p.read_bytes());b[6:8]=bytes([0,46]);p.write_bytes(b)
+          PY
+          java -Xverify:all Test
+          # Independently verify real file command path as used in scripts.
+          head -c 53119874 /dev/urandom > sample.bin
+          test "$(java -Xverify:all LegacySha256R83 sample.bin)" = "$(sha256sum sample.bin | cut -d' ' -f1)"
+          echo R83_FILE_HASH_OK
