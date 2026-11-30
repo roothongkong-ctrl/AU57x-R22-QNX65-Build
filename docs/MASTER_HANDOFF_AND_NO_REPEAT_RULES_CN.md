@@ -21,7 +21,9 @@
 - R378 commit789f2c3bcfd3200b909956c8335bc491229cc788：固定原版二进制，仅定位 wcpd type1/type3 分支与 libbthook 原版RF callback/queue producer（符号候选，不假定地址），补齐连接成功和断开通知格式；{"id":46325985772,"name":"R105.378 Congo connection lifecycle frame evidence (NO INSTALL)","status":"queued","conclusion":null}。
 - R378 run46325985772/job141544764872 SUCCESS，已读实际日志：wcpd type1分支0x109318保存连接ID、0x109388 out_bytes、0x1093c4 dio_ensure（session_running检查后）；type3分支清理状态。libbthook queue_push 0x168c 已证实头字段，但当前取得的主RF callback窗口未覆盖全部type1/type3生产者，AA callback不可代替CarPlay。DIO调用发生在type1处理路径，是否另有前置条件需读dio_ensure完整函数。
 - R379/R380 commit ada8f53f1d5a00228d773173ac925e430bf76f66 并行提交。R379一次提取主queue_push实际调用者与dio_ensure完整函数/调用者，确认连接通知和DIO启动条件；{"id":46326230760,"name":"R105.379 Congo lifecycle and DIO startup parallel evidence (NO INSTALL)","status":"queued","conclusion":null}。R380新增congo_tx.h/test_congo_tx.c，将原有IPC输出DATA映射到Congo连接ID、处理分段写入，只有整帧成功才提交原有credit计数，控制帧暂留待处理；{"id":46326230750,"name":"R105.380 outgoing DATA partial-write regression (NO INSTALL)","status":"queued","conclusion":null}。
-- 下一任务：读取R379/380实际结果；若失败先修复，再以证实的type1/type3生产参数完成生命周期发送与真正owner/socket接线；并行处理DIO真实接入。不能把静态证据或fixture当实车连接，不重建已通过的QNX缓存。
+- R379 run46326230760/job141545561770 SUCCESS，主CarPlay queue_push 0x55ac type1/len0，0x5740 type3/len0，0x5d20 type2 DATA，0x57e4 type5/len6，另type6/len6。AA callback的type1/len6不可用作CarPlay。dio_ensure 0x1058f0：检查启用标志、PID文件、原厂USB运行、proj_blocked，15秒重试限制，执行原版命令；type1路径0x1093c4调用。未证明可直接修改MU1005原厂SI启动顺序。
+- R380 run46326230750/job141545561754 SUCCESS，DATA发送整帧提交credit测试通过。
+- R381 c882c673d1aa35a68ea033a5619a075984ac4e5e 新增congo_lifecycle.h/test_congo_lifecycle.c：原有RF连接事件14字节转换为Congo8字节type1；DATA沿用R380；断开type3保留旧ID且仅允许原generation+1的断开态；完整写入后才消费原队列，不跨代。CI {"id":46327204216,"name":"R105.381 original CarPlay lifecycle TX (NO INSTALL)","status":"queued","conclusion":null}。未接实车socket或owner。下一任务：检查R381真实结果，优先真实socket和owner调度接线、type5/6用途及DIO启动路径，不重复静态头字段分析。
 - NO INSTALL，保留原厂有线及真实MFi；固件归档run45923122041 artifact15166526723有效至2026-12-27；完整qemu-mhi2仅辅助，MU1005未明确支持。
 
 ## 1. 新会话先读这里（不依赖旧聊天）
