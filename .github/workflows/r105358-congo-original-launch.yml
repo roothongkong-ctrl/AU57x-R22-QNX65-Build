@@ -1,4 +1,4 @@
-name: R105.408 original iAP2 runtime and explicit GPU candidate (NO INSTALL)
+name: R105.415 original wireless services on exact OEM microkernel (NO INSTALL)
 on:
   push:
     branches: [mu1005-si-cprx-real-review]
@@ -75,13 +75,26 @@ jobs:
           docker run --rm -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 arm-unknown-nto-qnx6.5.0eabi-gcc -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -O2 "-DDONOR_NAME=\"$DAEMON\"" "-DDONOR_PORT=$PORT" lab/mu1005_congo_final/original_daemon_launch.c -lsocket -o original-launch
           cp toolchain/tests/qemu-run.sh toolchain/tests/qemu-original.sh
           python3 integration/mu1005_donor_daemon/prepare_qnx_donor_ifs.py toolchain/tests/qemu-original.sh
-          python3 lab/mu1005_congo_final/original_daemon_guest.py toolchain/tests/qemu-original.sh stage "$DAEMON"
-          QNX_CONGO_BOOT_DRIVER="$PWD/lab/mu1005_congo_final/original_daemon_boot.py" QNX_DONOR_LAB="$PWD/stage/$DAEMON" QNX_CONGO_STAGE="$PWD/stage" QEMU_KEEP_LOG="$PWD/evidence/qemu.log" QEMU_RUN_SECS=18 QEMU_TIMEOUT=65 bash toolchain/tests/qemu-original.sh "$PWD/original-launch" 8.5 | tee evidence/launch.log
-          # Capture actual process diagnostics, never mark an exit as a connection.
+          python3 lab/mu1005_congo_final/original_daemon_guest.py toolchain/tests/qemu-original.sh stage "$DAEMON" "$RUNNER_TEMP/original/stage1/tree/proc/boot"
+          # OEM procnto does not print the SDK exit-status line. Require actual
+          # listener witness and completed guest script; never promote a crash.
+          set +e
+          QNX_OEM_BOOT="$RUNNER_TEMP/original/stage1/tree/proc/boot" QNX_CONGO_BOOT_DRIVER="$PWD/lab/mu1005_congo_final/original_daemon_boot.py" QNX_DONOR_LAB="$PWD/stage/$DAEMON" QNX_CONGO_STAGE="$PWD/stage" QEMU_KEEP_LOG="$PWD/evidence/qemu.log" QEMU_RUN_SECS=18 QEMU_TIMEOUT=65 bash toolchain/tests/qemu-original.sh "$PWD/original-launch" 8.5 2>&1 | tee evidence/launch.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          echo "GUEST_RUNNER_RC=$rc"
           grep -E "DONOR_TMP_|DONOR_LOG_|ORIGINAL_DAEMON_" evidence/launch.log || true
+          test -s evidence/qemu.log
+          grep -F "@@QNXRUN-END@@" evidence/qemu.log
+          grep -F "ORIGINAL_DAEMON_LOOPBACK_LISTEN $DAEMON $PORT NO_PHONE_NO_MFI" evidence/launch.log
+          ! grep -Eq 'terminated SIG|ORIGINAL_DAEMON_EXIT|ORIGINAL_DAEMON_SPAWN_FAILED|ORIGINAL_DAEMON_WAIT_FAILED' evidence/launch.log
+          if [ "$rc" -ne 0 ]; then
+            grep -F "program exit status missing" evidence/launch.log
+          fi
+          echo "OEM_GUEST_LISTENER_ONLY; NOT PHONE AUTHENTICATION"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: R105408-${{ matrix.daemon }}-original-diagnostics-NO-INSTALL
+          name: R105415-${{ matrix.daemon }}-original-diagnostics-NO-INSTALL
           path: evidence/
           if-no-files-found: warn

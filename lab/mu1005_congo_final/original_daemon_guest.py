@@ -59,4 +59,12 @@ one('cp "$BIN" "$WORK/$NAME"', 'cp "$BIN" "$WORK/$NAME"\ncp "$QNX_CONGO_STAGE-oe
 one('export MKIFS_PATH=/w:$T/boot/sys:$T/bin:$T/sbin:$T/lib:$T/usr/lib',
     'cp /w/oem-libc.so.3 /w/libc.so.3\nexport MKIFS_PATH=/w:$T/boot/sys:$T/bin:$T/sbin:$T/lib:$T/usr/lib')
 one('libc.so.3\nlibm.so.2','[+raw +page_align perms=0555] libc.so.3\nlibm.so.2')
+# R414 confirmed the exact target kernel executes the previously failing
+# Thumb NEON after a sleep without any instruction workaround.
+import hashlib
+boot=Path(sys.argv[4])
+kernel=boot/"procnto-smp-instr"
+assert hashlib.sha256(kernel.read_bytes()).hexdigest()=="61b0eec5495af01b31597bb3a98938d70da5047a9783f91d02361582ed8cf3a5"
+one('cp "$BIN" "$WORK/$NAME"', 'cp "$BIN" "$WORK/$NAME"\ncp "$QNX_OEM_BOOT/procnto-smp-instr" "$WORK/oem-procnto"')
+one('cp /w/oem-libc.so.3 /w/libc.so.3','cp /w/oem-libc.so.3 /w/libc.so.3\ncp /w/oem-procnto /w/procnto-smp')
 p.write_text(s)
