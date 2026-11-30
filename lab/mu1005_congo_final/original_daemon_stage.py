@@ -3,6 +3,7 @@
 Private runner only. No fake MFi, no modified vendor binaries, no install.
 """
 import collections,hashlib,pathlib,re,subprocess,sys,tarfile,tempfile
+from original_daemon_elf import needed
 archive,out=map(pathlib.Path,sys.argv[1:3])
 daemon=sys.argv[3]
 stockroot=pathlib.Path(sys.argv[4])
@@ -41,9 +42,9 @@ if stockroot.is_dir():
         if not q.is_relative_to(root) or not 0<q.stat().st_size<12000000:continue
         with q.open("rb") as fp:
             if elf(fp.read(20)):stock[f.name].append(q)
-todo=[daemon,"libwcpshim.so"]
+todo=[daemon,"libwcpshim.so","libcpp-ne.so.5"]  # R404 actual dlopen error, original donor runtime
 if daemon=="wcppaird":todo.append("libairplay.so")
-seen=set();missing={}
+seen=set();missing={};sdk_required=set()
 while todo:
     n=todo.pop(0)
     if n in seen:continue
@@ -53,15 +54,17 @@ while todo:
     for area in order:
         if (area,n) in donor:d=donor[area,n];origin="donor/"+area;break
     if d is None and n in sdk:
-        print("SDK_PROVIDER",n);continue
+        print("SDK_PROVIDER",n);sdk_required.add(n);continue
     if d is None:
         hits={sha(q.read_bytes()):q for q in stock.get(n,[])}
-        if len(hits)==1:d=next(iter(hits.values())).read_bytes();origin="target-app70"
+        if len(hits)==1:d=next(iter(hits.values())).read_bytes();origin="target-original"
         else:missing[n]="ambiguous" if hits else "absent";continue
     f=out/n;f.write_bytes(d)
     print("ORIGINAL_FILE",n,origin,sha(d))
-    needed=re.findall(r"\(NEEDED\).*?\[([^\]]+)\]",subprocess.check_output(["readelf","-dW",str(f)],text=True))
-    todo.extend(needed)
+    deps=needed(d)
+    print("REAL_DT_NEEDED",n,deps)
+    todo.extend(deps)
 print("ALL_DISCOVERED_UNRESOLVED",missing)
 if missing:raise SystemExit("Original dependency closure incomplete; no fabricated libraries")
+out.with_name(out.name+"-sdk.txt").write_text("\n".join(sorted(sdk_required))+"\n")
 print("PINNED_ORIGINAL",daemon,sorted(f.name for f in out.iterdir()))

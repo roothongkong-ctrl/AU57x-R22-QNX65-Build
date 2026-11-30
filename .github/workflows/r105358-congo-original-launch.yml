@@ -1,4 +1,4 @@
-name: R105.404 original daemon app70 and stage2 dependency closure (NO INSTALL)
+name: R105.405 original wcpd actual dynamic-load closure (NO INSTALL)
 on:
   push:
     branches: [mu1005-si-cprx-real-review]
@@ -15,8 +15,7 @@ jobs:
         include:
           - daemon: wcpd
             port: 57342
-          - daemon: wcppaird
-            port: 57343
+          # Pair service is paused until the four real NVIDIA providers are recovered.
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -63,6 +62,7 @@ jobs:
           git -C toolchain remote add origin https://github.com/luka-dev/qnx65-armv7-toolchain
           git -C toolchain fetch --depth 1 origin baa45224f18ae6b13c2e9c77c6663bb8181eb6a1
           git -C toolchain checkout --detach FETCH_HEAD
+          python3 lab/mu1005_congo_final/test_original_daemon_elf.py
           docker run --rm qnx65-armv7-toolchain:8.5 sh -ec 'T=/opt/qnx650/target/qnx6/armle-v7; ls "$T/lib" "$T/usr/lib"' > sdk-names.txt
           python3 lab/mu1005_congo_final/original_daemon_stage.py donor/MHI2QC_3638/wcp.tar.gz stage "$DAEMON" "$RUNNER_TEMP/original" sdk-names.txt | tee evidence/dependency-closure.log
           command -v qemu-system-arm || { sudo apt-get update -qq; sudo apt-get install -y -qq qemu-system-arm; }
@@ -80,6 +80,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: R105404-${{ matrix.daemon }}-original-diagnostics-NO-INSTALL
+          name: R105405-${{ matrix.daemon }}-original-diagnostics-NO-INSTALL
           path: evidence/
           if-no-files-found: warn

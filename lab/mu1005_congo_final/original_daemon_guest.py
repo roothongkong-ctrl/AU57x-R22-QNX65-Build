@@ -43,4 +43,14 @@ one('seen=" libc.so.3 libm.so.2 libsocket.so.3 "',
 # A real missing target SDK dependency is evidence, not permission to stub it.
 one('cp "$T/lib/$lib" "/w/$lib" 2>/dev/null || cp "$T/usr/lib/$lib" "/w/$lib" || exit 1',
     'cp "$T/lib/$lib" "/w/$lib" 2>/dev/null || cp "$T/usr/lib/$lib" "/w/$lib" || { echo "DONOR_DEPENDENCY_UNAVAILABLE $exe $lib" >&2; exit 1; }')
+# Stage SDK providers detected from program headers even for sectionless ELF.
+sdk=stage.with_name(stage.name+"-sdk.txt").read_text().split()
+for n in sdk:assert re.fullmatch(r"[A-Za-z0-9_.+-]+",n)
+sdk=[n for n in sdk if n not in ("libc.so.3","libm.so.2","libsocket.so.3")]
+prefix='\n'.join('cp "$T/lib/'+n+'" "/w/'+n+'" 2>/dev/null || cp "$T/usr/lib/'+n+'" "/w/'+n+'" || exit 1\necho "[+raw +page_align perms=0555] '+n+'" >> /w/test.build' for n in sdk)
+if sdk:
+    a='pending="io-pkt-v4-hc ifconfig slogger random '+name+' '+' '.join(libs)+'"'
+    one(a,prefix+'\n'+a[:-1]+' '+' '.join(sdk)+'"')
+    a='seen=" libc.so.3 libm.so.2 libsocket.so.3 '+' '.join(libs)+' "'
+    one(a,a[:-1]+' '.join(sdk)+' "')
 p.write_text(s)
