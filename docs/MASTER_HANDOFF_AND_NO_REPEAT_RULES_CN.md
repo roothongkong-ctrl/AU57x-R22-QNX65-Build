@@ -6,6 +6,8 @@
 状态：**研发中 / NO INSTALL / 无线首连未验收**
 
 ## 新对话先读：R449 接续卡（覆盖下方历史任务及旧进度）
+- R449 实际结果：commit 86179af8c9c27427c52f079375e768aab241a8e2，run46438577476 job141917125723 与 run46438578115 job141917131213 均 SUCCESS；实际日志 R449_RAM_RECEIVER_PORT_MATCH_15000；原生ARM控制库artifact15389111177（28807字节，R105449-RAM-CONTROL-NO-INSTALL）。保留R448实际RAM接收器运行成果；此轮只有端口编码与编译验收，不是实车认证或原厂owner。停止重复外围测试；仍缺生产运行入口及MFi授权，不发布盲注入包。下一步必须是实际兼容组件或受控同型号台架，而非新增空壳回调/模拟。用户希望自己停车验收，但现阶段无完整首连试运行包。
+
 
 - R448 run46437399411/job141912955946 SUCCESS，实际日志 R448_RAM_ONLY_SPAWN_NO_TRANSPORT_SHIM、AirPlay servers started、监听 TCP15000、R448_RAM_RECEIVER_ALIVE_NO_PHONE_NO_MFI、R448_RAM_KEY_FILE_CREATED、R448_RAM_CHILD_REAPED raw=15。artifact15387503058，4064字节；仅隔离QNX guest，外层runner rc1，网络多播组errno249未通过；真实监听及退出日志成立，不代表实体网络或MFi。采用原版maps provider、不加载transport shim、不启动视频。真实车机副作用及退出恢复未验证。
 - R449 发现实际集成差异：R445/R447 控制库仅接受5000，R448 临时receiver监听15000。仅修改现有cp_omonob_session_init，兼容两个已观察端口，仍需真实owner提供live port；保留拒绝其他端口，增加现有编码器实际4301端口参数15000字节验证。复用R447 QNX ARM编译流程；CI待结果。不是重写协议或重复R448接收器启动。尚无实际原厂蓝牙owner与MFi硬件授权，不能称已打通首连；6项不减少。不能提供实车安装包或启用不兼容libbtwcp。完成端口修正后停止重复外围测试，重点在获得实际OEM运行接口或同型号台架。
