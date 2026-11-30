@@ -2,10 +2,13 @@
 
 更新：2026-11-30 16:09（用户当地时间）
 研发分支：`mu1005-si-cprx-real-review`
-最新交接：**R444（原版蓝牙接口精确适配核对）**
+最新交接：**R445（复用既有启动编码器与原版接收器配对公钥）**
 状态：**研发中 / NO INSTALL / 无线首连未验收**
 
-## 新对话先读：R444 接续卡（覆盖下方历史任务及旧进度）
+## 新对话先读：R445 接续卡（覆盖下方历史任务及旧进度）
+
+- R445 实际新增 lab/mu1005_omonob_session/cp_omonob_session.[ch]，把原版receiver已证的 pk.txt（64 hex，可选LF/CRLF）、port5000、srcvers320.17 与本工程既有 DiPlay cp_csm.c 的 4301/5703 编码器连接；不重写协议、不复制旧测试身份、不改原版库。调用者仍须真实提供当前接收器身份及AP、认证控制会话/原厂owner；本适配只构造参数，不读取车辆、发送消息或证明鉴权。新增主机fixture核查原有4301的公钥参数字节及5703，并拒绝错误长度/字符/端口/版本。新 CI 未出；不是蓝牙接通，也没有SD包。用户要求手动首连优先、保留原厂有线及仪表投屏。R444 已确认闭源蓝牙库存在其他固件profile，原作者v3.2 release 2026-11-17，MU1005/AU57x/K1006 issue精确搜索均无结果。不能强制启用或改校验。余下真正障碍仍是实际原厂蓝牙owner与MFi控制会话绑定；不再重复基础测试。
+
 - R444 run46420536550/job141854235429 SUCCESS，实际日志原版 libbtwcp 导出 pthread_cond_timedwait、pthread_cond_wait、pthread_setname_np，导入 dlsym/devctl 等，含 MU1102/bench-896c9d58、MU1440/d2b55046 (MU1102 +8)、CarPlayStart、WiFiInfo、MFi、RFCOMM、BTWCP_PK 等字符串；直接 literal branch 候选为空，不能反推无固定地址或可直接移植。用户确认原作者首次手动蓝牙+热点方案，不要求自动重连。原版 receiver/配对数据已成功，保留其原样；本车蓝牙适配须有实际可复用的目标 owner 或原作者可移植源代码，不以替换哈希/强制启用代替。R103 已有 LinkEngine、R98原厂蓝牙适配研究，不能把 Congo 专用通信接口直接交给 omonob receiver；不重新实现已存在协议，也不重开旧扫描。此轮仅确认结果、锁定手动方案和同步记录，无新运行代码或CI，尚无可执行实车包。原厂有线及仪表投屏不动。
 
 

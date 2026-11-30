@@ -1,0 +1,18 @@
+name: R105.445 reuse existing startup encoder with receiver public key (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105445-receiver-session.yml','lab/mu1005_omonob_session/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  existing-encoder:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify existing encoder accepts unchanged receiver key contract
+        run: |
+          set -eux
+          cc -std=c99 -Wall -Wextra -Werror -Iproject/source/src -Ilab/mu1005_omonob_session project/source/src/cp_csm.c lab/mu1005_omonob_session/cp_omonob_session.c lab/mu1005_omonob_session/test.c -o /tmp/r445-test
+          /tmp/r445-test
