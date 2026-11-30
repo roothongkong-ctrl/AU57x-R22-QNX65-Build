@@ -1,0 +1,62 @@
+name: Renew K0384 research firmware
+on:
+  schedule:
+    - cron: '23 1 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/renew-k0384.yml']
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: k0384-firmware-renewal
+  cancel-in-progress: false
+jobs:
+  renew:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Check remaining retention
+        id: check
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GH_REPO/actions/artifacts?name=Audi-K0384-original&per_page=100" > "$RUNNER_TEMP/k0384-artifacts.json"
+          latest=$(jq -cs '[.[].artifacts[] | select(.name == "Audi-K0384-original" and .expired == false)] | sort_by(.expires_at) | last // {}' "$RUNNER_TEMP/k0384-artifacts.json")
+          expiry=$(jq -r '.expires_at // empty' <<< "$latest")
+          run_id=$(jq -r '.workflow_run.id // empty' <<< "$latest")
+          if [[ -n "$expiry" ]] && (( $(date -u -d "$expiry" +%s) > $(date -u +%s) + 172800 )); then
+            echo "renew=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "renew=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+      - name: Restore original archive
+        if: steps.check.outputs.renew == 'true'
+        shell: bash
+        env:
+          PRIOR_RUN: ${{ steps.check.outputs.run_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p firmware
+          if [[ -n "$PRIOR_RUN" ]]; then
+            gh run download "$PRIOR_RUN" --repo "$GH_REPO" --name Audi-K0384-original --dir firmware
+            (cd firmware && sha256sum --check K0384.sha256) || sha256sum --check firmware/K0384.sha256
+          else
+            curl --fail --location --retry 3 --connect-timeout 20 --max-time 2700 --output firmware/K0384.rar 'https://ccnnai.duckdns.org:1232/share/%E5%A5%A5%E8%BF%AA%E5%9B%BA%E4%BB%B6K0384.rar'
+          fi
+          python3 -c 'from pathlib import Path; f=Path("firmware/K0384.rar").open("rb"); assert f.read(7)==bytes.fromhex("526172211a0700") or (f.seek(0)==0 and f.read(8)==bytes.fromhex("526172211a070100")), "Not a RAR archive"'
+          (cd firmware && sha256sum K0384.rar > K0384.sha256)
+      - name: Renew for seven days
+        if: steps.check.outputs.renew == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Audi-K0384-original
+          path: firmware/
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
