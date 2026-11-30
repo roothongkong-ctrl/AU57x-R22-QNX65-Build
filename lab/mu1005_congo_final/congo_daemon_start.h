@@ -16,11 +16,24 @@ typedef struct {
   * before exec or an unrelated TCP listener is not readiness. */
  int (*listener_owned)(void*,pid_t,unsigned);
 } MuCongoDaemonConfig;
+/* Supervisor-thread diagnostic only. No authentication success implied.
+ * detail is errno for device/wait/spawn errors, raw wait status for exit.
+ * timed_out preserves the last observed blocking reason. */
+typedef enum {
+ MU_CONGO_START_NONE=0, MU_CONGO_WAIT_DEVICE, MU_CONGO_WAIT_AUTH,
+ MU_CONGO_PAIR_START, MU_CONGO_WAIT_PAIR_LISTENER, MU_CONGO_PAIR_EXIT,
+ MU_CONGO_PAIR_WAIT_ERROR, MU_CONGO_DAEMON_START,
+ MU_CONGO_WAIT_DAEMON_LISTENER, MU_CONGO_DAEMON_EXIT,
+ MU_CONGO_DAEMON_WAIT_ERROR, MU_CONGO_AUTH_LOST,
+ MU_CONGO_ADMISSION_LOST, MU_CONGO_LISTENER_LOST, MU_CONGO_START_READY
+} MuCongoStartReason;
 typedef struct {
  MuCongoDaemonConfig config;
  pid_t pair,daemon;
  uint64_t deadline;
  int phase;
+ MuCongoStartReason reason;
+ int detail, timed_out;
 } MuCongoDaemonStart;
 /* 0 pending; 1 both exact original listeners verified; -1 terminal.
  * The config and its strings are immutable until both children retire. */

@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "congo_daemon_start.h"
 #include <string.h>
+#include <errno.h>
 #include <stdio.h>
 #include <unistd.h>
 #include <sys/stat.h>
@@ -72,45 +73,60 @@ static pid_t child_start(const MuCongoDaemonConfig*c,int pair){
  int map[]={0,1,2};
  return spawn(helper,3,map,NULL,av,env);
 #else
- (void)av;(void)env;return -1; /* never run donor on host */
+ (void)av;(void)env;errno=ENOSYS;return -1; /* never run donor on host */
 #endif
 }
-static int child_live(pid_t*p){
+static int child_live(pid_t*p,int*detail){
+ if(detail)*detail=0;
  if(*p<=0)return 0;
  int status;pid_t r=waitpid(*p,&status,WNOHANG);
  if(r==0)return 1;
- if(r==*p){*p=0;return 0;}
+ if(r==*p){if(detail)*detail=status;*p=0;return 0;}
+ if(detail)*detail=errno;
  return -1;
 }
-static int fail(MuCongoDaemonStart*s){s->phase=-1;return -1;}
+static int observe(MuCongoDaemonStart*s,MuCongoStartReason why,int detail){
+ s->reason=why;s->detail=detail;return 0;
+}
+static int fail(MuCongoDaemonStart*s,MuCongoStartReason why,int detail){
+ observe(s,why,detail);s->phase=-1;return -1;
+}
 int mu_congo_daemon_begin(MuCongoDaemonStart*s,const MuCongoDaemonConfig*c,uint64_t now){
  if(!s||s->phase||s->pair||s->daemon||now>UINT64_MAX-90000u||!authority(c))return -1;
- s->config=*c;s->deadline=now+90000u;s->phase=1;return 0;
+ s->config=*c;s->deadline=now+90000u;s->phase=1;s->timed_out=0;return observe(s,MU_CONGO_WAIT_DEVICE,0);
 }
 int mu_congo_daemon_tick(MuCongoDaemonStart*s,uint64_t now){
  if(!s||s->phase<1||s->phase>4)return -1;
  MuCongoDaemonConfig*c=&s->config;
- if(!authority(c)||(s->phase!=4&&now>=s->deadline))return fail(s);
+ if(!authority(c))return fail(s,MU_CONGO_ADMISSION_LOST,0);
+ if(s->phase!=4&&now>=s->deadline){s->timed_out=1;s->phase=-1;return -1;}
  if(s->phase==1){
-  /* Real original MFi device must be owned/available. No simulated chip. */
-  if(access("/dev/i2c8",F_OK)||c->auth_device_owned(c->ctx)!=1)return 0;
-  s->pair=child_start(c,1);if(s->pair<=0)return fail(s);
-  s->phase=2;return 0;
+  /* Presence is not authorization; keep the original admission contract. */
+  if(access("/dev/i2c8",F_OK))return observe(s,MU_CONGO_WAIT_DEVICE,errno);
+  if(c->auth_device_owned(c->ctx)!=1)return observe(s,MU_CONGO_WAIT_AUTH,0);
+  errno=0;s->pair=child_start(c,1);
+  if(s->pair<=0)return fail(s,MU_CONGO_PAIR_START,errno);
+  s->phase=2;return observe(s,MU_CONGO_WAIT_PAIR_LISTENER,0);
  }
- if(child_live(&s->pair)!=1||c->auth_device_owned(c->ctx)!=1)return fail(s);
+ int detail=0;
+ int live=child_live(&s->pair,&detail);
+ if(live!=1)return fail(s,live==0?MU_CONGO_PAIR_EXIT:MU_CONGO_PAIR_WAIT_ERROR,detail);
+ if(c->auth_device_owned(c->ctx)!=1)return fail(s,MU_CONGO_AUTH_LOST,0);
  if(s->phase==2){
-  if(c->listener_owned(c->ctx,s->pair,57343u)!=1)return 0;
-  s->daemon=child_start(c,0);if(s->daemon<=0)return fail(s);
-  s->phase=3;return 0;
+  if(c->listener_owned(c->ctx,s->pair,57343u)!=1)return observe(s,MU_CONGO_WAIT_PAIR_LISTENER,0);
+  errno=0;s->daemon=child_start(c,0);
+  if(s->daemon<=0)return fail(s,MU_CONGO_DAEMON_START,errno);
+  s->phase=3;return observe(s,MU_CONGO_WAIT_DAEMON_LISTENER,0);
  }
- if(child_live(&s->daemon)!=1)return fail(s);
+ live=child_live(&s->daemon,&detail);
+ if(live!=1)return fail(s,live==0?MU_CONGO_DAEMON_EXIT:MU_CONGO_DAEMON_WAIT_ERROR,detail);
  if(c->listener_owned(c->ctx,s->pair,57343u)!=1||c->listener_owned(c->ctx,s->daemon,57342u)!=1)
-  return s->phase==4?fail(s):0;
- s->phase=4;return 1;
+  return s->phase==4?fail(s,MU_CONGO_LISTENER_LOST,0):observe(s,MU_CONGO_WAIT_DAEMON_LISTENER,0);
+ s->phase=4;observe(s,MU_CONGO_START_READY,0);return 1;
 }
 int mu_congo_daemon_reap(MuCongoDaemonStart*s){
  if(!s||!s->phase)return -1;
  s->phase=-1;
- int a=child_live(&s->daemon),b=child_live(&s->pair);
+ int a=child_live(&s->daemon,NULL),b=child_live(&s->pair,NULL);
  return a<0||b<0?-1:(a||b?1:0);
 }
