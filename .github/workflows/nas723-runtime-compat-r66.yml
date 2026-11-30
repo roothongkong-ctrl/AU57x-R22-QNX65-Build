@@ -1,0 +1,111 @@
+name: NAS 3.723 R66 target runtime compatibility (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/nas723-runtime-compat-r66.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        image: [stage2]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 86baa108ec490e0863f49bf15eb7a8b95cbb311d
+          sparse-checkout: tools
+          persist-credentials: false
+      - name: Reuse retained firmware artifact
+        run: |
+          mkdir -p firmware report
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          test -s firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          7z t firmware/*.7z > /dev/null
+      - name: Prepare previously used read-only extraction tools
+        run: |
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv /tmp/extract-venv
+          /tmp/extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+          git clone --depth 1 https://github.com/tfourj/MIB2-Patcher.git jxe-tools
+      - name: Extract the selected stock image in runner temporary storage
+        run: |
+          set -euo pipefail
+          src=firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          if [ "$IMAGE" = app70 ]; then
+            python3 tools/mu1005_extract_app70.py "$src" "$RUNNER_TEMP/app70/app.img"
+            /tmp/extract-venv/bin/python extractor/tools/extract_firmware.py --source "$RUNNER_TEMP/app70/app.img" --output "$RUNNER_TEMP/hmi-tree" --variant 70 --qnxmount-root "$PWD/qnxmount" >/dev/null
+          else
+            /tmp/extract-venv/bin/python tools/mu1005_extract_stage2.py "$src" "$RUNNER_TEMP/hmi-tree" --toolkit extractor --qnxmount qnxmount --report "$RUNNER_TEMP/stage2-summary.json"
+          fi
+      - name: Verify only new helper references against actual target JXE and inventory commands
+        run: |
+          set -euo pipefail
+          D="$RUNNER_TEMP/r66"
+          mkdir -p "$D/classes"
+          for C in LegacySha256R63 KzbStageR63 KzbUndoR63 KzbVerifyBackupR64; do
+            gh api "repos/$GITHUB_REPOSITORY/contents/lab/nas723_delta/$C.java?ref=f18d1fbf1568f1a631480f4dba225bedbc4eb923" --jq .content | base64 -d > "$D/$C.java"
+          done
+          javac --release 8 -d "$D/classes" "$D/"*.java
+          export D
+          python3 - <<'PY'
+          import pathlib,os,struct,json,hashlib
+          d=pathlib.Path(os.environ['D'])
+          for p in d.joinpath('classes').glob('*.class'):
+              b=bytearray(p.read_bytes());assert b[:4]==b'\xca\xfe\xba\xbe'
+              b[6:8]=struct.pack('>H',46);p.write_bytes(b)
+          root=pathlib.Path(os.environ['RUNNER_TEMP'],'hmi-tree','filesystems')
+          names={'j9','df','ls','sync','mv','chmod','awk','sh','mount','lsd.jxe','classes.zip','jcl.jar'}
+          rows=[]
+          for p in root.rglob('*'):
+              if p.name in names or (p.is_file() and ('jre/' in str(p) or p.suffix=='.jxe')):
+                  if not p.is_file():continue
+                  b=p.read_bytes()
+                  rows.append({'path':str(p.relative_to(root)),'size':len(b),'sha256':hashlib.sha256(b).hexdigest(),'elf':b[:4]==b'\x7fELF'})
+          pathlib.Path('report/runtime-inventory.json').write_text(json.dumps(rows,indent=2))
+          for p in rows:
+              if pathlib.Path(p['path']).name in names:print('R66_TARGET_FILE',p['path'],p['size'])
+          PY
+          jar cf "$D/KzbR64.jar" -C "$D/classes" .
+          JXE=$(find "$RUNNER_TEMP/hmi-tree/filesystems" -type f -name lsd.jxe -print -quit)
+          test "$(sha256sum "$JXE" | cut -d' ' -f1)" = a5979e98eb765c942f8b2e2beca36c74ad4b4db31a08c1bf64e4b4f1da3d2787
+          set +e
+          python3 jxe-tools/tools/jxe/checkrefs.py "$JXE" "$D/KzbR64.jar" > report/actual-jxe-abi.txt 2>&1
+          rc=$?
+          set -e
+          cat report/actual-jxe-abi.txt
+          echo "R66_ACTUAL_JXE_CHECK_EXIT=$rc"
+          export rc
+          python3 - <<'PY'
+          import pathlib,os,json
+          p=pathlib.Path('report/runtime-inventory.json')
+          rows=json.loads(p.read_text())
+          names={pathlib.Path(x['path']).name for x in rows}
+          report={'actual_jxe_check_exit':int(os.environ['rc']),'target_commands_found':sorted(names&{'df','ls','sync','mv','chmod','awk','sh','mount'}),'command_names_not_in_extracted_stage2':sorted({'df','ls'}-names),'j9_file_found':'j9' in names,'runtime_executed':False,'scope':'target-specific static references and command inventory only; R28 QNX file operations reused, no renderer or complete QNX/J9 execution'}
+          pathlib.Path('report/result.json').write_text(json.dumps(report,indent=2))
+          print('R66_STATIC_REPORT',report)
+          PY
+          test "$rc" -eq 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nas723-r66-target-runtime-review
+          path: report/
+          if-no-files-found: error
+          retention-days: 14
