@@ -22,7 +22,9 @@
 static iofunc_attr_t attr;
 static int cmd(resmgr_context_t *ctp, io_devctl_t *msg, iofunc_ocb_t *ocb){
  int ret=iofunc_devctl_default(ctp,msg,ocb);
- if(ret!=_RESMGR_DEFAULT)return ret;
+ /* QNX defines the resource-manager sentinel as unsigned. Compare
+  * the returned bit pattern without changing the handler return ABI. */
+ if((unsigned int)ret!=(unsigned int)_RESMGR_DEFAULT)return ret;
  if(msg->i.dcmd==R482_PING){
   memset(&msg->o,0,sizeof(msg->o));
   msg->o.nbytes=0;

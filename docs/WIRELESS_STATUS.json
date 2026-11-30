@@ -58,8 +58,8 @@
   ],
   "first_connection": "manual",
   "history_preserved": true,
-  "latest_review": "R483 fix actual virtual device build failure before costly OEM staging",
-  "next_action": "Read R483 actual device selftest and, if passed, original four-process diagnostic. Native authentication is not simulated or replaced.",
+  "latest_review": "R484 correct actual QNX resource-manager sentinel comparison; preserve prior confirmed boundaries",
+  "next_action": "Validate actual virtual-device communication; original four-process diagnostic only after selftest. Parallel source integration review does not count as real OEM owner binding.",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
     "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
@@ -397,8 +397,16 @@
       "original_firmware_downloaded": false
     },
     "r483": {
+      "status": "COMPILE_FAILED_SIGN_COMPARE",
+      "scope": "remove unnecessary missing I2C header, exercise refusal with distinct generic lab-only devctl command; actual original native commands still rejected, no guessed I2C constants or authentication success",
+      "run": 46483772011,
+      "job": 142077751777,
+      "preflight": "PASS",
+      "original_firmware_downloaded": false
+    },
+    "r484": {
       "status": "SUBMITTED",
-      "scope": "remove unnecessary missing I2C header, exercise refusal with distinct generic lab-only devctl command; actual original native commands still rejected, no guessed I2C constants or authentication success"
+      "scope": "fix exact QNX sentinel signedness warning without suppressing strict compiler checks; device retains native-command refusal; no physical authentication claim"
     }
   }
 }
