@@ -328,8 +328,8 @@ int main(void){
  assert(cp_wcp_r45_bootstrap_tick(&r,&w,&t,&ops,&ac,101)==CP_WCP_WAIT&&r.bound);
  assert(ac.generation==7&&ac.state==CP_WCP_DELAY);
  assert(cp_wcp_r45_remote_ops(&r,&out)==0);
- assert(out.stock_open_iap2(out.ctx,7)<0); /* unverified original client ABI */
- assert(out.phone_iap2_sdp(out.ctx,7)<0);
+ /* Inbound transport deliberately exposes no client callbacks. */
+ assert(!out.stock_open_iap2&&!out.phone_iap2_sdp&&!out.stock_cancel_iap2);
  /* Original R89 bug: a plain R45 CONNECT previously reported LINK_READY
   * even though ZERO iAP2 bytes had arrived. Must remain WAIT. */
  assert(out.stock_iap2_connected(out.ctx,7)==0);
