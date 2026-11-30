@@ -1,0 +1,120 @@
+{
+  "source": "Local reconstruction from retained K0384 original artifact 15349948635",
+  "rom_sha256": "7fcf2b60dae18be61d3550befb0ac4f5502f9d023ada623c940c8d1c730ca4da",
+  "dispatch": {
+    "method": "MediaScreenFactory.createScreen",
+    "offset": "0xf53764",
+    "low": 20004,
+    "high": 20319,
+    "mapped": 168,
+    "unresolved_nondefault": 0
+  },
+  "screens": [
+    {
+      "id": 20109,
+      "name": "cdaMainNoSubtitle",
+      "offset": "0xf53e74"
+    },
+    {
+      "id": 20115,
+      "name": "mediaMvExtA2DP10",
+      "offset": "0xf53e98"
+    },
+    {
+      "id": 20125,
+      "name": "mediaMvA2DP10WizardMain",
+      "offset": "0xf53ec8"
+    },
+    {
+      "id": 20165,
+      "name": "mediaMvDdtCoverFlow",
+      "offset": "0xf53f5e"
+    },
+    {
+      "id": 20204,
+      "name": "cdaMain",
+      "offset": "0xf53c6a"
+    },
+    {
+      "id": 20217,
+      "name": "mediaMvAuxMain",
+      "offset": "0xf53cf4"
+    },
+    {
+      "id": 20230,
+      "name": "mediaMvDdtWizardMain",
+      "offset": "0xf53d5a"
+    },
+    {
+      "id": 20262,
+      "name": "tvPlayRadio",
+      "offset": "0xf53e6e"
+    },
+    {
+      "id": 20290,
+      "name": "mediaMvDdtCoverFlowList",
+      "offset": "0xf53f64"
+    },
+    {
+      "id": 20291,
+      "name": "mediaMvA2DP13WizardMain",
+      "offset": "0xf53f6a"
+    }
+  ],
+  "paint_trace": [
+    {
+      "method": "ScreenWidget.paint",
+      "offset": "0x918b64",
+      "refs": [
+        "initializeRedrawContext",
+        "managePaint",
+        "managePaintPartialPopups"
+      ]
+    },
+    {
+      "method": "AbstractWidget.managePaint",
+      "offset": "0x938f28",
+      "refs": [
+        "render",
+        "children",
+        "managePaint",
+        "afterPaint"
+      ]
+    },
+    {
+      "method": "DecoratorWidget.render",
+      "offset": "0x946358",
+      "refs": [
+        "initializeDefaultComposite",
+        "getCurrentBitmap",
+        "addDrawable",
+        "setScale",
+        "setPosition"
+      ]
+    },
+    {
+      "method": "AbstractWidget.getBitmap(IIIZ)",
+      "offset": "0x9390a0",
+      "refs": [
+        "getScreenID",
+        "getHWGManager",
+        "getBitmap"
+      ]
+    },
+    {
+      "method": "DecoratorWidget.a(String)",
+      "offset": "0x9466ac",
+      "refs": [
+        "createBitmap"
+      ]
+    }
+  ],
+  "notes": [
+    "Screen IDs decoded from little-endian tableswitch and resolved constant-pool dispatch references; 168 non-default targets, all validated against expected six-byte call-and-return shape.",
+    "Paint references derived from opcode/constant-pool candidate scan; not full disassembly or runtime verification.",
+    "28426 is TV-radio screen, excluded.",
+    "Do not enable installation or assume wizard pages are ordinary playback pages.",
+    "No production integration; NAS v3.752 not available."
+  ],
+  "runtime_verified": false
+}
