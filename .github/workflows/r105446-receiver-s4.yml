@@ -1,0 +1,14 @@
+name: R105.446 bind original receiver key to existing control session (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105446-receiver-s4.yml','lab/mu1005_omonob_s4/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  existing-session:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash lab/mu1005_omonob_s4/test.sh
