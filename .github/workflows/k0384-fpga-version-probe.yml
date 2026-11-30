@@ -1,0 +1,40 @@
+name: K0384 FPGA version register emulator probe (NO INSTALL)
+on:
+  push:
+    branches: [research/firmware-skin-fingerprints]
+    paths: [.github/workflows/k0384-fpga-version-probe.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: research/k0384_fpga_version_probe.py
+          sparse-checkout-cone-mode: false
+      - name: Build targeted emulator-only peripheral probe
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential ninja-build pkg-config libglib2.0-dev libpixman-1-dev libfdt-dev python3-venv
+          git init source
+          git -C source remote add origin https://github.com/kmehltretter82/qemu-superh.git
+          git -C source fetch --depth=1 origin d0ba8689e5b9431e64e6892f89ae91873833dfb3
+          git -C source checkout --detach FETCH_HEAD
+          python3 research/k0384_fpga_version_probe.py source
+          mkdir -p evidence
+          git -C source diff > evidence/probe.patch
+          cd source
+          ./configure --target-list=sh4-softmmu --disable-docs --disable-werror
+          ninja -C build -j"$(nproc)" qemu-system-sh4
+          cp build/qemu-system-sh4 ../evidence/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: k0384-fpga-version-probe
+          path: evidence/
+          retention-days: 7
