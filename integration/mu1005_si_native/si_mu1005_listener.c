@@ -18,3 +18,24 @@ int mu_si_listener_snapshot(const struct mu_si_reader*r,uint32_t ao,uint32_t*out
  *out=a;
  return MU_SI_OK;
 }
+
+int mu_si_controller_snapshot(const struct mu_si_reader*r,uint32_t*out){
+ uint32_t c,again,l1,l2;
+ int rc;
+ if(!out)return MU_SI_INVALID;
+ *out=0;
+ if(!r||!r->read)return MU_SI_INVALID;
+ if(!read_pointer(r,MU_SI_CONTROLLER_PTR,&c))return MU_SI_CHANGED;
+ if(!c)return MU_SI_NOT_FOUND;
+ if(c<0x10000u||c>0xffffe000u||(c&3u))return MU_SI_INVALID;
+ /* The upstream controller uses AO 1. Require the actual target listener
+  * to equal the constructor-proven subobject; never fabricate registration. */
+ rc=mu_si_listener_snapshot(r,1u,&l1);
+ if(rc!=MU_SI_OK)return rc;
+ if(l1!=c+MU_SI_CONTROLLER_LISTENER_OFF)return MU_SI_CHANGED;
+ if(!read_pointer(r,MU_SI_CONTROLLER_PTR,&again)||again!=c)return MU_SI_CHANGED;
+ rc=mu_si_listener_snapshot(r,1u,&l2);
+ if(rc!=MU_SI_OK||l2!=l1)return MU_SI_CHANGED;
+ *out=c;
+ return MU_SI_OK;
+}
