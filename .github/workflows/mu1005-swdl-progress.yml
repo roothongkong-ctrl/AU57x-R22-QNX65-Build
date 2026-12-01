@@ -50,7 +50,7 @@ jobs:
           python3 -m venv /tmp/swdl-venv
           /tmp/swdl-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
           7z l -slt "$ARCHIVE" | grep '^Path = ' > evidence/archive-paths.txt
-      - name: Read previous RCC extraction failure before retrying
+      - name: Preserve prior extraction failure evidence
         run: |
           set -euo pipefail
           mkdir -p previous-evidence
@@ -66,7 +66,29 @@ jobs:
           git -C dumpifs remote add origin https://github.com/lclevy/dumpifs.git
           git -C dumpifs fetch --depth 1 origin bb77c71bae3ebb54b8b7469ac810c890530f3213
           git -C dumpifs checkout --detach FETCH_HEAD
-          /tmp/swdl-venv/bin/python extractor/tools/extract_firmware.py --source "$ARCHIVE" --output "$RUNNER_TEMP/rcc-tree" --component rcc --variant 70 --qnxmount-root "$PWD/qnxmount" --dumpifs-dir "$PWD/dumpifs" 2>&1 | tee evidence/rcc-extract.log
+          /tmp/swdl-venv/bin/python - <<'PY' 2>&1 | tee evidence/rcc-extract.log
+          import os, pathlib, sys, subprocess, json
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])/'rcc-tree'
+          root.mkdir()
+          (root/'raw').mkdir()
+          sys.path.insert(0,str(pathlib.Path('extractor/tools').resolve()))
+          from extract_firmware import list_members
+          from filesystem_readers import extract_rcc_root
+          archive=pathlib.Path(os.environ['ARCHIVE']).resolve()
+          members=list_members(pathlib.Path('/usr/bin/7z'),archive)
+          expected='RCC/ifs-root/31/default/ifs-root.ifs'
+          matches=[m for m in members if m['path']==expected or m['path'].endswith('/'+expected)]
+          if len(matches)!=1: raise RuntimeError('expected unique RCC root: '+str(matches))
+          m=matches[0]
+          dest=root/'raw'/'ifs-root.ifs'
+          with dest.open('xb') as out:
+              subprocess.run(['7z','x','-so','-spd',str(archive),'--',m['path']],stdout=out,check=True,timeout=900)
+          if dest.stat().st_size!=m['size']: raise RuntimeError('RCC root size mismatch')
+          print('RCC_ROOT_EXTRACTED',dest.stat().st_size,flush=True)
+          result=extract_rcc_root(dest,root,pathlib.Path('dumpifs').resolve())
+          pathlib.Path('evidence/rcc-root-summary.json').write_text(json.dumps(result,indent=2))
+          print('RCC_FILESYSTEM_OK',result,flush=True)
+          PY
       - name: Locate FinalScript owner and progress transport in RCC (20 workers maximum)
         if: always()
         run: |
