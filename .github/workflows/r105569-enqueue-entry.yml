@@ -1,0 +1,78 @@
+name: R569 resolve actual FakeConnect allocator entry and enqueue (read only)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105569-enqueue-entry.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+jobs:
+  trace:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-oem-elf
+        id: oem
+        with:
+          require-cache: 'true'
+          github-token: ${{ github.token }}
+      - name: Trace original FakeConnect allocation callers to queue submission
+        env:
+          OEM: ${{ steps.oem.outputs.root }}
+        run: |
+          set -euo pipefail
+          python3 -m venv /tmp/r569
+          /tmp/r569/bin/pip install -q capstone==5.0.3 pyelftools==0.31
+          mkdir -p evidence
+          /tmp/r569/bin/python - "$OEM" <<'PY'
+          import sys,json,struct
+          from pathlib import Path
+          sys.path.insert(0,"lab/mu1005_first_link_matrix")
+          from probe import Binary,load
+          from capstone import Cs,CS_ARCH_ARM,CS_MODE_ARM
+          b=Binary(load(Path(sys.argv[1]).resolve(),"smartphone_integrator"))
+          from probe import prel_branch
+          md=Cs(CS_ARCH_ARM,CS_MODE_ARM);md.skipdata=True
+          def rows(a,z):
+              return [{"va":hex(i.address),"op":i.mnemonic,"args":i.op_str,"labels":b.labels(int(i.op_str[1:],16)) if i.mnemonic=="bl" and i.op_str.startswith("#0x") else []} for i in md.disasm(b.code[a-b.va:z-b.va],a)]
+          def direct(target):
+              return [b.va+o for o in range(0,len(b.code)-3,4) if prel_branch(struct.unpack_from("<I",b.code,o)[0],b.va+o)==target]
+          # Reuse R567 evidence: FakeConnect vtable, constructor and allocator.
+          assert any("CControllerInternalJob_FakeConnectDevice" in x for x in b.labels(0x1c0058))
+          assert prel_branch(b.word(0x1299f8),0x1299f8)==0x12999c
+          assert prel_branch(b.word(0x1299c4),0x1299c4)==0x1293d8
+          alloc=0x1299d4
+          result={"scope":"static original queue caller mapping only","allocator_candidate":hex(alloc),"allocator":rows(alloc,0x129a04),"constructor":rows(0x12999c,0x1299dc),"dispatch":rows(0x129234,0x12926c),"callers":[],"queue_candidates":[],"live_owner_bound":False,"installable":False}
+          print("R569_ALLOCATOR",json.dumps(result["allocator"]))
+          candidates={}
+          print("R569_ENTRY_CONTEXT",json.dumps(rows(0x1299cc,0x129a04)))
+          sites=sorted(set(direct(alloc)+direct(0x12999c)))
+          for site in sites:
+              context=rows(max(b.va,site-32),min(b.va+len(b.code),site+112))
+              hit={"site":hex(site),"owner":b.owner(site),"context":context}
+              result["callers"].append(hit)
+              print("R569_CALLER",json.dumps(hit))
+              for i in context:
+                  if int(i["va"],16)>site and i["op"]=="bl" and i["args"].startswith("#0x"):
+                      target=int(i["args"][1:],16)
+                      candidates.setdefault(target,[]).append(hex(site))
+          for target,sites in sorted(candidates.items(),key=lambda x:-len(x[1]))[:24]:
+              row={"target":hex(target),"sites":sites,"labels":b.labels(target),"owner":b.owner(target)}
+              if b.va<=target<b.va+len(b.code):
+                  row["body"]=rows(target,min(target+128,b.va+len(b.code)))
+              result["queue_candidates"].append(row)
+              print("R569_CANDIDATE",json.dumps(row))
+          print("R569_ALLOCATOR_CALL_COUNT",len(result["callers"]))
+          Path("evidence/enqueue-entry.json").write_text(json.dumps(result,indent=2)+"\n")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R569-enqueue-entry
+          path: evidence/
+      - if: always()
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=${{ job.status == 'success' && 'success' || 'failure' }} -f context=r569/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
