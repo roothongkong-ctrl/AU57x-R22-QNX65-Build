@@ -72,8 +72,8 @@
   ],
   "first_connection": "manual",
   "history_preserved": true,
-  "latest_review": "R594 hardware-free child launch 0/2, original components merged; R595/R596 4/4 static producer/guard diagnostics. Genuine original SDIO startup path established statically. R106 actual vehicle already proves stock BT process startup, so no additional cloud boot or standalone vehicle hardware-start trial.",
-  "next_action": "Reuse existing native_binding, R396 first-connect and stock MFi adapter. Require genuine original lifecycle/owner witness and same-session authentic MFi on target or a supported MU1005 component. No fake markers, no new no-hardware boot trials; only new integration work supported by new actual evidence. No install until safe runtime binding and rollback.",
+  "latest_review": "R599 4/4, R600 3/3 (source discovery only; firmware inaccessible), R601 CI failed both but raw native child execution and guest end retained in R602 2/2. Both user-priority donor routes share incompatible libbtwcp and receiver variants. No new compatible MU1005 native implementation verified.",
+  "next_action": "Only advance on genuine MU1005 Bluetooth owner/session integration or compatible upstream component, reuse authentic original MFi, and independently adapt route-specific media integration. Do not repeat prior downloads, loader-only runs, or standalone receiver tests. No install until safe runtime binding and rollback.",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
     "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
@@ -701,5 +701,48 @@
         "marker scans"
       ]
     }
+  },
+  "donor_parallel": {
+    "r599": {
+      "run": 46575070291,
+      "passed": 4,
+      "scope": "Two checksum-verified actual releases and two source repositories; no direct install approval"
+    },
+    "r600": {
+      "run": 46575606451,
+      "passed": 3,
+      "scope": "Release contracts; AU57x MU1425 access failed HTTP 530 and 429"
+    },
+    "r601": {
+      "run": 46576066540,
+      "ci": "FAIL_2_OF_2",
+      "runtime": "Stock and released connectionmanager both spawned, alive 15s and terminated by lab; no native wireless or lifecycle claim"
+    },
+    "r602": {
+      "run": 46576603423,
+      "passed": 2,
+      "scope": "Retained raw serial verifies both R601 executions and guest end; same two receiver variants and same libbtwcp SHA across actual release archives; no new native auth"
+    },
+    "routes": [
+      {
+        "id": 1,
+        "name": "omonob v3.2",
+        "revision": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
+        "progress_estimate": 70,
+        "status": "BLOCKED_SHARED_NATIVE_OWNER",
+        "receiver": "Reuse R448 exact AID12.3 receiver evidence, no repeat"
+      },
+      {
+        "id": 2,
+        "name": "MU1367 v1.6.7-e",
+        "revision": "fda1104067d1ed653a194c50c222ba3fecde375f",
+        "progress_estimate": 65,
+        "status": "BLOCKED_SHARED_NATIVE_OWNER",
+        "receiver": "Same receiver bytes, additional media/session integration; not an independent Bluetooth fallback"
+      }
+    ],
+    "shared_bt_sha256": "95a75391792c7266eb8c759c20f3b35745d2cd890b74fad45e2c36a5406e9d4e",
+    "decision": "Keep both released receiver paths; do not test identical incompatible Bluetooth binary twice, bypass supported-firmware checks or modify its authentication. If no genuine MU1005 native owner or supported donor exists, halt software deployment. Existing OEM and Congo/LuKa source-level adapters remain fallback, no unsupported binary flash. Optional external wired-to-wireless adapter is a different solution, not completion of pure software project.",
+    "estimates_are_not_measured": true
   }
 }
