@@ -22,9 +22,10 @@
         46452054536,
         46452874971,
         46464248618,
-        46571643926
+        46571643926,
+        46571866412
       ],
-      "latest_change": "R592 observed original connectivity startup descriptor includes two init/run sequences; R593 four separate mode/coexistence scenarios submitted. Actual launcher and native Bluetooth binding still unverified."
+      "latest_change": "R593 original connectivity_launcher lifecycle passes 4/4 in isolated QNX. connectionmanager init observed; btstack launch/owner and real iAP2 transport unproven."
     },
     {
       "id": 2,
@@ -68,8 +69,8 @@
   ],
   "first_connection": "manual",
   "history_preserved": true,
-  "latest_review": "R589 2/2, R590 4/4 diagnostic, R591 2/2 runtime pass. R592 0/2 preparation failed on two original startup sequences, no runtime evidence. R593 four corrected independent scenarios submitted.",
-  "next_action": "Check R593 original launcher results, do not rerun passed R589–R591. Continue actual native Bluetooth lifecycle and MFi session binding only with real evidence; no fabricated providers or hardware authentication.",
+  "latest_review": "R593 4/4 original connectivity launcher lifecycle pass. R591 four known factory loading failures recur in R593 with-SI because recovered staging was not carried over. Do not rediscover them. Original physical Bluetooth/MFi session still unverified.",
+  "next_action": "Carry forward R591 exact four factory staging, reuse R593 original launcher lifecycle, investigate actual connectionmanager/child launch prerequisites, no new isolated launcher or repeated queue-only tests. No real MFi without original hardware/session evidence.",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
     "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
@@ -644,10 +645,17 @@
       "runtime_verified": false
     },
     "r593": {
+      "run": 46571866412,
       "commit": "273beda812b6623b4324773102638e6393f49181",
-      "status": "SUBMITTED_RESULTS_PENDING",
-      "parallel_jobs": 4,
-      "scope": "isolated normal/alternate original startup sequences, each with and without SI; not actual vehicle conditional selection"
+      "status": "PASS_4_OF_4_LAUNCHER_LIFECYCLE_ONLY",
+      "jobs": [
+        142384709907,
+        142384710247,
+        142384710316,
+        142384710474
+      ],
+      "scope": "original connectivity_launcher AS_RUNNING in four isolated mode/coexistence cases; original initialization job connectionmanager observed, no btstack child or authenticated RFCOMM proved",
+      "regression": "R593 used R592 branch of harness, not R591 recovered factory staging; with-SI lanes repeat four known missing proxy load errors; merge known exact factory staging instead of repeating discovery"
     }
   }
 }
