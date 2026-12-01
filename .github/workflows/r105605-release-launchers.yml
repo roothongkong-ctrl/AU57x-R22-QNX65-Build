@@ -1,0 +1,186 @@
+name: R605 actual released launchers in isolated QNX (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105605-release-launchers.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+jobs:
+  launcher:
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        lane: [omonob-790, omonob-791, mu1367-790, mu1367-791]
+    env:
+      LANE: ${{ matrix.lane }}
+      GH_TOKEN: ${{ github.token }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - name: Recover pinned original stage1 only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          mkdir firmware original-tools evidence
+          mkdir -p "$RUNNER_TEMP/original"
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          archive="$PWD/firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z"
+          echo "6946216d1f87f073aefc873a4252b9b952d261e3b9fd2fedf403d26ea2f2db94  $archive" | sha256sum -c -
+          git fetch --depth 1 origin 713fddea9bb11acfdb1df7eff02ca645011ad6d6
+          git archive FETCH_HEAD tools/mu1005_extract_app70.py | tar -x -C original-tools
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv /tmp/extract-venv
+          /tmp/extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+          /tmp/extract-venv/bin/python lab/mu1005_congo_final/recover_stage1.py "$archive" "$RUNNER_TEMP/original" extractor
+      - name: Stage four distinct released launchers and matching libraries
+        run: |
+          set -euxo pipefail
+          mkdir assets stage
+          case "$LANE" in
+            omonob-*) gh release download v3.2 -R omonob/VW-MHI2-Wireless-Carplay-Maps --pattern Wireless_CarPlay_Maps_Standalone_v3.2.zip --dir assets
+              echo '5b31522046f1abf397fc62723dc7a4a1c3a37e90559d3d48409c8e322b1a9cce  assets/Wireless_CarPlay_Maps_Standalone_v3.2.zip' | sha256sum -c - ;;
+            mu1367-*) gh release download MU1367-v1.6.7-e -R tomasz-twardzicki/MHI2-Carplay-Maps --pattern CarPlay_Maps_VC_MU1367_790_791_v1.6.7-e.zip --dir assets
+              echo 'c262dd53523e2bd812c4769eeda139540c4ee3a84fc41bf5aee5dd3dcdb887f5  assets/CarPlay_Maps_VC_MU1367_790_791_v1.6.7-e.zip' | sha256sum -c - ;;
+          esac
+          python3 - <<'PY'
+          import os,zipfile,pathlib,hashlib,json
+          P=pathlib.Path
+          lane=os.environ["LANE"]
+          expected={"omonob-790":"41d523d4f2456237e6ed99bd89a7a8777aff5c2641c2f1663df697934f821813","omonob-791":"07955ac794986416fa30122a5964eb8de35f3b93955b1d4d2cb7bc51f7dc3140","mu1367-790":"fad67c96aca0e0796d1d82813eb6e193184f1d8003f34ba9c15e15621e415938","mu1367-791":"219a469ab1bd2371c9919c28025597e240659a44b8b4eb71cd0d77327cce764d"}
+          profile={"omonob-790":"SD_ROOT/carplay/payload/wireless/profiles/AID10.5-17PM/","omonob-791":"SD_ROOT/carplay/payload/wireless/profiles/AID12.3/","mu1367-790":"Custom/carplay_mu1367_input_profile/790/payload/","mu1367-791":"Custom/carplay_mu1367_wireless_native/payload/"}[lane]
+          receiver="396c73bcd7674483245776d0493552832f7ebbcefed399d7b9dd1182a5336c90" if lane.endswith("790") else "f195665b0e9fb8a592618e64b7201ddfc536a9b082c6dd35db214b99d5e01de1"
+          sha=lambda b:hashlib.sha256(b).hexdigest()
+          manifest={}
+          with zipfile.ZipFile(next(P("assets").glob("*.zip"))) as z:
+              names=z.namelist()
+              def stage(n,required=True,wanted=None):
+                  matches=[x for x in names if P(x).name==n]
+                  exact=[x for x in matches if x==profile+n]
+                  if wanted:matches=[x for x in matches if sha(z.read(x))==wanted];exact=[x for x in exact if x in matches]
+                  if exact:matches=exact
+                  if not matches:
+                      if required:raise ValueError("missing "+n)
+                      return
+                  byhash={sha(z.read(x)):x for x in matches}
+                  if len(byhash)!=1:raise ValueError("ambiguous "+n+" "+str(matches))
+                  h,x=next(iter(byhash.items()));b=z.read(x)
+                  assert b.startswith(b"\x7fELF")
+                  P("stage",n).write_bytes(b);manifest[n]={"sha256":h,"path":x}
+              stage("wireless-receiver-exec",wanted=expected[lane])
+              stage("wcp_receiver",wanted=receiver)
+              stage("libv75-transport.so",wanted="46a46b9bf2b60cba84c6d9ebeaac39ed56db8abe3b761a5d3c71f75458abbf3b")
+              stage("libomonob-wireless-maps.so")
+              if lane=="mu1367-790":stage("libcpmap-wcp-media790.so")
+              if lane=="mu1367-791":stage("libcpmap-wcp-tap.so")
+          P("evidence/release-inputs.json").write_text(json.dumps(manifest,indent=2))
+          print("R605_EXACT_LAUNCHER",expected[lane])
+          PY
+          git init toolchain
+          git -C toolchain remote add origin https://github.com/luka-dev/qnx65-armv7-toolchain
+          git -C toolchain fetch --depth 1 origin baa45224f18ae6b13c2e9c77c6663bb8181eb6a1
+          git -C toolchain checkout --detach FETCH_HEAD
+          command -v qemu-system-arm || { sudo apt-get update -qq; sudo apt-get install -y -qq qemu-system-arm; }
+          cat > stage/probe.c <<'C'
+          #define _POSIX_C_SOURCE 200809L
+          #include <stdio.h>
+          #include <unistd.h>
+          #include <fcntl.h>
+          #include <errno.h>
+          #include <sys/stat.h>
+          #include <sys/wait.h>
+          #include <spawn.h>
+          #include <signal.h>
+          static int stage(void){
+            int in=open("/proc/boot/wcp_receiver",O_RDONLY),out=-1;
+            char b[8192];ssize_t n;
+            if(in<0)return -1;
+            out=open("/dev/shmem/wcp_receiver",O_WRONLY|O_CREAT|O_EXCL,0700);
+            if(out<0){close(in);return -1;}
+            while((n=read(in,b,sizeof b))>0){ssize_t off=0;while(off<n){ssize_t k=write(out,b+off,(size_t)(n-off));if(k<0&&errno==EINTR)continue;if(k<=0){close(in);close(out);return -1;}off+=k;}}
+            close(in);return close(out)||n<0?-1:0;
+          }
+          int main(void){
+            setvbuf(stdout,NULL,_IONBF,0);
+            if(access("/dev/i2c8",F_OK)==0||access("/dev/sdio0",F_OK)==0||access("/eso/bin/apps/btstack",F_OK)==0)return 9;
+            if(mkdir("/ramdisk/r605",0700)||stage()){printf("R605_STAGE_ERROR %d\n",errno);return 2;}
+            char path[]="/mnt/app/carplaymaps/wireless-receiver-exec";
+            char *av[]={path,NULL};
+            char *env[]={"PATH=/proc/boot","LD_LIBRARY_PATH=/proc/boot:/mnt/app/carplaymaps","WCP_DATA=/ramdisk/r605","WCP_PORT=15000","WCP_VIDEO=0",NULL};
+            int map[]={0,1,2},status=0;
+            puts("R605_LAUNCHER_EXEC_BEGIN");
+            pid_t pid=spawn(path,3,map,NULL,av,env);
+            if(pid<=0){printf("R605_SPAWN_ERROR %d\n",errno);return 3;}
+            printf("R605_LAUNCHER_PID %ld\n",(long)pid);
+            for(int i=0;i<10;i++){pid_t p=waitpid(pid,&status,WNOHANG);if(p==pid){if(WIFEXITED(status))printf("R605_NATURAL_EXIT %d\n",WEXITSTATUS(status));else if(WIFSIGNALED(status))printf("R605_NATURAL_SIGNAL %d\n",WTERMSIG(status));puts("R605_LAUNCHER_END");return 4;}if(p<0)return 5;sleep(1);}
+            puts("R605_LAUNCHER_ALIVE_10S");
+            if(kill(pid,SIGTERM))return 6;
+            for(int i=0;i<5;i++){pid_t p=waitpid(pid,&status,WNOHANG);if(p==pid){puts("R605_LAUNCHER_REAPED");puts("R605_LAUNCHER_END");return 0;}if(p<0)return 7;sleep(1);}
+            if(kill(pid,SIGKILL)||waitpid(pid,&status,0)!=pid)return 8;
+            puts("R605_LAUNCHER_FORCED_STOP");puts("R605_LAUNCHER_END");return 8;
+          }
+          C
+          docker run --rm -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 arm-unknown-nto-qnx6.5.0eabi-gcc -std=gnu99 -D_QNX_SOURCE -O2 -Wall -Wextra -Werror stage/probe.c -o stage/launch-probe
+      - name: Execute actual profile-specific launcher with genuine matching libraries in disposable guest
+        run: |
+          set -euxo pipefail
+          cp toolchain/tests/qemu-run.sh toolchain/tests/qemu-omonob.sh
+          python3 integration/mu1005_donor_daemon/prepare_qnx_donor_ifs.py toolchain/tests/qemu-omonob.sh
+          python3 lab/mu1005_omonob_entry/prepare.py toolchain/tests/qemu-omonob.sh
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("toolchain/tests/qemu-omonob.sh")
+          s=p.read_text()
+          extra=[x.name for x in Path("stage").glob("libcpmap-*.so")]
+          for n in extra:
+              a='cp "$QNX_OMONOB_STAGE/libv75-transport.so" "$WORK/libv75-transport.so"'
+              assert s.count(a)==1
+              s=s.replace(a,a+'\ncp "$QNX_OMONOB_STAGE/'+n+'" "$WORK/'+n+'"')
+              a='[+raw +page_align perms=0555] /mnt/app/carplaymaps/libv75-transport.so=libv75-transport.so'
+              assert s.count(a)==1
+              s=s.replace(a,a+'\n[+raw +page_align perms=0555] /mnt/app/carplaymaps/'+n+'='+n)
+              a='pending="io-pkt-v4-hc ifconfig slogger random wcp_receiver wireless-receiver-exec libomonob-wireless-maps.so libv75-transport.so'
+              assert s.count(a)==1
+              s=s.replace(a,a+' '+n)
+              a='seen=" libc.so.3 libm.so.2 libsocket.so.3 libomonob-wireless-maps.so libv75-transport.so'
+              assert s.count(a)==1
+              s=s.replace(a,a+' '+n)
+          p.write_text(s)
+          PY
+          python3 lab/mu1005_omonob_ram/ramdisk.py toolchain/tests/qemu-omonob.sh flash
+          python3 lab/mu1005_congo_final/neon_probe_guest.py toolchain/tests/qemu-omonob.sh
+          python3 lab/mu1005_congo_final/original_kernel_guest.py toolchain/tests/qemu-omonob.sh "$RUNNER_TEMP/original/stage1/tree/proc/boot"
+          set +e
+          QNX_OEM_BOOT="$RUNNER_TEMP/original/stage1/tree/proc/boot" QNX_CONGO_BOOT_DRIVER="$PWD/lab/mu1005_congo_final/original_daemon_boot.py" QNX_OMONOB_STAGE="$PWD/stage" QEMU_KEEP_LOG="$PWD/evidence/serial.log" sh toolchain/tests/qemu-omonob.sh "$PWD/stage/launch-probe" 8.5 2>&1 | tee evidence/runtime.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          echo "RUNNER_RC=$rc"
+          grep -F "@@QNXRUN-END@@" evidence/serial.log
+          grep -F "R605_LAUNCHER_EXEC_BEGIN" evidence/serial.log
+          grep -F "R605_LAUNCHER_END" evidence/serial.log
+          grep -F "R605_LAUNCHER_ALIVE_10S" evidence/serial.log
+          grep -F "R605_LAUNCHER_REAPED" evidence/serial.log
+          grep -F "AirPlay servers started" evidence/serial.log
+          echo "LAUNCHER START ONLY; NO PHONE, AUTHENTICATION OR CAR"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R605-${{ matrix.lane }}-launcher-NO-INSTALL
+          path: evidence/
+      - if: always()
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=${{ job.status == 'success' && 'success' || 'failure' }} -f context="r605/$LANE" -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
