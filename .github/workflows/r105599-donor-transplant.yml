@@ -1,0 +1,154 @@
+name: R599 mature wireless component transplant triage (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105599-donor-transplant.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - {lane: omonob-v32, repo: omonob/VW-MHI2-Wireless-Carplay-Maps, mode: standalone}
+          - {lane: mu1367, repo: tomasz-twardzicki/MHI2-Carplay-Maps, mode: release}
+          - {lane: mh2p, repo: Roland8810/MHI2-Wireless-CarPlay, mode: source}
+          - {lane: audi-mhi2, repo: joeyQuery/MHI2-wirelessCarPlay, mode: source}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DONOR: ${{ matrix.repo }}
+      MODE: ${{ matrix.mode }}
+      LANE: ${{ matrix.lane }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        id: original
+        with:
+          path: |
+            ${{ runner.temp }}/si-start/startup-tree/filesystems
+            ${{ runner.temp }}/si-start/startup-tree/metadata
+            ${{ runner.temp }}/si-start/app-tree/filesystems
+            ${{ runner.temp }}/si-start/app-tree/metadata
+          key: mu1005-native-startup-source-6946216d1f87f073-r582-v1
+      - name: Download actual donor source and selected release asset
+        run: |
+          set -euo pipefail
+          test "${{ steps.original.outputs.cache-hit }}" = true
+          mkdir -p evidence donor-assets
+          git clone --depth 1 "https://github.com/$DONOR.git" donor-source
+          git -C donor-source rev-parse HEAD > evidence/donor-revision.txt
+          if [ "$MODE" != source ]; then
+            gh api "repos/$DONOR/releases?per_page=30" > "$RUNNER_TEMP/releases.json"
+            python3 - <<'PY'
+          import json,os,pathlib,re
+          rs=json.loads((pathlib.Path(os.environ["RUNNER_TEMP"])/"releases.json").read_text())
+          mode=os.environ["MODE"]
+          chosen=None
+          for r in rs:
+              if r.get("draft"):continue
+              for a in r.get("assets",[]):
+                  n=a["name"]
+                  if mode=="standalone":
+                      match=n=="Wireless_CarPlay_Maps_Standalone_v3.2.zip"
+                  else:
+                      match=bool(re.search(r"MU1367.*\.zip$",n,re.I)) and "source" not in n.lower()
+                  if match:
+                      chosen={"tag":r["tag_name"],"published_at":r["published_at"],"asset":n,"asset_id":a["id"],"size":a["size"],"digest":a.get("digest"),"checksums":[x["name"] for x in r["assets"] if "sha256" in x["name"].lower() and x["name"].lower().endswith(".txt")]}
+                      break
+              if chosen:break
+          assert chosen,"no matching published release asset"
+          pathlib.Path("evidence/release-selection.json").write_text(json.dumps(chosen,indent=2)+"\n")
+          print(json.dumps(chosen))
+          PY
+            tag=$(python3 -c 'import json;print(json.load(open("evidence/release-selection.json"))["tag"])')
+            asset=$(python3 -c 'import json;print(json.load(open("evidence/release-selection.json"))["asset"])')
+            gh release download "$tag" -R "$DONOR" --pattern "$asset" --dir donor-assets
+            gh release download "$tag" -R "$DONOR" --pattern '*SHA256*.txt' --dir donor-assets || true
+          fi
+      - name: Inspect donor package privately and compare genuine target binaries
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os,hashlib,json,pathlib,zipfile,re,subprocess
+          P=pathlib.Path
+          sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
+          selection=P("evidence/release-selection.json")
+          archive_verified=False
+          archive_sha=None
+          if selection.exists():
+              a=json.loads(selection.read_text())
+              z=P("donor-assets")/a["asset"]
+              assert z.stat().st_size==a["size"]
+              archive_sha=sha(z)
+              if a.get("digest"):
+                  assert a["digest"]=="sha256:"+archive_sha
+                  archive_verified=True
+              for c in P("donor-assets").glob("*.txt"):
+                  for line in c.read_text(errors="replace").splitlines():
+                      if a["asset"] in line:
+                          h=re.search(r"\b[0-9a-fA-F]{64}\b",line)
+                          if h:
+                              assert h.group().lower()==archive_sha
+                              archive_verified=True
+              with zipfile.ZipFile(z) as f:
+                  assert sum(i.file_size for i in f.infolist())<2*1024**3
+                  for i in f.infolist():
+                      p=P(i.filename)
+                      assert not p.is_absolute() and ".." not in p.parts
+                      assert (i.external_attr>>16)&0o170000!=0o120000
+                  f.extractall("donor-unpacked")
+          base=P(os.environ["RUNNER_TEMP"])/"si-start"
+          roots=[base/"startup-tree/filesystems",base/"app-tree/filesystems"]
+          targets={}
+          wanted=re.compile(r"btstack|bluetooth|connectionmanager|smartphone_integrator|airplay|carplay|iap2|wcp|libcomm|libutil|dio_manager|mm-ipod",re.I)
+          def elf(p):
+              try:
+                  with p.open("rb") as f:return f.read(4)==b"\x7fELF"
+              except OSError:return False
+          def info(p):
+              def read(*args):
+                  return subprocess.run(["readelf",*args,str(p)],capture_output=True,text=True,errors="replace",timeout=20).stdout
+              h=read("-h");d=read("-d");sym=read("--dyn-syms","--wide")
+              needed=sorted(set(re.findall(r"Shared library: \[(.*?)\]",d)))
+              exports=sorted(set(m.group(1) for l in sym.splitlines() if " UND " not in l for m in [re.search(r"\b(?:GLOBAL|WEAK)\s+\S+\s+\d+\s+(\S+)",l)] if m))
+              fields={k:next((l.split(":",1)[1].strip() for l in h.splitlines() if l.strip().startswith(k+":")),"") for k in ("Class","Data","Machine","OS/ABI","Type")}
+              return {"sha256":sha(p),"bytes":p.stat().st_size,"elf":fields,"needed":needed,"export_count":len(exports),"export_names_sha256":hashlib.sha256("\n".join(exports).encode()).hexdigest()}
+          for root in roots:
+              for p in root.rglob("*"):
+                  if p.is_file() and not p.is_symlink() and wanted.search(p.name) and elf(p):
+                      targets.setdefault(p.name,[]).append(p)
+          bt=[p for p in targets.get("btstack",[]) if sha(p)=="51ecbd44c3581bd69f01ed5bdc053ba28ccc6fef3bf1bd4c3a8f010898ab0566"]
+          assert bt,"wrong target cache"
+          files=[];docs=[];target_cache={}
+          for root in (P("donor-source"),P("donor-unpacked")):
+              if not root.exists():continue
+              for p in root.rglob("*"):
+                  if ".git" in p.parts or not p.is_file() or p.is_symlink():continue
+                  if not wanted.search(str(p.relative_to(root))):continue
+                  if elf(p):
+                      x=info(p);same=[]
+                      for q in targets.get(p.name,[]):
+                          if q not in target_cache:target_cache[q]=info(q)
+                          t=target_cache[q]
+                          same.append({"path":str(q.relative_to(base)),"sha256":t["sha256"],"identical":x["sha256"]==t["sha256"],"same_elf_header":x["elf"]==t["elf"],"same_needed":x["needed"]==t["needed"],"same_export_set_digest":x["export_names_sha256"]==t["export_names_sha256"]})
+                      files.append({"path":str(p),"binary":x,"same_name_target":same,"direct_replacement_proven":False})
+                  elif p.suffix.lower() in (".md",".c",".h",".py",".sh",".json",".lua",".txt") and p.stat().st_size<2*1024*1024:
+                      docs.append({"path":str(p),"sha256":sha(p),"bytes":p.stat().st_size})
+          report={"donor":os.environ["DONOR"],"revision":P("evidence/donor-revision.txt").read_text().strip(),"archive_sha256":archive_sha,"published_checksum_verified":archive_verified,"candidate_elfs":files,"related_source_inventory":docs[:500],"target_btstack_verified":True,"scope":"offline inventory and ELF identity/dependency comparison only; no donor binary executed or installed; equal architecture alone is not ABI compatibility","installable":False}
+          P("evidence/comparison.json").write_text(json.dumps(report,indent=2)+"\n")
+          print("R599_DONOR_COMPARISON",json.dumps({"donor":report["donor"],"revision":report["revision"],"archive_sha256":archive_sha,"published_checksum_verified":archive_verified,"elf_count":len(files),"source_count":len(docs),"files":[{"path":x["path"],"binary":x["binary"],"same_name_target":x["same_name_target"]} for x in files[:60]]}))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R599-${{ matrix.lane }}-comparison-NO-INSTALL
+          path: evidence/
+      - if: always()
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=${{ job.status == 'success' && 'success' || 'failure' }} -f context="r599/$LANE" -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
