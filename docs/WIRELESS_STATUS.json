@@ -73,7 +73,7 @@
   "first_connection": "manual",
   "history_preserved": true,
   "latest_review": "R605 4/4 genuine released launcher startup and orderly stop; R606 0/4 full control check (all OPTIONS=200, /info=455, unauthenticated state; not crash); R607 3/3 changed config preflight/ARM; R608 6/6 targeted boundary fixes. Existing R607 triggered 9/9 unified jobs and 1/1 session integration. No physical wireless or native Bluetooth/MFi owner closure.",
-  "next_action": "Obtain genuine MU1005 Bluetooth owner/runtime handoff or an independently compatible original donor. Bind existing stock MFi in same authenticated session; preserve wired priority and rollback. No repeat of R605/R606 unauthenticated receiver tests, R607/R608 or identical upstream fork checks.",
+  "next_action": "Only two core tasks: actual OEM Bluetooth/iAP2 session binding and actual original MFi session binding. Reuse frozen passed evidence; no repeat mock-phone, protocol, standalone QNX, receiver or unchanged upstream tests. Final integration and rollback remain mandatory release gates, not separate core task counts.",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
     "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
@@ -838,5 +838,58 @@
     "freeze": "Do not schedule duplicate validated launcher, host mock MFi, receiver-only or recovery tests. Only new compatible owner evidence or real integration will justify a new runtime.",
     "new_code": false,
     "new_jobs": 0
+  },
+  "accepted_no_repeat_r613": {
+    "user_rule": "Reuse published compatible components and previously passed tests; test only changed code or a genuinely new target integration.",
+    "accepted": [
+      {
+        "run": 46464248618,
+        "jobs": [
+          142008450398,
+          142008451070
+        ],
+        "scope": "QNX two processes, simulated phone, both authentication orders, 4301 ACK and both exit zero; TEST_ONLY",
+        "status": "FROZEN_PASS"
+      },
+      {
+        "run": 46456037163,
+        "scope": "OEM MFi static call graph",
+        "status": "FROZEN_PASS"
+      },
+      {
+        "run": 46561072456,
+        "scope": "Original SI native owner queue NOOP",
+        "status": "FROZEN_PASS"
+      },
+      {
+        "run": 46570238082,
+        "jobs": [
+          142379286953,
+          142379287400
+        ],
+        "scope": "Native SI plus same simulated phone, both orders and ACK; TEST_ONLY",
+        "status": "FROZEN_PASS"
+      },
+      {
+        "run": 46588607632,
+        "scope": "Target media assembled and engine built",
+        "status": "FROZEN_PASS"
+      }
+    ],
+    "not_passed": {
+      "run": 46481293377,
+      "scope": "Original mm-ipod joint run failed before transport; do not rerun identical hardware-less guest"
+    },
+    "new_target_run": {
+      "run": 46591566661,
+      "scope": "First exact original MU1005 full Tegra SDIO boot; not a repeat of mock iPhone tests",
+      "status": "IN_PROGRESS_AT_REVIEW"
+    },
+    "remaining_core": 2,
+    "core": [
+      "Bind existing iAP2 transport to actual OEM Bluetooth session",
+      "Bind existing original MFi adapter to actual session"
+    ],
+    "physical_authentication_verified": false
   }
 }
