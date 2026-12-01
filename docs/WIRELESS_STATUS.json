@@ -23,9 +23,12 @@
         46452874971,
         46464248618,
         46571643926,
-        46571866412
+        46571866412,
+        46572574208,
+        46573172391,
+        46573581121
       ],
-      "latest_change": "R593 original connectivity_launcher lifecycle passes 4/4 in isolated QNX. connectionmanager init observed; btstack launch/owner and real iAP2 transport unproven."
+      "latest_change": "R596 resolved hardware startup prerequisite origin; reuse R106 actual stock process evidence rather than reproduce the original hardware boot in a VM. Real owner callback and iAP2 transport binding remain unverified."
     },
     {
       "id": 2,
@@ -69,8 +72,8 @@
   ],
   "first_connection": "manual",
   "history_preserved": true,
-  "latest_review": "R593 4/4 original connectivity launcher lifecycle pass. R591 four known factory loading failures recur in R593 with-SI because recovered staging was not carried over. Do not rediscover them. Original physical Bluetooth/MFi session still unverified.",
-  "next_action": "Carry forward R591 exact four factory staging, reuse R593 original launcher lifecycle, investigate actual connectionmanager/child launch prerequisites, no new isolated launcher or repeated queue-only tests. No real MFi without original hardware/session evidence.",
+  "latest_review": "R594 hardware-free child launch 0/2, original components merged; R595/R596 4/4 static producer/guard diagnostics. Genuine original SDIO startup path established statically. R106 actual vehicle already proves stock BT process startup, so no additional cloud boot or standalone vehicle hardware-start trial.",
+  "next_action": "Reuse existing native_binding, R396 first-connect and stock MFi adapter. Require genuine original lifecycle/owner witness and same-session authentic MFi on target or a supported MU1005 component. No fake markers, no new no-hardware boot trials; only new integration work supported by new actual evidence. No install until safe runtime binding and rollback.",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
     "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
@@ -656,6 +659,47 @@
       ],
       "scope": "original connectivity_launcher AS_RUNNING in four isolated mode/coexistence cases; original initialization job connectionmanager observed, no btstack child or authenticated RFCOMM proved",
       "regression": "R593 used R592 branch of harness, not R591 recovered factory staging; with-SI lanes repeat four known missing proxy load errors; merge known exact factory staging instead of repeating discovery"
+    },
+    "r594": {
+      "run": 46572574208,
+      "status": "FAIL_2_OF_2_NO_CHILD_OBSERVED",
+      "scope": "R591 four factory identities merged; original child binaries and exact config staged; both monitors seen=0, mvloaded=0",
+      "jobs": [
+        142387045043,
+        142387045404
+      ],
+      "prerequisites": {
+        "connectionmanager": "/tmp/uap0",
+        "btstack": "/tmp/mvloaded"
+      }
+    },
+    "r595": {
+      "run": 46573172391,
+      "status": "PASS_2_OF_2_STATIC_REFERENCE",
+      "scope": "original startup.sh contains both marker producers"
+    },
+    "r596": {
+      "run": 46573581121,
+      "status": "PASS_2_OF_2_STATIC_GUARDS",
+      "jobs": [
+        142390393385,
+        142390393582
+      ],
+      "original_script_sha256": "85a1a50d791b1c39fdd84e1f4f3746b5ad3f5064830564e9adf8671894a4f20b",
+      "scope": "start_wlan lines 486–526 invokes genuine SDIO/mvload/Marvell WLAN driver before marker creation; markers are not authenticated proof of driver success. No real physical device in QNX VM.",
+      "stock_driver_sha256": "8c5c10fb59f43cbc03cbc09b3f1886ab486145ae330a44e6e0bba86127d9e4b8",
+      "stock_sdio_service_sha256": "cf47887c7da4ee179043811aa274004d650044fa5ed1afc1da4c7b1ab21b6b25"
+    },
+    "real_vehicle_reuse": {
+      "source": "docs/R105196_R106_LIVE_PATH_CN.md",
+      "scope": "Historical R106 actual car 20 snapshots all show stock btstack and bluetooth processes; btstack memory map includes original libcomm/libutil, stock 2.4 GHz and wired CarPlay working. Does not establish native iAP2 owner, current association or MFi authorization.",
+      "do_not_repeat": [
+        "stock Bluetooth/Wi-Fi hardware startup",
+        "R593 isolated launcher lifecycle",
+        "R594 no-SDIO child boot",
+        "R415 no-chip authentication boot",
+        "marker scans"
+      ]
     }
   }
 }
