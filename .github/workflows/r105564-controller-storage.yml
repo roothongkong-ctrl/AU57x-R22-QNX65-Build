@@ -1,0 +1,75 @@
+name: R564 resolve native controller storage from exact original activation caller
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105564-controller-storage.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-oem-elf
+        id: oem
+        with:
+          require-cache: 'true'
+          github-token: ${{ github.token }}
+      - name: Resolve original activation pointer and constructor relationship
+        env:
+          OEM: ${{ steps.oem.outputs.root }}
+        run: |
+          set -euo pipefail
+          python3 -m venv /tmp/r564
+          /tmp/r564/bin/pip install -q capstone==5.0.3 pyelftools==0.31
+          mkdir -p evidence
+          /tmp/r564/bin/python - "$OEM" <<'PY'
+          import sys,json
+          from pathlib import Path
+          sys.path.insert(0,"lab/mu1005_first_link_matrix")
+          from probe import Binary,load,prel_branch
+          from capstone import Cs,CS_ARCH_ARM,CS_MODE_ARM
+          b=Binary(load(Path(sys.argv[1]).resolve(),"smartphone_integrator"))
+          md=Cs(CS_ARCH_ARM,CS_MODE_ARM);md.skipdata=True
+          def dis(a,z):return list(md.disasm(b.code[a-b.va:z-b.va],a))
+          def rows(a,z):return [{"va":hex(i.address),"op":i.mnemonic,"args":i.op_str} for i in dis(a,z)]
+          assert b.word(0x16718c)==0xe28400d8 and prel_branch(b.word(0x167190),0x167190)==0x12a108
+          assert prel_branch(b.word(0x183ce4),0x183ce4)==0x166a70
+          assert b.word(0x166c38)==0xe24000d8
+          # Original activation caller uses ldr r3,[pc,#0x12c],
+          # ldr r3,[r4,r3], ldr r6,[r3], then r0=r6.
+          literal=0x183cc4+8+0x12c
+          offset=b.word(literal)
+          assert offset is not None
+          got=b.e.get_section_by_name(".got")
+          base=int(got["sh_addr"])
+          slot=(base+offset)&0xffffffff
+          # Record the full original function and every plausible r4 PIC
+          # initialization before the caller. Do not infer a singleton
+          # solely from a GOT-relative offset.
+          code=dis(0x183600,0x183e00)
+          contexts=[]
+          for i in code:
+              if i.address>=0x183cc4:break
+              if i.mnemonic=="add" and i.op_str in ("r4, pc, r4","r4, r4, pc"):
+                  contexts.append(rows(i.address-32,i.address+20))
+          reloc=b.reloc.get(slot,[])
+          result={"scope":"static original controller source, not a running object or lease","listener_offset":216,"constructor_call":"0x167190","controller_adjustment_thunk":"0x166c38","activation_call":"0x183ce4","caller_literal":hex(literal),"got_offset":hex(offset),"got_base":hex(base),"candidate_slot":hex(slot),"slot_word":hex(b.word(slot)) if b.word(slot) is not None else None,"slot_relocations":reloc,"pic_initializations":contexts,"original_caller_code":rows(0x183600,0x183e00),"live_owner_bound":False,"installable":False}
+          Path("evidence/controller-storage.json").write_text(json.dumps(result,indent=2)+"\n")
+          print("R564_OFFSET_CONFIRMED 0xd8")
+          print("R564_STORAGE",json.dumps({k:v for k,v in result.items() if k!="original_caller_code"}))
+          for i in code:
+              if i.address<0x183cc4 and (i.mnemonic=="push" or i.op_str.startswith("r4,")):print("R564_R4",hex(i.address),i.mnemonic,i.op_str)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R564-controller-storage
+          path: evidence/
+      - if: always()
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=${{ job.status == 'success' && 'success' || 'failure' }} -f context=r564/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
