@@ -1,0 +1,60 @@
+name: R607 first-connect configuration validation (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105607-config-preflight.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  statuses: write
+jobs:
+  host-new-cases:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        case: [security, frame]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test new invalid configuration cases only
+        run: |
+          set -euxo pipefail
+          s=project/source/src
+          b=project/source/legacy_mu1005/bluetooth
+          gcc -std=c99 -Wall -Wextra -Werror -fsanitize=undefined -I"$s" -I"$b" "$s"/{cp_step04_link,cp_step04_session,cp_step04_stock_mfi,cp_step04_iap2_auth,cp_oem_boundary,cp_wireless,cp_event,cp_csm}.c "$b/mu1005_rf_ingress.c" lab/mu1005_omonob_s4/test_r607.c -ldl -o /tmp/r607
+          /tmp/r607 "${{ matrix.case }}" | tee /tmp/r607.log
+          grep -F "R607_CONFIG_PREFLIGHT_PASS ${{ matrix.case }}" /tmp/r607.log
+      - if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=${{ job.status == 'success' && 'success' || 'failure' }} -f context=r607/${{ matrix.case }} -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+  arm-link:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - name: Link changed configuration guard into existing native controller
+        run: |
+          set -euxo pipefail
+          mkdir -p output
+          docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 bash -ec '
+            C=arm-unknown-nto-qnx6.5.0eabi-gcc
+            b=project/source/legacy_mu1005/bluetooth
+            s=project/source/src
+            l=lab/mu1005_omonob_session
+            n=lab/mu1005_omonob_s4
+            "$C" -std=gnu99 -D_QNX_SOURCE -DCP_FIRST_CONNECT_LOG=1 -O2 -Wall -Wextra -Werror -fPIC -shared -Wl,--no-undefined -Wl,--hash-style=sysv -I"$b" -I"$s" -I"$l" -I"$n" "$s"/{cp_step04_link,cp_step04_session,cp_step04_stock_mfi,cp_step04_iap2_auth,cp_oem_boundary,cp_wireless,cp_event,cp_csm,cp_step04_tcp_bridge,cp_step04_socket_io,cp_wcp_autoconnect,cp_wcp_r45_remote}.c "$b/mu1005_rf_ingress.c" "$l/cp_omonob_session.c" "$n/cp_omonob_s4.c" -lsocket -lc -o output/libmu1005_receiver_control_R607_REVIEW_ONLY.so
+            arm-unknown-nto-qnx6.5.0eabi-readelf -h output/*.so | grep -E "Machine:.*ARM"
+          '
+          echo 'NO INSTALL; no real native owner or authentication proven' > output/NO_INSTALL.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R607-ARM-control-NO-INSTALL
+          path: output/
+      - if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=${{ job.status == 'success' && 'success' || 'failure' }} -f context=r607/arm-link -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"

@@ -235,6 +235,14 @@ int cp_s4_bind_wireless(struct cp_step04_session *s,const struct cp_session *con
  if(!config->wifi.ssid||!config->wifi.ssid[0]||
     (s->identity&&(!s->identity->wireless_ssid||
      strcmp(config->wifi.ssid,s->identity->wireless_ssid)!=0)))return CP_LK_BAD;
+ /* Reject an unencodable configuration before publishing a borrowed
+  * session. The real iAP2 control link is smaller than the CSM encoder
+  * scratch buffer; a 4301 that cannot fit would stall first connection.
+  * This is validation only, not a readiness or authentication witness. */
+ uint8_t frame[CP_LK_FRAME_MAX-10u];size_t n=0;
+ if(cp_encode_wifi_5703(&config->wifi,frame,sizeof frame,&n)!=CP_OK||
+    cp_encode_start_4301(config,frame,sizeof frame,&n)!=CP_OK)
+  return CP_LK_BAD;
  cp_wireless_init(&s->wireless,config,cp_s4_wireless_send,s);
  s->wireless_proof=prove;s->wireless_ctx=ctx;s->wireless_bound=1;
  return CP_LK_OK;
