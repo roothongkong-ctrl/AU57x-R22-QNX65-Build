@@ -1,0 +1,89 @@
+name: R563 native listener lookup and controller origin (read only)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105563-listener-lookup.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+jobs:
+  lookup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - run: |
+          set -euo pipefail
+          mkdir -p out
+          docker run --rm --platform linux/amd64 -v "$PWD":/src -w /src qnx65-armv7-toolchain:8.5 arm-unknown-nto-qnx6.5.0eabi-gcc -std=gnu99 -D_QNX_SOURCE -O2 -Wall -Wextra -Werror -fPIC -c integration/mu1005_si_native/si_mu1005_listener.c -o out/si_mu1005_listener.o
+          echo R563_LOOKUP_COMPILED_NO_OWNER
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R563-readonly-listener-object
+          path: out/
+  origin:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-oem-elf
+        id: oem
+        with:
+          require-cache: 'true'
+          github-token: ${{ github.token }}
+      - name: Find original callers of the listener constructor, getter, and activation
+        env:
+          OEM: ${{ steps.oem.outputs.root }}
+        run: |
+          set -euo pipefail
+          python3 -m venv /tmp/r563
+          /tmp/r563/bin/pip install -q capstone==5.0.3 pyelftools==0.31
+          mkdir -p evidence
+          /tmp/r563/bin/python - "$OEM" <<'PY'
+          import sys,json,struct
+          from pathlib import Path
+          sys.path.insert(0,"lab/mu1005_first_link_matrix")
+          from probe import Binary,load,prel_branch
+          from capstone import Cs,CS_ARCH_ARM,CS_MODE_ARM
+          b=Binary(load(Path(sys.argv[1]).resolve(),"smartphone_integrator"))
+          md=Cs(CS_ARCH_ARM,CS_MODE_ARM);md.skipdata=True
+          def window(a,z):
+              a=max(a,b.va);z=min(z,b.va+len(b.code))
+              return [{"va":hex(i.address),"op":i.mnemonic,"args":i.op_str} for i in md.disasm(b.code[a-b.va:z-b.va],a)]
+          targets={0x129ea0:"getter",0x12a108:"registration_constructor",0x166a70:"activation"}
+          hits=[]
+          for off in range(0,len(b.code)-3,4):
+              a=b.va+off
+              w=struct.unpack_from("<I",b.code,off)[0]
+              if w&0x0e000000!=0x0a000000 or w>>28==15:continue
+              d=(w&0xffffff)<<2
+              if d&0x2000000:d-=0x4000000
+              v=(a+8+d)&0xffffffff
+              if v in targets:hits.append({"target":targets[v],"site":hex(a),"owner":b.owner(a),"context":window(a-64,a+40)})
+          out={"scope":"static original caller relation; not live owner binding","getter":window(0x129ea0,0x129ec8),"constructor":window(0x12a108,0x12a160),"callers":hits,"installable":False}
+          Path("evidence/origin.json").write_text(json.dumps(out,indent=2)+"\n")
+          for name in targets.values():
+              group=[x for x in hits if x["target"]==name]
+              print("R563_CALLERS",name,len(group))
+              for h in group[:30]:print("R563_CALL",json.dumps(h))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R563-controller-origin
+          path: evidence/
+  finish:
+    if: always()
+    needs: [lookup,origin]
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          state=failure
+          if test "${{ needs.lookup.result }}" = success && test "${{ needs.origin.result }}" = success; then state=success; fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state="$state" -f context=r563/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
