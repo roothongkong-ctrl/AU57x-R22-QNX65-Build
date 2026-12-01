@@ -1,0 +1,65 @@
+name: R560 consolidate compiled reuse modules without rerunning tests (NOT INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105560-consolidate.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ff8791cda12f4e9455cdde99ca1472aa08f4b909
+      - uses: actions/download-artifact@v4
+        with:
+          name: R556-MU1005-software-review-NOT-INSTALL
+          run-id: 46544242011
+          github-token: ${{ github.token }}
+          path: prior
+      - uses: actions/download-artifact@v4
+        with:
+          name: R559-SI-lifecycle-notice-REVIEW
+          run-id: 46546312125
+          github-token: ${{ github.token }}
+          path: updated-si
+      - name: Integrate latest compiled SI module and matching source
+        run: |
+          set -euo pipefail
+          unzip -q prior/MU1005-R556-software-review-NOT-INSTALL.zip -d bundle
+          (cd bundle && sha256sum -c SHA256SUMS >/dev/null)
+          test "$(cat updated-si/SOURCE_COMMIT.txt)" = ff8791cda12f4e9455cdde99ca1472aa08f4b909
+          test -s updated-si/libmu1005_owner_join_REVIEW.so
+          grep -F mu_si_lifecycle_notice updated-si/linked-elf.txt >/dev/null
+          rm -rf bundle/arm/si
+          cp -R updated-si bundle/arm/si
+          cp lab/mu1005_dio_launch/dio_launch.c bundle/source/lab/mu1005_dio_launch/
+          p=third_party/luka-dev/mib2q-carplay-rgi
+          mkdir -p "bundle/source/$p/wireless/si"
+          cp "$p/wireless/si/"si_envv.{c,h} "bundle/source/$p/wireless/si/"
+          cp "$p/UPSTREAM.md" "bundle/source/$p/"
+          mkdir -p bundle/source/integration/mu1005_si_native
+          cp integration/mu1005_si_native/si_lifecycle_notice.{c,h} bundle/source/integration/mu1005_si_native/
+          printf '%s\n' 'R560 integrates existing R556 and R559 compiled artifacts; no repeated simulation or compile.' 'R559 SI includes R558 portable environment helper and the three lifecycle notice wrappers.' 'Original live Bluetooth and SI/DIO object providers remain unbound.' 'The included backup/recovery scripts cover four core files only, and recovery stages copies rather than restoring in-place.' 'No automatic installation entry is provided; do not install this archive.' >> bundle/README_CN.txt
+          python3 - <<'PY'
+          import json,pathlib
+          p=pathlib.Path("bundle/STATUS.json")
+          s=json.loads(p.read_text())
+          s.update(si_lifecycle_notice_linked=True,si_lifecycle_notice_run=46546312125,environment_helper_run=46545648768,live_owner_bound=False,inner_live_bound=False,installable=False,recovery_vehicle_verified=False)
+          p.write_text(json.dumps(s,indent=2)+"\n")
+          PY
+          (cd bundle && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum -c SHA256SUMS >/dev/null)
+          (cd bundle && zip -qr ../MU1005-R560-software-review-NOT-INSTALL.zip .)
+          unzip -tq MU1005-R560-software-review-NOT-INSTALL.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R560-MU1005-software-review-NOT-INSTALL
+          path: MU1005-R560-software-review-NOT-INSTALL.zip
+      - if: always()
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=${{ job.status == 'success' && 'success' || 'failure' }} -f context=r560/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
