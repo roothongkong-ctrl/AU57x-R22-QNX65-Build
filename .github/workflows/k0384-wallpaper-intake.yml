@@ -1,4 +1,4 @@
-name: K0384 wallpaper compatibility intake (READ ONLY)
+name: K0384 HMI parity resource inventory (READ ONLY)
 on:
   push:
     branches: [firmware-k0384-import]
@@ -10,119 +10,64 @@ permissions:
 jobs:
   inspect:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 35
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Reuse K0384 original cloud artifact
+      - name: Verify existing cloud firmware
+        shell: bash
         run: |
           set -euo pipefail
           mkdir -p firmware report
           gh run download 46357888342 --repo "$GITHUB_REPOSITORY" --name Audi-K0384-original --dir firmware
-          sha256sum -c firmware/K0384.sha256
-          # Preserve diagnostics even when a decoder cannot open the archive.
-          7z l -slt -p- firmware/K0384.rar </dev/null > "$RUNNER_TEMP/k0384-list.txt" 2>report/archive-list-errors.txt || {
-            cat report/archive-list-errors.txt
-            tail -n 25 "$RUNNER_TEMP/k0384-list.txt"
-            exit 1
-          }
-          grep -E '^(Type|Method|Encrypted|Solid|Volumes|Physical Size) = ' "$RUNNER_TEMP/k0384-list.txt" | sort -u > report/archive-format.txt || true
-          if 7z t -p- firmware/K0384.rar </dev/null > report/archive-test.txt 2>&1; then
-            tail -n 10 report/archive-test.txt
-          else
-            tail -n 35 report/archive-test.txt
-            # An encrypted archive requires the real password; never guess it.
-            if grep -Eqi 'wrong password|password is incorrect|encrypted archive|enter password' report/archive-test.txt || grep -q '^Encrypted = +' "$RUNNER_TEMP/k0384-list.txt"; then
-              echo 'K0384_ARCHIVE_PASSWORD_REQUIRED'
-              exit 1
-            fi
-            # Use the alternative RAR decoder if present; no unverified extraction.
-            if command -v unrar >/dev/null 2>&1; then
-              unrar t -p- firmware/K0384.rar </dev/null > report/unrar-test.txt 2>&1 || { tail -n 35 report/unrar-test.txt; exit 1; }
-              tail -n 10 report/unrar-test.txt
-            else
-              echo 'K0384_RAR_DECODER_FAILURE: see saved archive test log'
-              exit 1
-            fi
-          fi
-      - name: Identify firmware train and resource image locations
+          (cd firmware && sha256sum -c K0384.sha256) || sha256sum -c firmware/K0384.sha256
+          7z l -slt -p- firmware/K0384.rar </dev/null > "$RUNNER_TEMP/k0384-list.txt"
+      - name: Inventory 3G HMI candidates independently of unrelated encrypted files
+        shell: bash
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import pathlib,os,subprocess,re,json,hashlib
-          root=pathlib.Path(os.environ['RUNNER_TEMP'])
-          listing=(root/'k0384-list.txt').read_text(errors='replace')
+          import pathlib, os, subprocess, re, json, hashlib
+          listing=pathlib.Path(os.environ['RUNNER_TEMP'],'k0384-list.txt').read_text(errors='replace')
           entries=[]
           for block in listing.split('\n\n'):
               fields=dict(line.split(' = ',1) for line in block.splitlines() if ' = ' in line)
-              if 'Path' not in fields or 'Size' not in fields:continue
-              name=fields['Path'];p=pathlib.PurePosixPath(name.replace('\\','/'))
-              if p.is_absolute() or '..' in p.parts:continue
-              entries.append(dict(path=name,size=int(fields['Size'] or 0)))
-          meta=[];images=[];resources=[]
-          for x in entries:
-              p=pathlib.PurePosixPath(x['path'].replace('\\','/'));name=p.name.lower()
-              if name.endswith('.img'):images.append(x)
-              if re.search(r'(^|/)(content\.kzb|lsd\.jxe|lsd\.jar|app\.img|mifs-stage2\.img|.*skin.*\.(jar|zip|img)|.*\.wlc)$',str(p),re.I):resources.append(x)
-              if name not in ('metainfo2.txt','metainfo.txt') or x['size']>2000000:continue
-              raw=subprocess.check_output(['7z','x','-so','-spd','firmware/K0384.rar','--',x['path']],timeout=120)
-              assert len(raw)==x['size']
-              text=raw.decode('utf-8',errors='replace')
-              if b'\x00' in raw[:80]:text=raw.decode('utf-16',errors='replace')
-              keys=[s.strip() for s in text.splitlines() if re.search(r'(?i)^\s*(release|train|variant|variantid|region|vendor|version|muversion|device|project|partnumber|hwversion|swversion|supported[^=]*|\[common\])\s*(=|$)',s)]
-              meta.append(dict(path=x['path'],identity_lines=keys[:120]))
-          app=[x for x in images if pathlib.PurePosixPath(x['path'].replace('\\','/')).parts[-5:]==('MMX2','app','70','default','app.img')]
-          stage=[x for x in images if pathlib.PurePosixPath(x['path'].replace('\\','/')).parts[-5:]==('MMX2','mifs-stage2','70','default','mifs-stage2.img')]
-          report=dict(archive_sha256=hashlib.file_digest(open('firmware/K0384.rar','rb'),'sha256').hexdigest(),entry_count=len(entries),metadata=meta,images=images,resource_candidates=resources,app70=app,stage2_70=stage,scope='read-only inventory, not compatibility approval')
-          pathlib.Path('report/intake.json').write_text(json.dumps(report,indent=2,ensure_ascii=False))
-          print('K0384_ARCHIVE_OK',len(entries),'IMAGES',len(images),'APP70',len(app),'STAGE70',len(stage))
-          for x in meta:print('K0384_IDENTITY',json.dumps(x,ensure_ascii=False))
-          for x in images:print('K0384_IMAGE',json.dumps(x,ensure_ascii=False))
-          with open(os.environ['GITHUB_ENV'],'a') as f:f.write('HAS_APP70='+('yes' if len(app)==1 else 'no')+'\n')
-          PY
-      - name: Extract known app70 layout only when actually present
-        if: env.HAS_APP70 == 'yes'
-        run: |
-          set -euo pipefail
-          git init extractor
-          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
-          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
-          git -C extractor checkout --detach FETCH_HEAD
-          git init qnxmount
-          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
-          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
-          git -C qnxmount checkout --detach FETCH_HEAD
-          python3 -m venv "$RUNNER_TEMP/extract-venv"
-          "$RUNNER_TEMP/extract-venv/bin/pip" install kaitaistruct==0.11 crcmod==1.7
-          python3 - <<'PY'
-          import json,pathlib,subprocess,os
-          a=json.loads(pathlib.Path('report/intake.json').read_text())['app70'][0]
-          p=pathlib.Path(os.environ['RUNNER_TEMP'],'app.img')
-          with p.open('xb') as f:subprocess.run(['7z','x','-so','-spd','firmware/K0384.rar','--',a['path']],stdout=f,check=True,timeout=900)
-          assert p.stat().st_size==a['size']
-          with p.open('rb') as f:s=f.read(512)
-          assert s[:3]==bytes.fromhex('eb1090') and s[510:512]==bytes.fromhex('55aa'),'unknown image format'
-          PY
-          "$RUNNER_TEMP/extract-venv/bin/python" extractor/tools/extract_firmware.py --source "$RUNNER_TEMP/app.img" --output "$RUNNER_TEMP/tree" --variant 70 --qnxmount-root "$PWD/qnxmount"
-          python3 - <<'PY'
-          import pathlib,hashlib,json,os,re
-          root=pathlib.Path(os.environ['RUNNER_TEMP'],'tree')
-          result=[]
-          for p in root.rglob('*'):
-              if not p.is_file() or p.is_symlink():continue
-              if not re.search(r'(?i)(\.kzb$|\.jxe$|\.jar$|\.wlc$|skin|background|wallpaper|lsd\.sh$)',p.name):continue
-              with p.open('rb') as f:h=hashlib.file_digest(f,'sha256').hexdigest()
-              row=dict(path=str(p.relative_to(root)),size=p.stat().st_size,sha256=h)
-              result.append(row)
-              if p.name=='content.kzb':print('K0384_KZB',json.dumps(row),'MATCH_K1006_2',h=='c5206df5814e48e5f521203ac18cc72ed136afaa06f7fef8f285e64a42a2111e')
-              elif p.name in ('lsd.jxe','lsd.jar','lsd.sh'):print('K0384_HMI',json.dumps(row))
-          pathlib.Path('report/app70-resources.json').write_text(json.dumps(result,indent=2))
-          print('K0384_RESOURCE_COUNT',len(result))
+              if 'Path' not in fields or 'Size' not in fields or not fields['Size'].isdigit(): continue
+              name=fields['Path']; p=pathlib.PurePosixPath(name.replace(chr(92),'/'))
+              if p.is_absolute() or '..' in p.parts or re.match(r'^[A-Za-z]:',str(p)): continue
+              if fields.get('Folder')=='+': continue
+              encrypted=fields.get('Encrypted','unknown')
+              if encrypted not in ('+','-'): encrypted='unknown'
+              entries.append(dict(path=name,size=int(fields['Size']),encrypted=encrypted))
+          pattern=re.compile(r'(?i)(metainfo2?\.txt$|\.jxe$|\.kzb$|\.jar$|\.img$|\.ifs$|\.wlc$|hmi|lsd|efs-system|main.?menu|wizard|wallpaper|background|skin)')
+          candidates=[x for x in entries if pattern.search(x['path'])]
+          meta=[]
+          for x in candidates:
+              p=pathlib.PurePosixPath(x['path'].replace(chr(92),'/'))
+              if p.name.lower() not in ('metainfo2.txt','metainfo.txt') or x['encrypted']!='-' or x['size']>2000000: continue
+              try:
+                  data=subprocess.check_output(['7z','x','-so','-spd','-p-','firmware/K0384.rar','--',x['path']],stderr=subprocess.PIPE,timeout=120)
+                  assert len(data)==x['size']
+                  s=data.decode('utf-16' if b'\x00' in data[:80] else 'utf-8',errors='replace')
+                  lines=[z.strip() for z in s.splitlines() if re.search(r'(?i)^\s*(release|train|variant|region|vendor|version|muversion|device|project|partnumber|hwversion|swversion)\s*=',z)]
+                  meta.append(dict(path=x['path'],sha256=hashlib.sha256(data).hexdigest(),identity=lines[:60]))
+              except (subprocess.SubprocessError,AssertionError) as e:
+                  meta.append(dict(path=x['path'],error=type(e).__name__))
+          payload=dict(archive_sha256=hashlib.file_digest(open('firmware/K0384.rar','rb'),'sha256').hexdigest(),total_entries=len(entries),encrypted_entries=sum(x['encrypted']=='+' for x in entries),hmi_candidates=candidates,identity=meta,scope='read-only discovery; no modified firmware or OEM binaries published',targets=['main menu background','main menu icons (actual 3G menu only)','radio detail','settings background','music background','rotation','safe install/backup/restore'])
+          pathlib.Path('report/k0384-hmi-inventory.json').write_text(json.dumps(payload,indent=2,ensure_ascii=False))
+          print('K0384_ENTRIES',len(entries),'HMI_CANDIDATES',len(candidates),'ENCRYPTED_HMI_CANDIDATES',sum(x['encrypted']=='+' for x in candidates))
+          for x in candidates:
+              if re.search(r'(?i)(\.jxe$|\.kzb$|\.img$|\.ifs$|metainfo2?\.txt$)',x['path']):
+                  print('K0384_CANDIDATE',json.dumps(x,ensure_ascii=False))
+          for x in meta: print('K0384_IDENTITY',json.dumps(x,ensure_ascii=False))
+          if not entries: raise SystemExit('K0384_NO_VISIBLE_ENTRIES')
+          if not candidates: raise SystemExit('K0384_NO_HMI_CANDIDATES')
+          if all(x['encrypted']!='-' for x in candidates): print('K0384_HMI_PASSWORD_REQUIRED: obtain authorized decrypted resources; no password guessing')
           PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: k0384-wallpaper-intake-report
+          name: k0384-hmi-inventory-report
           path: report/
           retention-days: 14
           if-no-files-found: error
