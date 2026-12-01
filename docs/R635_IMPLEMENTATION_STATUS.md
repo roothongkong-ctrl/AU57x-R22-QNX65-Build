@@ -1,0 +1,2 @@
+# R635 implementation status
+This branch now contains real read-only OEM component gate scripts and offline negative tests. Neither script implements authentication or receiver start, and neither is a vehicle install package. Missing component exits 20; components present but no verified authentication/receiver integration exits 21. QNX 6.5 ARMv7 target remains untested. Prior R634 GitHub upload claim was not confirmed; this is a separately verified commit. Next gate: analyze actual MU1005 SI/DIO/AirPlay binaries and build against QNX, not other firmware blobs.
