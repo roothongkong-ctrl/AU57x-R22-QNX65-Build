@@ -728,7 +728,7 @@
         "id": 1,
         "name": "omonob v3.2",
         "revision": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
-        "progress_estimate": 70,
+        "progress_estimate": 80,
         "status": "BLOCKED_SHARED_NATIVE_OWNER",
         "receiver": "Reuse R448 exact AID12.3 receiver evidence, no repeat"
       },
@@ -736,14 +736,15 @@
         "id": 2,
         "name": "MU1367 v1.6.7-e",
         "revision": "fda1104067d1ed653a194c50c222ba3fecde375f",
-        "progress_estimate": 65,
+        "progress_estimate": 75,
         "status": "BLOCKED_SHARED_NATIVE_OWNER",
         "receiver": "Same receiver bytes, additional media/session integration; not an independent Bluetooth fallback"
       }
     ],
     "shared_bt_sha256": "95a75391792c7266eb8c759c20f3b35745d2cd890b74fad45e2c36a5406e9d4e",
     "decision": "Keep both released receiver paths; do not test identical incompatible Bluetooth binary twice, bypass supported-firmware checks or modify its authentication. If no genuine MU1005 native owner or supported donor exists, halt software deployment. Existing OEM and Congo/LuKa source-level adapters remain fallback, no unsupported binary flash. Optional external wired-to-wireless adapter is a different solution, not completion of pure software project.",
-    "estimates_are_not_measured": true
+    "estimates_are_not_measured": true,
+    "estimate_scope": "User-facing R603 development estimates including reused verified modules, not measured percentage or likelihood of connection. Shared native Bluetooth/MFi remains blocked. No actual hardware or new runtime completion asserted."
   },
   "reuse_review": {
     "revision": "R603",
@@ -779,5 +780,24 @@
     "next": "Keep both donor routes and common tested code. Only implement actual MU1005 owner binding on genuine compatible upstream component or runtime evidence. No repeat of prior protocol/receiver/hardware-free tests.",
     "runtime_new": false,
     "installable": false
+  },
+  "cloud_dispatch_policy": {
+    "revision": "R604",
+    "total_parallel_limit": 20,
+    "preferred_route_allocation": {
+      "1": 10,
+      "2": 10
+    },
+    "lend_unused_slots": true,
+    "shared_dependencies": "Deduplicate identical components by exact version and hash; both routes reuse the same evidence. Never run duplicate passed tests merely to fill slots.",
+    "priority": [
+      "Genuine native MU1005 Bluetooth owner / transport binding",
+      "Original MFi same-session authentication integration",
+      "Route-specific media and launcher adaptation",
+      "Integrated first-connect and recovery artifacts"
+    ],
+    "blocked_work": "If both routes share an unresolved hardware or native owner prerequisite, free slots for genuinely independent compatible-component discovery or supported fallback; never fabricate prerequisites or run known no-hardware failures again.",
+    "actual_running_jobs": "Not claimed; requires current GitHub Actions job status. This ledger is the requested dispatch policy, not a job launch.",
+    "hardware_acceptance": "Physical phone and real-car acceptance remain outside development estimate; retain genuine MFi, stock wired priority and recovery."
   }
 }
