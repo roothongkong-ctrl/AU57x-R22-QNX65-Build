@@ -1,0 +1,139 @@
+name: R555 consolidated MU1005 ARM review package (NOT INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105555-package.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+jobs:
+  track:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context=r555/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+  bt-arm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - name: Assemble latest BT and startup objects from existing build recipe
+        run: |
+          set -euo pipefail
+          # Keep only the existing BT/startup link stages. R550 provides SI.
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path("ci/r518_current_communication.sh").read_text()
+          anchor='C=arm-unknown-nto-qnx6.5.0eabi-gcc\ns=project/source/src\na=project/source/legacy_mu1005/airplay'
+          assert s.count(anchor)==1
+          Path("r555-bt.sh").write_text(s.split(anchor)[0])
+          PY
+          docker run --rm --platform linux/amd64 -v "$PWD":/src -w /src qnx65-armv7-toolchain:8.5 bash r555-bt.sh "$GITHUB_SHA"
+          mkdir -p bt
+          cp output/libmu1005_bt_runtime_review.so output/libmu1005_congo_first_start_review.so output/mu1005-congo-exec output/bt-elf.txt output/start-elf.txt bt/
+          printf '%s\n' "$GITHUB_SHA" > bt/SOURCE_COMMIT.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R555-bt-arm-REVIEW
+          path: bt/
+  si-arm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - name: Link Audi preparation with original authenticated connection implementation
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p r534/{ap,evidence}
+          cp -R integration/mu1005_si_native/ap_live/. r534/ap/
+          git init -q "$RUNNER_TEMP/luka"
+          git -C "$RUNNER_TEMP/luka" remote add origin https://github.com/luka-dev/mib2q-carplay-rgi.git
+          git -C "$RUNNER_TEMP/luka" fetch --depth 1 origin 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          git -C "$RUNNER_TEMP/luka" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/luka" rev-parse HEAD)" = 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          cp "$RUNNER_TEMP/luka/wireless/daemon/src/qnx_process.c" r534/ap/
+          docker run --rm --platform linux/amd64 -v "$PWD":/src -w /src qnx65-armv7-toolchain:8.5 bash -ec '
+            set -euo pipefail
+            C=arm-unknown-nto-qnx6.5.0eabi-gcc
+            R=arm-unknown-nto-qnx6.5.0eabi-readelf
+            core=project/source/src
+            a=project/source/legacy_mu1005/airplay
+            b=project/source/legacy_mu1005/bluetooth
+            ap=r534/ap
+            "$C" -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -O2 -fPIC -shared -Wl,--no-undefined -I"$core" -I"$a" -I"$b" -I"$ap" -Ilab/mu1005_tomasz_core lab/mu1005_tomasz_core/r546_audi_si_runtime.c "$core"/{cp_wcp_r45_cloud,cp_cloud_pipeline,cp_wcp_autoconnect,cp_wcp_handoff,cp_wcp_r45_remote,cp_step04_socket_io,cp_step04_tcp_bridge,cp_radio_policy,cp_session_handoff,cp_step04_session,cp_step04_link,cp_step04_iap2_auth,cp_step04_stock_mfi,cp_oem_boundary,cp_wireless,cp_event,cp_csm}.c "$a"/{mu1005_r34_ap_server,native_exports,cprx_service,semantic}.c "$b/mu1005_rf_ingress.c" "$ap"/{ap_live,ap_refresh,qnx_process}.c lab/mu1005_si_dio_owner/{si_dio_cloud,si_dio_owner}.c lab/mu1005_dio_launch/dio_launch.c -lsocket -lc -o r534/libmu1005_owner_join_REVIEW.so
+            "$R" -h -dW -sW r534/libmu1005_owner_join_REVIEW.so > r534/evidence/linked-elf.txt
+          '
+          grep -E 'Machine:.*ARM' r534/evidence/linked-elf.txt
+          for n in r546_audi_si_prepare r546_audi_si_tick r546_audi_si_listen r546_audi_si_cancel_listener cp_s4_listener_open cp_s4_listener_accept mu_si_dio_cloud_tick mu_si_dio_after_wifi mu_si_dio_begin mu_si_dio_retire cp_wcp_r45_cloud_tick cp_cloud_prefer_stock_dual_band cp_cloud_wired_preempt cp_s4_prepare_stock_mfi cp_cloud_bind_bootstrap cp_s4_tcp_init cp_wcp_begin_cloud cp_wcp_r45_bootstrap_tick cp_stock_mfi_bind; do
+            awk -v n="$n" '$8==n && $7!="UND" {ok=1} END {exit !ok}' r534/evidence/linked-elf.txt
+          done
+          sha256sum r534/libmu1005_owner_join_REVIEW.so > r534/evidence/sha256.txt
+          echo R550_SI_LISTENER_LINK_PASS_REQUIRES_REAL_OEM_OWNER | tee r534/evidence/result.txt
+      - name: Keep compiled SI module
+        run: |
+          mkdir -p si
+          cp r534/libmu1005_owner_join_REVIEW.so r534/evidence/linked-elf.txt si/
+          printf '%s\n' "$GITHUB_SHA" > si/SOURCE_COMMIT.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R555-si-arm-REVIEW
+          path: si/
+  package:
+    needs: [bt-arm,si-arm]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: R555-bt-arm-REVIEW
+          path: bundle/arm/bt
+      - uses: actions/download-artifact@v4
+        with:
+          name: R555-si-arm-REVIEW
+          path: bundle/arm/si
+      - name: Consolidate matched libraries, source, and existing recovery review
+        run: |
+          set -euo pipefail
+          for f in bundle/arm/{bt,si}/SOURCE_COMMIT.txt; do test "$(cat "$f")" = "$GITHUB_SHA"; done
+          mkdir -p bundle/recovery-review bundle/source bundle/evidence
+          cp integration/mu1005_vehicle_stage/{backup.sh,recover.sh,config_transaction.sh,stock_config_apply.sh,auto_btstack_entry.sh} bundle/recovery-review/
+          cp LICENSE bundle/
+          git archive HEAD project/source lab/mu1005_tomasz_core lab/mu1005_congo_final lab/mu1005_route4_5 lab/mu1005_paired_start lab/mu1005_usb_exit lab/mu1005_stock_paired lab/mu1005_stock_reconnect lab/mu1005_si_dio_owner lab/mu1005_dio_launch integration/mu1005_si_native/ap_live third_party/luka-dev ci/r518_current_communication.sh tools/review_txn | tar -x -C bundle/source
+          git init -q /tmp/luka
+          git -C /tmp/luka remote add origin https://github.com/luka-dev/mib2q-carplay-rgi.git
+          git -C /tmp/luka fetch --depth 1 origin 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          test "$(git -C /tmp/luka rev-parse FETCH_HEAD)" = 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          mkdir -p bundle/source/luka-reference
+          git -C /tmp/luka archive FETCH_HEAD LICENSE wireless/daemon/src/qnx_process.c wireless/si wireless/graft wireless/receiver_bridge | tar -x -C bundle/source/luka-reference
+          cp docs/R543_DONOR_OWNER_REUSE_CN.md bundle/evidence/
+          printf '%s\n' 'MU1005 K1006-2 R555 软件汇总包（仅研发归档，不可装车）' '蓝牙、启动及 SI ARM 模块来自同一提交。' 'R553 主机运行测试、R550 ARM 链接及 R554 原厂启动符号匹配为历史证据。' '缺少原厂真实 BT owner 与 SI/DIO 调用者；尚未建立无线会话。' '恢复脚本只用于备份和离线预备，不是已验证的车机恢复包。' '不要将本包复制到 SD 卡运行，不含自动安装入口。' > bundle/README_CN.txt
+          printf '%s\n' '{"installable":false,"vehicle_verified":false,"live_owner_bound":false,"recovery_vehicle_verified":false,"previous_passed_runs":[46540547694,46541603451,46543414321]}' > bundle/STATUS.json
+          (cd bundle && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum -c SHA256SUMS >/dev/null)
+          (cd bundle && zip -qr ../MU1005-R555-software-review-NOT-INSTALL.zip .)
+          unzip -tq MU1005-R555-software-review-NOT-INSTALL.zip
+          echo R555_CONSOLIDATED_REVIEW_PACKAGED_NO_INSTALL
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R555-MU1005-software-review-NOT-INSTALL
+          path: MU1005-R555-software-review-NOT-INSTALL.zip
+  finish:
+    if: always()
+    needs: [track,bt-arm,si-arm,package]
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          state=failure
+          if test "${{ needs.package.result }}" = success; then state=success; fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f "state=$state" -f context=r555/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" -f "description=Review package only, no live owner integration"
