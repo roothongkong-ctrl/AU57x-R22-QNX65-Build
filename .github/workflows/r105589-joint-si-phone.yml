@@ -4,6 +4,9 @@ on:
     branches: [mu1005-si-cprx-real-review]
     paths: ['.github/workflows/r105589-joint-si-phone.yml']
   workflow_dispatch:
+concurrency:
+  group: r589-joint-si-phone-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
   actions: read
@@ -793,7 +796,7 @@ jobs:
             C=arm-unknown-nto-qnx6.5.0eabi-gcc
             "$C" -D_QNX_SOURCE -std=gnu99 -Wall -Wextra -Werror -fPIC -shared -Wl,--no-undefined -Wl,--hash-style=sysv -Iintegration/mu1005_si_native r577/lifecycle.c r577/native_queue.c -lsocket -lc -o r577/private/core/libsi_lifecycle_probe.so
             "$C" -D_QNX_SOURCE -std=gnu99 -Wall -Wextra -Werror r577/monitor.c -lsocket -lc -o r577/native_monitor
-            "$C" -D_QNX_SOURCE -std=gnu99 -Wall -Wextra -Werror -O2 -DAUTH_FIRST=\"\\\"$AUTH_FIRST\\\"\" lab/mu1005_phone_qnx_run/supervisor.c -lc -o r577/private/core/phone-supervisor
+            "$C" -D_QNX_SOURCE -std=gnu99 -Wall -Wextra -Werror -O2 -DAUTH_FIRST="\"$AUTH_FIRST\"" lab/mu1005_phone_qnx_run/supervisor.c -lc -o r577/private/core/phone-supervisor
           '
       - name: Execute native broker and Service Manager in existing QNX VM
         run: |
