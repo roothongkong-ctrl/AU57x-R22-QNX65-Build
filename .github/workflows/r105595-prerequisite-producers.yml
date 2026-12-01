@@ -1,0 +1,98 @@
+name: R595 locate genuine OEM prerequisite producers (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105595-prerequisite-producers.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+jobs:
+  producer-trace:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        prerequisite: [uap0, mvloaded]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TARGET: ${{ matrix.prerequisite }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Accept R594 observed child startup failure without rerunning
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          gh run download 46572574208 --repo "$GITHUB_REPOSITORY" --name R594-native-child-normal-NO-INSTALL --dir prior
+          grep -Fq 'R594_CHILD_OBSERVATION_END seen=0 precondition=0' "$(find prior -name r577-runtime.log -print -quit)"
+          grep -Fq R594_R591_FACTORY_STAGING_MERGED "$(find prior -name r577-runtime.log -print -quit)" || test -f "$(find prior -name r594-child-inputs.json -print -quit)"
+          python3 - <<'PY'
+          import pathlib,json,os
+          p=next(pathlib.Path("prior").rglob("r594-child-inputs.json"))
+          d=json.loads(p.read_text())
+          expected="/tmp/"+os.environ["TARGET"]
+          assert any(x.get("preCondition")==expected for x in d["nodes"].values()),d
+          PY
+      - uses: actions/cache/restore@v4
+        id: original
+        with:
+          path: |
+            ${{ runner.temp }}/si-start/startup-tree/filesystems
+            ${{ runner.temp }}/si-start/startup-tree/metadata
+            ${{ runner.temp }}/si-start/app-tree/filesystems
+            ${{ runner.temp }}/si-start/app-tree/metadata
+          key: mu1005-native-startup-source-6946216d1f87f073-r582-v1
+      - name: Trace actual references to missing prerequisite in exact original files
+        run: |
+          set -euo pipefail
+          test "${{ steps.original.outputs.cache-hit }}" = true
+          python3 - <<'PY'
+          import hashlib,json,os,re
+          from pathlib import Path
+          target=os.environ["TARGET"]
+          token=target.encode()
+          needle=("/tmp/"+target).encode()
+          base=Path(os.environ["RUNNER_TEMP"])/"si-start"
+          roots=[base/"startup-tree/filesystems",base/"app-tree/filesystems"]
+          assert all(p.is_dir() for p in roots)
+          rows=[];count=0
+          for root in roots:
+              for p in root.rglob("*"):
+                  if not p.is_file() or p.is_symlink():continue
+                  count+=1
+                  if p.stat().st_size>64*1024*1024:continue
+                  try:d=p.read_bytes()
+                  except OSError:continue
+                  if token not in d:continue
+                  rel=str(p.relative_to(base))
+                  sha=hashlib.sha256(d).hexdigest()
+                  if d.startswith(b"\x7fELF"):
+                      literal=[]
+                      for m in re.finditer(rb"[\x20-\x7e]{3,200}",d):
+                          if token in m.group():
+                              literal.append({"offset":m.start(),"value":m.group().decode("ascii")})
+                              if len(literal)>=16:break
+                      if literal:rows.append({"path":rel,"sha256":sha,"kind":"ELF_REFERENCE_NOT_PRODUCER_PROOF","literals":literal})
+                  elif b"\0" not in d[:8192]:
+                      for i,line in enumerate(d.decode("utf8","replace").splitlines(),1):
+                          if target not in line:continue
+                          role="reference"
+                          if re.search(r"\b(touch|mkdir|mknod|ln)\b|(?:^|[^>])>{1,2}\s*",line) and needle.decode() in line:
+                              role="candidate_creator_command_needs_context"
+                          rows.append({"path":rel,"sha256":sha,"kind":"TEXT_REFERENCE","line":i,"role":role,"text":line.strip()[:400]})
+          report={"target":"/tmp/"+target,"files_examined":count,"references":rows,"producer_verified":False,"scope":"static original reference evidence only; no marker fabricated, no physical hardware claims","installable":False}
+          Path("evidence/producer-trace.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          assert rows,"no original reference found in cached trees"
+          print("R595_ORIGINAL_REFERENCE_TRACE_COMPLETE")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R595-original-prerequisite-${{ matrix.prerequisite }}-NO-INSTALL
+          path: evidence/
+      - if: always()
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=${{ job.status == 'success' && 'success' || 'failure' }} -f context="r595/$TARGET" -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
