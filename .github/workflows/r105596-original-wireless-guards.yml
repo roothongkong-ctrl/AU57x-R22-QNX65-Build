@@ -1,0 +1,87 @@
+name: R596 exact original wireless initialization guards and dependency inventory (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105596-original-wireless-guards.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+jobs:
+  producer-trace:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        prerequisite: [uap0, mvloaded]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TARGET: ${{ matrix.prerequisite }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Accept retained R595 producer reference evidence
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          gh run download 46573172391 --repo "$GITHUB_REPOSITORY" --name "R595-original-prerequisite-$TARGET-NO-INSTALL" --dir prior
+          python3 - <<'PY'
+          import json,os,pathlib
+          p=next(pathlib.Path("prior").rglob("producer-trace.json"))
+          r=json.loads(p.read_text())
+          assert r["target"]=="/tmp/"+os.environ["TARGET"]
+          hits=[x for x in r["references"] if x["path"].endswith("/etc/boot/startup.sh") and x.get("role")=="candidate_creator_command_needs_context"]
+          assert len(hits)==1,hits
+          pathlib.Path("evidence/producer-pin.json").write_text(json.dumps(hits[0],indent=2)+"\n")
+          PY
+      - uses: actions/cache/restore@v4
+        id: original
+        with:
+          path: |
+            ${{ runner.temp }}/si-start/startup-tree/filesystems
+            ${{ runner.temp }}/si-start/startup-tree/metadata
+            ${{ runner.temp }}/si-start/app-tree/filesystems
+            ${{ runner.temp }}/si-start/app-tree/metadata
+          key: mu1005-native-startup-source-6946216d1f87f073-r582-v1
+      - name: Resolve original guarded producer sequence and referenced driver files
+        run: |
+          set -euo pipefail
+          test "${{ steps.original.outputs.cache-hit }}" = true
+          python3 - <<'PY'
+          import hashlib,json,os,re
+          from pathlib import Path
+          base=Path(os.environ["RUNNER_TEMP"])/"si-start"
+          target=os.environ["TARGET"]
+          pin=json.loads(Path("evidence/producer-pin.json").read_text())
+          p=base/pin["path"]
+          raw=p.read_bytes()
+          assert hashlib.sha256(raw).hexdigest()==pin["sha256"]
+          lines=raw.decode("utf8","replace").splitlines()
+          n=pin["line"]-1
+          assert "/tmp/"+target in lines[n]
+          # Only inspect the actual pinned original script around the marker.
+          # Do not execute it, fabricate device readiness or load OEM drivers.
+          lo=max(0,n-65);hi=min(len(lines),n+30)
+          context=[{"line":i+1,"text":lines[i]} for i in range(lo,hi)]
+          scope="\n".join(lines[lo:hi])
+          refs=sorted(set(re.findall(r"(?:/[^\s\x22\x27;(){}<>|&]+)?(?:devnp|devb|devc|io-pkt|if_up|ifconfig|sdio|wlan|marvell|mrvl|firmware|mwifiex)[A-Za-z0-9_./+-]*",scope,re.I)))
+          names={Path(x).name for x in refs if len(Path(x).name)>2}
+          inventory={}
+          for tree in (base/"startup-tree/filesystems",base/"app-tree/filesystems"):
+              for q in tree.rglob("*"):
+                  if q.name not in names or not q.is_file() or q.is_symlink():continue
+                  inventory.setdefault(q.name,[]).append({"path":str(q.relative_to(base)),"sha256":hashlib.sha256(q.read_bytes()).hexdigest(),"bytes":q.stat().st_size})
+          report={"target":"/tmp/"+target,"script_sha256":pin["sha256"],"marker_line":n+1,"context":context,"reference_candidates":refs,"inventory":inventory,"physical_hardware_verified":False,"installable":False,"scope":"exact original guarded startup context; no device readiness simulated"}
+          Path("evidence/guard-context.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          print("R596_PINNED_PRODUCER_CONTEXT_COMPLETE")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R596-original-guard-${{ matrix.prerequisite }}-NO-INSTALL
+          path: evidence/
+      - if: always()
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=${{ job.status == 'success' && 'success' || 'failure' }} -f context="r596/$TARGET" -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
