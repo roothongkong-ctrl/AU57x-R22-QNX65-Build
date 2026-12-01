@@ -68,58 +68,80 @@ jobs:
           wait "$stage"; b=$?
           printf 'app70=%s stage2=%s\n' "$a" "$b" | tee evidence/extract-status.txt
           test "$a" = 0 || test "$b" = 0
-      - name: Scan actual extracted files using at most 20 workers
+      - name: Targeted SWDL API and parameter evidence (20 workers maximum)
         if: always()
         run: |
           mkdir -p evidence
           python3 - <<'PY'
-          import concurrent.futures as cf, pathlib, subprocess, os, re, json, hashlib
+          import concurrent.futures as cf, pathlib, subprocess, os, re, json, zipfile, collections
           temp=pathlib.Path(os.environ['RUNNER_TEMP'])
           roots=[temp/'app70-tree'/'filesystems',temp/'stage2-tree'/'filesystems']
-          specific=re.compile(r'SWDLScript|FinalScript|SWDL.{0,45}(?:progress|percent|status)|(?:progress|percent|status).{0,45}SWDL|SoftwareDownload.{0,35}(?:Progress|Status)|setUpdateProgress|updateProgress|downloadProgress',re.I)
-          broad=re.compile(r'swdl|progress|percent|finalscript|MsgSend|name_open|open\(|write\(|Result',re.I)
-          named=re.compile(r'swdl|software.?download|update.?manager|software.?update|finalscript',re.I)
-          items=[]
+          named=re.compile(r'^(?:swdlclient|lib.*swdl.*\.so(?:\..*)?|lsd\.jxe|ems_tables\.zip|DSITracer\.jar|pfal\.so|navigation|tracing\.swdl\.json|swdl_hmi\.json|swdlclient\.json)$',re.I)
+          pat=re.compile(r'SWDLScript|FinalScript|SetProgress|SwdlProgress|GeneralProgress|DeviceOverviewProgress|DeviceProgress|Progress_Status|progress.*(?:percent|valid|device)|(?:percent|valid|device).*progress|Swdl2App|SwdlManagerFBlock',re.I)
+          focus=re.compile(r'SWDLScript|FinalScript|SetProgress|GeneralProgress|DeviceOverviewProgress|DeviceProgress|Progress_Status|(?:percent|valid).*progress|progress.*(?:percent|valid)',re.I)
+          files=[]
           for root in roots:
               if root.is_dir():
-                  for d,dirs,files in os.walk(root,followlinks=False):
-                      dirs[:]=[x for x in dirs if not (pathlib.Path(d)/x).is_symlink()]
-                      for n in files:
-                          p=pathlib.Path(d)/n
-                          if not p.is_symlink() and p.is_file(): items.append(p)
+                  for folder,dirs,names in os.walk(root,followlinks=False):
+                      for name in names:
+                          p=pathlib.Path(folder)/name
+                          if named.fullmatch(name) and p.is_file() and not p.is_symlink(): files.append(p)
+          def cmd(args,data=None):
+              p=subprocess.run(args,input=data,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,errors='replace',timeout=100)
+              return p.stdout,p.returncode,p.stderr[:300]
           def scan(p):
-              hits=[]; total=0; err=None; is_named=bool(named.search(str(p.relative_to(temp))))
+              row={'path':str(p.relative_to(temp)),'matches':{},'errors':[]}
               try:
-                  for encoding in ('s','l'):
-                      with subprocess.Popen(['strings','-a','-t','x','-n','5','-e',encoding,str(p)],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,errors='replace') as proc:
-                          for line in proc.stdout:
-                              if specific.search(line) or (is_named and broad.search(line)):
-                                  total+=1
-                                  if len(hits)<160: hits.append({'encoding':encoding,'string':line.rstrip()[:500]})
-                          rc=proc.wait()
-                          if rc: err='strings exit '+str(rc)
-                  if hits or is_named:
-                      h=hashlib.sha256()
-                      with p.open('rb') as f:
-                          for block in iter(lambda:f.read(1048576),b''): h.update(block)
-                      return {'path':str(p.relative_to(temp)),'size':p.stat().st_size,'sha256':h.hexdigest(),'named':is_named,'match_count':total,'matches':hits,'error':err}
-                  if err:return {'path':str(p.relative_to(temp)),'error':err,'matches':[]}
-              except Exception as e:return {'path':str(p.relative_to(temp)),'error':str(e),'matches':[]}
-          with cf.ThreadPoolExecutor(max_workers=20) as pool:
-              results=[x for x in pool.map(scan,items) if x is not None]
-          results.sort(key=lambda x:(not x.get('named',False),-x.get('match_count',0),x['path']))
-          report={'scope':'offline static inventory; no installation; no interface assumed','workers_max':20,'roots':[str(r.relative_to(temp)) for r in roots if r.is_dir()],'files_scanned':len(items),'candidates':results,'runtime_verified':False}
-          pathlib.Path('evidence/swdl-candidates.json').write_text(json.dumps(report,indent=2))
-          print('SWDL_FILES_SCANNED',len(items),'CANDIDATES',len(results))
-          for x in results[:40]:
-              print(x['path'],x.get('match_count',0))
-              for m in x['matches'][:8]: print(' ',m['string'])
-          if not items: raise SystemExit('NO_EXTRACTED_FILES')
+                  if zipfile.is_zipfile(p):
+                      with zipfile.ZipFile(p) as z:
+                          if p.name=='DSITracer.jar':
+                              for n in z.namelist():
+                                  if 'swdlprogress' in n.lower() and n.endswith('.class'):
+                                      out,rc,err=cmd(['javap','-p','-s','-c','-classpath',str(p),n[:-6].replace('/','.')])
+                                      row['matches'][n]=out.splitlines()[:1600]
+                                      if rc: row['errors'].append(err)
+                          else:
+                              for i in z.infolist():
+                                  if i.file_size>30000000 or i.is_dir(): continue
+                                  data=z.read(i).decode('utf-8','replace')
+                                  lines=data.splitlines()
+                                  ids=[k for k,l in enumerate(lines) if focus.search(l)]
+                                  if ids:
+                                      loc=sorted({j for k in ids for j in range(max(0,k-5),min(len(lines),k+6))})
+                                      row['matches'][i.filename]=[str(j+1)+': '+lines[j][:1500] for j in loc[:3000]]
+                  else:
+                      out,rc,err=cmd(['strings','-a','-t','x','-n','4',str(p)])
+                      hits=[l for l in out.splitlines() if pat.search(l)]
+                      row['matches']['strings']=hits
+                      if rc: row['errors'].append(err)
+                      with p.open('rb') as f: elf=f.read(4)==b'\x7fELF'
+                      if elf:
+                          out,rc,err=cmd(['readelf','-Ws',str(p)])
+                          demangled,_,_=cmd(['c++filt'],out)
+                          row['matches']['elf_symbols']=[l for l in demangled.splitlines() if pat.search(l)]
+                          if rc: row['errors'].append(err)
+                          out,rc,err=cmd(['readelf','-d',str(p)])
+                          row['matches']['elf_dependencies']=[l for l in out.splitlines() if 'NEEDED' in l]
+              except Exception as e: row['errors'].append(str(e))
+              return row
+          with cf.ThreadPoolExecutor(max_workers=20) as pool: rows=list(pool.map(scan,files))
+          report={'scope':'targeted static evidence only; no vehicle writes','files_analyzed':len(rows),'runtime_verified':False,'results':rows}
+          pathlib.Path('evidence/swdl-api-detail.json').write_text(json.dumps(report,indent=2))
+          print('TARGET_FILES',len(rows))
+          for r in rows:
+              print('TARGET',r['path'],{k:len(v) for k,v in r['matches'].items()},r['errors'])
+              for k,v in r['matches'].items():
+                  selected=[x for x in v if focus.search(x)]
+                  for x in selected[:90]: print(k,x[:800])
+          print('RCC_ARCHIVE_MEMBERS')
+          for l in pathlib.Path('evidence/archive-paths.txt').read_text().splitlines():
+              if re.search(r'RCC|swdl',l,re.I) and re.search(r'\.img|\.ifs|swdl',l,re.I): print(l)
+          if not rows: raise SystemExit('NO_TARGETS')
           PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: mu1005-swdl-progress-evidence
+          name: mu1005-swdl-api-detail-evidence
           path: evidence/
           retention-days: 14
           if-no-files-found: error
