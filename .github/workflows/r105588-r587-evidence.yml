@@ -1,0 +1,49 @@
+name: R588 adjudicate retained R587 concurrent client evidence (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105588-r587-evidence.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+jobs:
+  retained-case-2:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Reuse only retained case 2 evidence, no VM rerun
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          gh run download 46569546483 --repo "$GITHUB_REPOSITORY" --name R587-live-owner-case-2-NO-INSTALL --dir retained
+          python3 - <<'PY'
+          import pathlib,re,json
+          logs=list(pathlib.Path("retained").rglob("r577-runtime.log"))
+          assert len(logs)==1,logs
+          text=logs[0].read_text(errors="replace")
+          lines=[x.strip() for x in text.splitlines()]
+          required=["R587_NATIVE_REQUEST_RETIRED 1","R587_NATIVE_REQUEST_RETIRED 2","R587_NATIVE_REQUEST_RETIRED 3","R587_CASE_PASS 2","R585_LIVE_OWNER_QUEUE_CONFIRMED"]
+          indexes=[lines.index(x) for x in required]
+          assert indexes==sorted(indexes),indexes
+          assert all(lines.count(x)==1 for x in required), "ambiguous duplicated events"
+          assert re.search(r"Process \d+ \(native_monitor\) exited status=0\.",text)
+          assert "@@QNXRUN-END@@" in text
+          assert "AS_RUNNING reported for smartphone_integrator" in text
+          assert not re.search(r"terminated SIG(?:SEGV|ILL|BUS)",text)
+          summary="R587_THREE_NATIVE_REQUESTS_RETIRED" in lines
+          result={"source_run":46569546483,"source_job":142376960081,"native_request_order":[1,2,3],"client_case_pass":2,"monitor_exit":0,"summary_present":summary,"original_ci_conclusion":"failure","retained_runtime_evidence":"pass","scope":"isolated read-only status queue only; no Bluetooth or authentication, no install"}
+          pathlib.Path("evidence/review.json").write_text(json.dumps(result,indent=2)+"\n")
+          print(json.dumps(result))
+          print("R588_RETAINED_CONCURRENT_RUNTIME_EVIDENCE_PASS")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R588-R587-retained-case2-NO-INSTALL
+          path: evidence/
+      - if: always()
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=${{ job.status == 'success' && 'success' || 'failure' }} -f context=r588/retained-case2 -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
