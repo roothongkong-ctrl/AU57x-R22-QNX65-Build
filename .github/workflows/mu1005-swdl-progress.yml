@@ -64,7 +64,7 @@ jobs:
           curl -fL --retry 3 'https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.1.4_build/ghidra_12.1.4_PUBLIC_20260921.zip' -o "$RUNNER_TEMP/ghidra.zip"
           echo "ddac49f903da9d5bac833e5cc79395098b9c33cfd3279be5f31bd00387d2d4db  $RUNNER_TEMP/ghidra.zip" | sha256sum -c -
           unzip -q "$RUNNER_TEMP/ghidra.zip" -d "$RUNNER_TEMP/ghidra"
-      - name: Trace three original progress binaries in parallel (18 analysis workers)
+      - name: Retry only file-copy proxy using expanded matching (20 workers max)
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/ghidra-project" "$RUNNER_TEMP/ghidra-scripts"
@@ -80,9 +80,10 @@ jobs:
           public class SwdlClientEvidence extends GhidraScript {
             public void run() throws Exception {
               StringBuilder out=new StringBuilder();
+              out.append("TARGET ").append(currentProgram.getName()).append("\n");
               FunctionManager fm=currentProgram.getFunctionManager();
               LinkedHashMap<Address,Function> targets=new LinkedHashMap<>();
-              java.util.regex.Pattern focus=java.util.regex.Pattern.compile("setprogress|scriptlauncher|swdlscript|swdl2app|filecopy.*progress|progress.*percent",java.util.regex.Pattern.CASE_INSENSITIVE);
+              java.util.regex.Pattern focus=java.util.regex.Pattern.compile("setprogress|scriptlauncher|swdlscript|swdl2app|filecopy|progress|RPCStub",java.util.regex.Pattern.CASE_INSENSITIVE);
               for(Function fn:fm.getFunctions(true)){
                 if(focus.matcher(fn.getName(true)).find()){
                   out.append("SYMBOL ").append(fn.getEntryPoint()).append(" ").append(fn.getName(true)).append("\n");
@@ -121,6 +122,7 @@ jobs:
               di.dispose();
               Files.write(Paths.get(getScriptArgs()[0]),out.toString().getBytes(StandardCharsets.UTF_8));
               println("SWDL_CLIENT_TARGETS "+targets.size());
+              if(targets.isEmpty()) println("NO_MATCHING_FUNCTIONS_FOUND");
             }
           }
           JAVA
@@ -128,28 +130,29 @@ jobs:
           test -n "$tool"
           export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
           pids=()
-          for name in swdlclient libasimmxspswdl2appproxy.so libasimmxspswdlfilecopyproxy.so; do
+          for name in libasimmxspswdlfilecopyproxy.so; do
             bin=$(find "$RUNNER_TEMP/app70-tree/filesystems" -name "$name" -type f -print -quit)
             test -s "$bin"
             mkdir -p "$RUNNER_TEMP/project-$name"
             (
-              "$tool" "$RUNNER_TEMP/project-$name" swdl -import "$bin" -scriptPath "$RUNNER_TEMP/ghidra-scripts" -postScript SwdlClientEvidence.java "$PWD/evidence/$name.txt" -analysisTimeoutPerFile 240 -max-cpu 6 -deleteProject > "evidence/$name.log" 2>&1
+              "$tool" "$RUNNER_TEMP/project-$name" swdl -import "$bin" -scriptPath "$RUNNER_TEMP/ghidra-scripts" -postScript SwdlClientEvidence.java "$PWD/evidence/$name.txt" -analysisTimeoutPerFile 240 -max-cpu 20 -deleteProject > "evidence/$name.log" 2>&1
               test -s "evidence/$name.txt"
             ) &
             pids+=("$!")
           done
           rc=0
           for pid in "${pids[@]}"; do wait "$pid" || rc=1; done
-          for name in swdlclient libasimmxspswdl2appproxy.so libasimmxspswdlfilecopyproxy.so; do
+          for name in libasimmxspswdlfilecopyproxy.so; do
             echo "TARGET $name"
             grep -E '^SYMBOL |^STRING |^FUNCTION ' "evidence/$name.txt" | head -60 || true
           done
           test "$rc" -eq 0
+          grep -q '^FUNCTION ' evidence/libasimmxspswdlfilecopyproxy.so.txt
           printf '%s\n' 'Static analysis only. No QNX or vehicle runtime verification.' > evidence/scope.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: mu1005-swdl-client-progress-evidence
+          name: mu1005-swdl-filecopy-retry-evidence
           path: evidence/
           retention-days: 14
           if-no-files-found: error
