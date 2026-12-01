@@ -744,5 +744,40 @@
     "shared_bt_sha256": "95a75391792c7266eb8c759c20f3b35745d2cd890b74fad45e2c36a5406e9d4e",
     "decision": "Keep both released receiver paths; do not test identical incompatible Bluetooth binary twice, bypass supported-firmware checks or modify its authentication. If no genuine MU1005 native owner or supported donor exists, halt software deployment. Existing OEM and Congo/LuKa source-level adapters remain fallback, no unsupported binary flash. Optional external wired-to-wireless adapter is a different solution, not completion of pure software project.",
     "estimates_are_not_measured": true
+  },
+  "reuse_review": {
+    "revision": "R603",
+    "status": "SOURCE_COMPARED_ONLY",
+    "sources": [
+      {
+        "repo": "UnmetDecade/AllPlay",
+        "revision": "9086b0d52c22e3cde3ff8e80872d9fba4590fb71",
+        "path": "core/projection/carplay/mfi/mfi_identity.h",
+        "decision": "Do not transplant v3-style 32-byte digest / 64-byte ECDSA identity into stock 20-byte challenge adapter; preserve original chip, no imported credentials."
+      },
+      {
+        "repo": "f-io/LIVI",
+        "revision": "45e76225e273dd1328b8bdd64903d5076b1a7fd7",
+        "paths": [
+          "native/crates/iap2-mfi/src/lib.rs",
+          "native/crates/iap2-mfi/src/linux.rs"
+        ],
+        "decision": "Reuse conceptual provider separation, already present in cp_step04_stock_mfi. Linux I2C_SLAVE/GPIO and /dev/i2c-* are incompatible with QNX. Do not power-cycle or scan stock chip; prior QNX donor MFi adaptation already exists."
+      },
+      {
+        "repo": "usenocturne/iap2-rs",
+        "revision": "3b48f47dc20a24470fa86cd43f1ce15709e8127d",
+        "path": "src/mfi.rs",
+        "decision": "Same certificate/challenge provider abstraction; async Rust/Linux transport not direct QNX replacement; retain already validated C control/link layer. Mock provider not production."
+      }
+    ],
+    "existing": [
+      "project/source/src/cp_step04_stock_mfi.h",
+      "project/source/legacy_mu1005/bluetooth/native_binding.h",
+      "integration/mu1005_donor_daemon/README_MFI_CN.md"
+    ],
+    "next": "Keep both donor routes and common tested code. Only implement actual MU1005 owner binding on genuine compatible upstream component or runtime evidence. No repeat of prior protocol/receiver/hardware-free tests.",
+    "runtime_new": false,
+    "installable": false
   }
 }
