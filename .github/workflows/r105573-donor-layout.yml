@@ -1,0 +1,125 @@
+name: R573 apply donor in-place ELF layout to private MU1005 candidate
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105573-donor-layout.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-oem-elf
+        id: oem
+        with:
+          require-cache: 'true'
+          github-token: ${{ github.token }}
+      - name: Build private candidate using donor production header layout only
+        env:
+          OEM: ${{ steps.oem.outputs.root }}
+        run: |
+          set -euo pipefail
+          git init donor
+          git -C donor remote add origin https://github.com/luka-dev/mib2q-carplay-rgi.git
+          git -C donor fetch --depth 1 origin 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          git -C donor checkout --detach FETCH_HEAD
+          test "$(git -C donor rev-parse HEAD)" = 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          python3 -m venv /tmp/r573
+          /tmp/r573/bin/pip install -q capstone==5.0.3 pyelftools==0.31
+          mkdir -p evidence
+          /tmp/r573/bin/python - "$OEM" <<'PY'
+          import hashlib,importlib.util,io,json,struct,sys
+          from pathlib import Path
+          from elftools.elf.elffile import ELFFile
+          from capstone import Cs,CS_ARCH_ARM,CS_MODE_ARM
+          sys.path.insert(0,"lab/mu1005_first_link_matrix")
+          from probe import Binary,load,prel_branch
+          raw=load(Path(sys.argv[1]).resolve(),"smartphone_integrator")
+          b=Binary(raw);e=b.e
+          spec=importlib.util.spec_from_file_location("donor_graft","donor/wireless/si/build_candidate.py")
+          donor=importlib.util.module_from_spec(spec);spec.loader.exec_module(donor)
+          entry=0x129234; alloc=0x1299d8; enqueue=0x1417cc
+          def off(v,n):
+              return next(o+v-a for o,a,s in b.loads if a<=v and v+n<=a+s)
+          pro=raw[off(entry,12):off(entry,12)+12]
+          assert pro==donor.EXPECTED_PROLOGUES[0x128dbc],pro.hex()
+          assert prel_branch(b.word(0x12a2e4),0x12a2e4)==alloc
+          assert b.word(0x12a304)&0xff000000==0xea000000
+          def branch(w,va):
+              d=(w&0xffffff)<<2
+              if d&0x2000000:d-=0x4000000
+              return (va+8+d)&0xffffffff
+          assert branch(b.word(0x12a304),0x12a304)==enqueue
+          # No original branch may enter the middle of the displaced prologue.
+          for i in range(0,len(b.code)-3,4):
+              w=struct.unpack_from("<I",b.code,i)[0]
+              if w&0x0e000000==0x0a000000 and w>>28!=15:
+                  assert branch(w,b.va+i) not in (entry+4,entry+8)
+          phoff=int(e["e_phoff"]);ents=int(e["e_phentsize"]);num=int(e["e_phnum"])
+          assert ents==32
+          ph=[struct.unpack_from("<8I",raw,phoff+i*ents) for i in range(num)]
+          loads=[(i,p) for i,p in enumerate(ph) if p[0]==1]
+          rw=[(i,p) for i,p in loads if p[6]&2]
+          assert len(rw)==1
+          rid,r=rw[0]; end=r[2]+r[5]
+          assert end==max(p[2]+p[5] for _,p in loads)
+          page=4096
+          align=lambda x:(x+page-1)&~(page-1)
+          root=align(end)
+          cave=align(root+4)
+          hook=cave+64
+          donor.ROOT_VA=root
+          code=donor.build_hook_job(donor.SLOT_JOB,entry,hook,pro)
+          assert len(code)<page-64
+          # R572 already executed the unchanged donor trampoline 4/4.
+          # Match the donor production layout, which replaces the first
+          # EXIDX PHDR with an RX LOAD. Retain unwind bytes/section data,
+          # but record loss of the original PHDR as a loader/runtime caveat.
+          assert num==6 and phoff==52 and rid==4
+          assert ph[0][0]==0x70000001 and ph[5][0]==2
+          fileoff=align(max(len(raw),cave-0x100000))
+          out=bytearray(raw)
+          out[off(entry,4):off(entry,4)+4]=donor.words(donor.enc_b(entry,hook))
+          struct.pack_into("<8I",out,phoff,1,fileoff,cave,cave,page,page,5,page)
+          struct.pack_into("<I",out,phoff+rid*32+20,root+4-r[2])
+          out+=bytes(fileoff-len(out))
+          pagebytes=bytearray(page)
+          pagebytes[64:64+len(code)]=code
+          out+=pagebytes
+          candidate=ELFFile(io.BytesIO(out))
+          newph=[struct.unpack_from("<8I",out,phoff+i*32) for i in range(num)]
+          assert newph[0]==(1,fileoff,cave,cave,page,page,5,page)
+          assert newph[1:4]==ph[1:4] and newph[5:]==ph[5:]
+          assert newph[rid][:5]==r[:5] and newph[rid][6:]==r[6:]
+          assert newph[rid][2]+newph[rid][5]==root+4
+          assert root>=end and root+4<=cave
+          assert len(out)==fileoff+page
+          assert all(p[1]+p[4]<=len(out) for p in newph if p[0]==1)
+          assert all(p[1]%p[7]==p[2]%p[7] for p in newph if p[0]==1 and p[7]>1)
+          assert out[ph[0][1]:ph[0][1]+ph[0][4]]==raw[ph[0][1]:ph[0][1]+ph[0][4]]
+          allowed=set(range(off(entry,4),off(entry,4)+4))|set(range(phoff,phoff+32))|set(range(phoff+rid*32+20,phoff+rid*32+24))
+          assert all(a==z or i in allowed for i,(a,z) in enumerate(zip(raw,out)))
+          assert bytes(out[fileoff+64:fileoff+64+len(code)])==code
+          # Do not publish the proprietary original or modified executable.
+          Path("/tmp/r573-private-candidate.elf").write_bytes(out)
+          report={"input_sha256":hashlib.sha256(raw).hexdigest(),"candidate_sha256":hashlib.sha256(out).hexdigest(),"candidate_bytes":len(out),"candidate_built":True,"donor_commit":"20c94f51c0f0ae88b154c12e4f604643ba23022c","entry":hex(entry),"root":hex(root),"cave":hex(cave),"original_header":list(ph[0]),"replacement_header":list(newph[0]),"layout":"donor in-place EXIDX PHDR replacement, unwind bytes preserved but PHDR removed","prior_arm_fixture":"R572 4/4, not rerun","actual_qnx_loader_verified":False,"actual_dispatch_registered":False,"installable":False}
+          print("R573_PRIVATE_CANDIDATE_LAYOUT_PASS")
+          # Only metadata and source-independent test results leave runner.
+          Path("evidence/dispatch-review.json").write_text(json.dumps(report,indent=2)+"\n")
+          print("R573_RESULT",json.dumps(report))
+          md=Cs(CS_ARCH_ARM,CS_MODE_ARM)
+          print("R573_ENQUEUE_BODY",json.dumps([{"va":hex(i.address),"op":i.mnemonic,"args":i.op_str} for i in md.disasm(b.code[enqueue-b.va:enqueue-b.va+0x220],enqueue)]))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R573-dispatch-layout-NO-INSTALL
+          path: evidence/
+      - if: always()
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=${{ job.status == 'success' && 'success' || 'failure' }} -f context=r573/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
