@@ -1,0 +1,87 @@
+name: R561 locate target controller pointer using upstream readiness pattern (read only)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105561-controller-pointer.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+jobs:
+  pointer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context=r561/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+      - uses: ./.github/actions/mu1005-oem-elf
+        id: oem
+        with:
+          require-cache: 'true'
+          github-token: ${{ github.token }}
+      - name: Resolve target job listener array and controller singleton storage candidates
+        env:
+          OEM: ${{ steps.oem.outputs.root }}
+        run: |
+          set -euo pipefail
+          python3 -m venv /tmp/r561
+          /tmp/r561/bin/pip install -q capstone==5.0.3 pyelftools==0.31
+          mkdir -p evidence
+          /tmp/r561/bin/python - "$OEM" <<'PY'
+          import sys,json,re
+          from pathlib import Path
+          sys.path.insert(0,"lab/mu1005_first_link_matrix")
+          from probe import Binary,load,trace
+          from elftools.elf.sections import SymbolTableSection
+          from capstone import Cs,CS_ARCH_ARM,CS_MODE_ARM
+          b=Binary(load(Path(sys.argv[1]).resolve(),"smartphone_integrator"))
+          # Upstream guard uses singleton storage, the registered job listener,
+          # and an implementation state. Look for the corresponding native
+          # storage and actual code references, not nearby donor addresses.
+          pat=re.compile(r"singleton|s_instance|s_controller|s_listenerArray|s_registrationArray|DSI.*Impl|Dsi.*Impl",re.I)
+          objects={}
+          for sec in b.e.iter_sections():
+              if not isinstance(sec,SymbolTableSection):continue
+              for s in sec.iter_symbols():
+                  v=int(s["st_value"])
+                  if not v or s["st_shndx"]=="SHN_UNDEF" or not pat.search(s.name):continue
+                  if s["st_info"]["type"]=="STT_OBJECT":
+                      objects[(s.name,v)]={"name":s.name,"va":hex(v),"size":int(s["st_size"])}
+          listener=[x for x in objects.values() if "CControllerInternalJobListener" in x["name"] and "s_listenerArray" in x["name"]]
+          assert len(listener)==1 and listener[0]["va"]=="0x1c4be8" and listener[0]["size"]==24
+          targets={v:n for n,v in objects}
+          slots={}
+          for a,rr in b.reloc.items():
+              for r in rr:
+                  if r["symbol_va"] in targets:
+                      slots[a]=targets[r["symbol_va"]]
+          def resolved_word(a):
+              if a in slots:
+                  vals={r["symbol_va"] for r in b.reloc[a] if r["symbol_va"] in targets}
+                  if len(vals)==1:return next(iter(vals))
+              return b.word(a)
+          refs=trace(b.code,b.va,resolved_word,{**targets,**{a:"GOT:"+n for a,n in slots.items()}})
+          md=Cs(CS_ARCH_ARM,CS_MODE_ARM);md.skipdata=True
+          for h in refs:
+              v=int(h["va"],16)
+              lo=max(b.va,v-20);hi=min(b.va+len(b.code),v+44)
+              h["context"]=[{"va":hex(i.address),"op":i.mnemonic,"args":i.op_str} for i in md.disasm(b.code[lo-b.va:hi-b.va],lo)]
+              h["owner"]=b.owner(v)
+          direct=[o for o in objects.values() if re.search(r"controller|singleton|instance",o["name"],re.I)]
+          out={"scope":"static source of live controller pointer only","upstream":{"singleton":"0x1c5928","listener_array":"0x1c3c90","impl_offset":"0xcc4","listener_offset":"0xd8"},"target_listener_array":listener[0],"target_controller_storage_candidates":direct,"symbol_objects":list(objects.values()),"relocations":{hex(a):n for a,n in slots.items()},"references":refs,"runtime_verified":False,"installable":False}
+          Path("evidence/controller.json").write_text(json.dumps(out,indent=2)+"\n")
+          print("R561_TARGET_LISTENER",json.dumps(listener[0]))
+          for o in direct:print("R561_STORAGE_CANDIDATE",json.dumps(o))
+          for h in refs[:100]:print("R561_REF",json.dumps(h))
+          print("R561_REF_COUNT",len(refs))
+          print("R561_STATIC_ONLY_NO_LIVE_CONTROLLER_BINDING")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R561-controller-pointer-evidence
+          path: evidence/
+      - if: always()
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=${{ job.status == 'success' && 'success' || 'failure' }} -f context=r561/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
