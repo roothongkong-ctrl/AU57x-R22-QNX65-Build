@@ -1,0 +1,437 @@
+name: R577 native SI startup using original service manager (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105577-native-si-startup.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+jobs:
+  native-start:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Accept existing R576 runtime log, no repeat execution
+        run: |
+          set -euo pipefail
+          mkdir -p evidence old
+          gh run download 46555385215 --repo "$GITHUB_REPOSITORY" --name R576-native-dispatch-runtime-NO-INSTALL --dir old
+          log=$(find old -name r574-runtime.log -print -quit)
+          test -n "$log"
+          for marker in R576_ORIGINAL_REAL_ALLOC_DISPATCH_DELETE_PASS R576_CANDIDATE_REAL_DISPATCH_AND_DELETE_PASS R576_QNX_NATIVE_DISPATCH_COMPARISON_PASS_NO_MAIN; do
+            grep -Fq "$marker" "$log"
+          done
+          echo R577_REUSE_R576_RUNTIME_PASS_NO_RERUN | tee evidence/prior-result.txt
+      - uses: ./.github/actions/mu1005-oem-elf
+        id: oem
+        with:
+          require-cache: 'true'
+          github-token: ${{ github.token }}
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - name: Build private candidate using donor production header layout only
+        env:
+          OEM: ${{ steps.oem.outputs.root }}
+        run: |
+          set -euo pipefail
+          git init donor
+          git -C donor remote add origin https://github.com/luka-dev/mib2q-carplay-rgi.git
+          git -C donor fetch --depth 1 origin 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          git -C donor checkout --detach FETCH_HEAD
+          test "$(git -C donor rev-parse HEAD)" = 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          python3 -m venv /tmp/r573
+          /tmp/r573/bin/pip install -q capstone==5.0.3 pyelftools==0.31
+          mkdir -p evidence
+          /tmp/r573/bin/python - "$OEM" <<'PY'
+          import hashlib,importlib.util,io,json,struct,sys
+          from pathlib import Path
+          from elftools.elf.elffile import ELFFile
+          from capstone import Cs,CS_ARCH_ARM,CS_MODE_ARM
+          sys.path.insert(0,"lab/mu1005_first_link_matrix")
+          from probe import Binary,load,prel_branch
+          raw=load(Path(sys.argv[1]).resolve(),"smartphone_integrator")
+          b=Binary(raw);e=b.e
+          spec=importlib.util.spec_from_file_location("donor_graft","donor/wireless/si/build_candidate.py")
+          donor=importlib.util.module_from_spec(spec);spec.loader.exec_module(donor)
+          entry=0x129234; alloc=0x1299d8; enqueue=0x1417cc
+          def off(v,n):
+              return next(o+v-a for o,a,s in b.loads if a<=v and v+n<=a+s)
+          pro=raw[off(entry,12):off(entry,12)+12]
+          assert pro==donor.EXPECTED_PROLOGUES[0x128dbc],pro.hex()
+          assert prel_branch(b.word(0x12a2e4),0x12a2e4)==alloc
+          assert b.word(0x12a304)&0xff000000==0xea000000
+          def branch(w,va):
+              d=(w&0xffffff)<<2
+              if d&0x2000000:d-=0x4000000
+              return (va+8+d)&0xffffffff
+          assert branch(b.word(0x12a304),0x12a304)==enqueue
+          # No original branch may enter the middle of the displaced prologue.
+          for i in range(0,len(b.code)-3,4):
+              w=struct.unpack_from("<I",b.code,i)[0]
+              if w&0x0e000000==0x0a000000 and w>>28!=15:
+                  assert branch(w,b.va+i) not in (entry+4,entry+8)
+          phoff=int(e["e_phoff"]);ents=int(e["e_phentsize"]);num=int(e["e_phnum"])
+          assert ents==32
+          ph=[struct.unpack_from("<8I",raw,phoff+i*ents) for i in range(num)]
+          loads=[(i,p) for i,p in enumerate(ph) if p[0]==1]
+          rw=[(i,p) for i,p in loads if p[6]&2]
+          assert len(rw)==1
+          rid,r=rw[0]; end=r[2]+r[5]
+          assert end==max(p[2]+p[5] for _,p in loads)
+          page=4096
+          align=lambda x:(x+page-1)&~(page-1)
+          root=align(end)
+          cave=align(root+4)
+          hook=cave+64
+          donor.ROOT_VA=root
+          code=donor.build_hook_job(donor.SLOT_JOB,entry,hook,pro)
+          assert len(code)<page-64
+          # R572 already executed the unchanged donor trampoline 4/4.
+          # Match the donor production layout, which replaces the first
+          # EXIDX PHDR with an RX LOAD. Retain unwind bytes/section data,
+          # but record loss of the original PHDR as a loader/runtime caveat.
+          assert num==6 and phoff==52 and rid==4
+          assert ph[0][0]==0x70000001 and ph[5][0]==2
+          fileoff=align(max(len(raw),cave-0x100000))
+          out=bytearray(raw)
+          out[off(entry,4):off(entry,4)+4]=donor.words(donor.enc_b(entry,hook))
+          struct.pack_into("<8I",out,phoff,1,fileoff,cave,cave,page,page,5,page)
+          struct.pack_into("<I",out,phoff+rid*32+20,root+4-r[2])
+          out+=bytes(fileoff-len(out))
+          pagebytes=bytearray(page)
+          pagebytes[64:64+len(code)]=code
+          out+=pagebytes
+          candidate=ELFFile(io.BytesIO(out))
+          newph=[struct.unpack_from("<8I",out,phoff+i*32) for i in range(num)]
+          assert newph[0]==(1,fileoff,cave,cave,page,page,5,page)
+          assert newph[1:4]==ph[1:4] and newph[5:]==ph[5:]
+          assert newph[rid][:5]==r[:5] and newph[rid][6:]==r[6:]
+          assert newph[rid][2]+newph[rid][5]==root+4
+          assert root>=end and root+4<=cave
+          assert len(out)==fileoff+page
+          assert all(p[1]+p[4]<=len(out) for p in newph if p[0]==1)
+          assert all(p[1]%p[7]==p[2]%p[7] for p in newph if p[0]==1 and p[7]>1)
+          assert out[ph[0][1]:ph[0][1]+ph[0][4]]==raw[ph[0][1]:ph[0][1]+ph[0][4]]
+          allowed=set(range(off(entry,4),off(entry,4)+4))|set(range(phoff,phoff+32))|set(range(phoff+rid*32+20,phoff+rid*32+24))
+          assert all(a==z or i in allowed for i,(a,z) in enumerate(zip(raw,out)))
+          assert bytes(out[fileoff+64:fileoff+64+len(code)])==code
+          # Do not publish the proprietary original or modified executable.
+          Path("/tmp/r573-private-candidate.elf").write_bytes(out)
+          Path("/tmp/r576-private-original.elf").write_bytes(raw)
+          report={"input_sha256":hashlib.sha256(raw).hexdigest(),"candidate_sha256":hashlib.sha256(out).hexdigest(),"candidate_bytes":len(out),"candidate_built":True,"donor_commit":"20c94f51c0f0ae88b154c12e4f604643ba23022c","entry":hex(entry),"root":hex(root),"cave":hex(cave),"original_header":list(ph[0]),"replacement_header":list(newph[0]),"layout":"donor in-place EXIDX PHDR replacement, unwind bytes preserved but PHDR removed","prior_arm_fixture":"R572 4/4, not rerun","actual_qnx_loader_verified":False,"actual_dispatch_registered":False,"installable":False}
+          print("R573_PRIVATE_CANDIDATE_LAYOUT_PASS")
+          # Only metadata and source-independent test results leave runner.
+          Path("evidence/dispatch-review.json").write_text(json.dumps(report,indent=2)+"\n")
+          print("R573_RESULT",json.dumps(report))
+          md=Cs(CS_ARCH_ARM,CS_MODE_ARM)
+          print("R573_ENQUEUE_BODY",json.dumps([{"va":hex(i.address),"op":i.mnemonic,"args":i.op_str} for i in md.disasm(b.code[enqueue-b.va:enqueue-b.va+0x220],enqueue)]))
+          PY
+      - uses: actions/cache/restore@v4
+        id: si-deps
+        with:
+          path: ${{ runner.temp }}/mu1005-si-deps-r575
+          key: mu1005-si-native-deps-6946216d1f87f073-r575-v1
+      - name: Require existing verified library cache
+        run: test "${{ steps.si-deps.outputs.cache-hit }}" = true
+      - name: Verify exact R575 library hashes on either cache path
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/mu1005-si-deps-r575"
+          sha256sum -c <<'SHA'
+          715ba06e022f7f9f2d9e2cf6b94a03bf619e034f41f8d832601507cc5073cd83  libm.so.2
+          23c9fd7e190bb13ccb23314b5f67697f29ce52ff0e483f487c33c473e6aea418  libc.so.3
+          66f004ce086d7a0da5c1b17a7c03e3ee2093bf002992a13ee8862138db3cabf6  libsocket.so.3
+          36a6d11b5a31ed4bd5892371e11b643e9cbda44e06f3de2fa75381a7f7dfd932  libecpp-ne.so.4
+          3277e0c410ef3be3ea8d752ccd142c706e156e7a621f69ea95e6dd174b2ba9b2  libirc_mmx_adapter.so
+          ffac2576723fa4e23c3b3a2b7618891724e7846afc6c4204d8d40e6c66e23cd0  libiplcommon.so
+          82ad4ab2e0393f208ef9b5bfc3058f06a4e04dfd18f45af7aefbcd56291c33b3  libservmngt.so
+          4b2247438d50e34e34f62054f1fe94ff7d1e72b8194ca94a07dfd074cc7faa3f  libcomm.so
+          9937f4a7a588136d763b4ca084102190d4de97f99c892f7b7a1fda23d51e7b09  libutil.so
+          1245b070d1c5e6d2b8540de2d1f5532f9bd298302f30a9f26bd4e1ad013d9070  libosal.so
+          d212e68f89556451f5eebfc403486fb463d878319c10b18a8b39957e1fd05775  libdsicommon.so
+          SHA
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 11
+      - name: Extract only new original startup inputs from retained firmware
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/si-start"
+          mkdir -p "$work" evidence
+          archive="$work/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z"
+          ok=0
+          for pair in '46358199533 Audi-K1006-2-original' '45923122041 mu1005-nas-firmware-archive'; do
+            read -r run name <<< "$pair"
+            rm -f "$archive"
+            if timeout 240 gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "$name" --dir "$work" && echo "6946216d1f87f073aefc873a4252b9b952d261e3b9fd2fedf403d26ea2f2db94  $archive" | sha256sum -c -; then ok=1; break; fi
+          done
+          test "$ok" = 1
+          git init -q "$work/extractor"
+          git -C "$work/extractor" remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C "$work/extractor" fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C "$work/extractor" checkout --detach FETCH_HEAD
+          git init -q "$work/qnxmount"
+          git -C "$work/qnxmount" remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C "$work/qnxmount" fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C "$work/qnxmount" checkout --detach FETCH_HEAD
+          /tmp/r573/bin/pip install -q kaitaistruct==0.11 crcmod==1.7
+          /tmp/r573/bin/python tools/mu1005_extract_stage2.py "$archive" "$work/startup-tree" --toolkit "$work/extractor" --qnxmount "$work/qnxmount" --report evidence/r577-extraction.json
+      - name: Stage actual service manager, broker, target configuration and factories
+        env:
+          OEM: ${{ steps.oem.outputs.root }}
+        run: |
+          set -euo pipefail
+          mkdir -p r577/private/{core,config,factories}
+          /tmp/r573/bin/python - "$OEM" "$RUNNER_TEMP/si-start/startup-tree/filesystems" "$RUNNER_TEMP/mu1005-si-deps-r575" <<'PY'
+          import sys,json,hashlib,shutil,re,subprocess,ast,os
+          from pathlib import Path
+          roots=[Path(p) for p in sys.argv[1:]]
+          out=Path("r577/private")
+          h=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
+          paths=[p for root in roots[:2] for p in root.rglob("*") if p.is_file() and not p.is_symlink()]
+          byname={}
+          for p in paths:byname.setdefault(p.name,[]).append(p)
+          def choose(name,choices=None):
+              ps=byname.get(name,[]) if choices is None else choices
+              unique={h(p):p for p in ps}
+              if len(unique)!=1:raise ValueError("missing or ambiguous exact startup input "+name+" ("+str(len(unique))+")")
+              return next(iter(unique.values()))
+          # Only use a real original configuration containing the target app.
+          fw=choose("framework.json",[p for p in byname.get("framework.json",[]) if "smartphone_integrator" in p.read_text(errors="replace") and (p.parent/"servicemgr.json").is_file()])
+          sm=fw.parent/"servicemgr.json"
+          config=json.loads(fw.read_text())
+          changes=[]
+          def adapt(o):
+              if isinstance(o,dict):
+                  for k,v in list(o.items()):
+                      if k=="exec" and isinstance(v,str) and v.rstrip("/").split("/")[-1]=="smartphone_integrator":
+                          changes.append(v);o[k]="/proc/boot/si_wrapper.sh"
+                      else:adapt(v)
+              elif isinstance(o,list):
+                  for v in o:adapt(v)
+          adapt(config)
+          assert len(changes)==1,changes
+          manager=json.loads(sm.read_text())
+          assert "startup" in manager
+          # Same startup sequencing as LuKa's native Service Manager fixture:
+          # actual original init/run messages, no invented coding/FEC providers.
+          manager["startup"]=[{"cmd":"init","app":"smartphone_integrator","apprunmode":0,"ps_access":"PS_ACC_READ","timeout":20000,"blocking":True},{"cmd":"run","app":"smartphone_integrator","timeout":20000,"blocking":True}]
+          for p in fw.parent.glob("*.json"):
+              if p.is_file():shutil.copyfile(p,out/"config"/p.name)
+          (out/"config/framework.json").write_text(json.dumps(config,indent=2))
+          (out/"config/servicemgr.json").write_text(json.dumps(manager,indent=2))
+          selected={n:choose(n) for n in ("broker","servicemgrmibhigh")}
+          for n,p in selected.items():shutil.copyfile(p,out/"core"/n)
+          shutil.copyfile("/tmp/r573-private-candidate.elf",out/"core/si_candidate")
+          for p in roots[2].iterdir():shutil.copyfile(p,out/"core"/p.name)
+          # Include the existing donor fixture factory set only when it exists
+          # in target original files, plus factory names referenced by config.
+          donor=Path("donor/wireless/si/qemu_stage1.py").read_text()
+          node=ast.parse(donor);names=set()
+          for x in node.body:
+              if isinstance(x,ast.Assign) and any(isinstance(t,ast.Name) and t.id=="MANAGER_FACTORIES" for t in x.targets):names.update(ast.literal_eval(x.value))
+          names.update(re.findall(r"lib_[0-9a-fA-F-]{36}\.so|libbrokerproxy\.so|libservmngtproxy\.so|libservmngtextensionsproxy\.so",donor))
+          for p in (out/"config").glob("*.json"):
+              names.update(re.findall(r"lib_[0-9a-fA-F-]{36}\.so",p.read_text(errors="replace")))
+          factories={}
+          for n in sorted(names):
+              found=[p for p in byname.get(n,[]) if "factories" in p.parts]
+              if not found:continue
+              p=choose(n,found);factories[n]=p;shutil.copyfile(p,out/"factories"/n)
+          # Resolve transitive original dependencies by exact name or SONAME;
+          # do not replace missing proprietary services with stubs.
+          candidates={}
+          def dynamic(p):
+              d=subprocess.run(["readelf","-dW",str(p)],capture_output=True,text=True,timeout=20)
+              return re.findall(r"\(NEEDED\).*?\[([^\]]+)\]",d.stdout),re.findall(r"\(SONAME\).*?\[([^\]]+)\]",d.stdout)
+          for p in paths:
+              if ".so" not in p.name:continue
+              try:
+                  with p.open("rb") as f:
+                      if f.read(4)!=b"\x7fELF":continue
+                  _,soname=dynamic(p)
+                  for n in set([p.name]+soname):candidates.setdefault(n,[]).append(p)
+              except Exception:continue
+          for p in (out/"core").iterdir():candidates[p.name]=[p]
+          todo=[]
+          for p in list((out/"core").iterdir())+list((out/"factories").iterdir()):todo+=dynamic(p)[0]
+          done=set();missing=[];ambiguous={}
+          while todo:
+              n=todo.pop()
+              if n in done:continue
+              done.add(n)
+              assert re.fullmatch(r"[A-Za-z0-9_.+-]+",n)
+              ps=candidates.get(n,[])
+              if not ps:missing.append(n);continue
+              unique={h(p):p for p in ps}
+              if len(unique)!=1:ambiguous[n]=sorted(unique);continue
+              p=next(iter(unique.values()));dst=out/"core"/n
+              if p!=dst:shutil.copyfile(p,dst)
+              todo+=dynamic(p)[0]
+          report={"framework_sha256":h(fw),"servicemgr_sha256":h(sm),"startup_programs":{n:h(p) for n,p in selected.items()},"factories":len(factories),"missing":missing,"ambiguous":ambiguous,"source":"original MU1005 firmware; donor startup ordering only","installable":False}
+          Path("evidence/r577-startup-inputs.json").write_text(json.dumps(report,indent=2)+"\n")
+          print("R577_STARTUP_INPUTS",json.dumps(report))
+          assert not missing and not ambiguous,"native startup dependencies missing or ambiguous"
+          PY
+          cat > r577/private/core/si_wrapper.sh <<'SH'
+          #!/proc/boot/sh
+          export LD_LIBRARY_PATH=/eso/lib:/proc/boot
+          export IPL_CONFIG_DIR_SMARTPHONE_INTEGRATOR=/etc/eso/production
+          export LD_PRELOAD=/proc/boot/libsi_lifecycle_probe.so
+          exec /proc/boot/si_candidate "$@"
+          SH
+          chmod 755 r577/private/core/si_wrapper.sh
+      - name: Build native lifecycle witness (original methods run first)
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path("integration/mu1005_si_native/si_lifecycle_notice.c").read_text()
+          s=s.replace("#include <stdint.h>","#include <stdint.h>\n#include <stdio.h>\n#include <unistd.h>")
+          old="    pthread_mutex_unlock(&lifecycle_lock);\n}\nint mu_si_lifecycle_notice"
+          new='    pthread_mutex_unlock(&lifecycle_lock);\n    FILE *f=fopen("/dev/shmem/r577-si-lifecycle","w");\n    if(f){fprintf(f,"%ld %u\\n",(long)getpid(),mask);fclose(f);}\n}\nint mu_si_lifecycle_notice'
+          assert s.count(old)==1
+          Path("r577/lifecycle.c").write_text(s.replace(old,new))
+          PY
+          cat > r577/monitor.c <<'C'
+          #include <stdint.h>
+          #include <stdio.h>
+          #include <stdlib.h>
+          #include <unistd.h>
+          #include <fcntl.h>
+          static int rd(int fd,uint32_t a,uint32_t *v){return pread(fd,v,4,a)==4;}
+          int main(void){
+            int saw=0;
+            for(unsigned i=0;i<40;i++){
+              long pid=0;unsigned mask=0;
+              FILE *f=fopen("/dev/shmem/r577-si-lifecycle","r");
+              if(f){if(fscanf(f,"%ld %u",&pid,&mask)!=2)pid=0;fclose(f);}
+              if(pid>1&&mask){
+                char path[80];snprintf(path,sizeof path,"/proc/%ld/as",pid);
+                int fd=open(path,O_RDONLY);
+                uint32_t c=0,a=0,b=0,entry=0;
+                if(fd>=0){
+                  if(rd(fd,0x129234,&entry)&&(entry&0xff000000u)==0xea000000u){
+                    if(!saw){printf("R577_REAL_SI_LIFECYCLE pid=%ld mask=%u\n",pid,mask);fflush(stdout);saw=1;}
+                    if(rd(fd,0x1c68a0,&c)&&c>=0x10000&&c<0xffffe000&&!(c&3)&&rd(fd,0x1c4bec,&a)&&a==c+0xd8&&rd(fd,0x1c68a0,&b)&&b==c){
+                      close(fd);puts("R577_REAL_NATIVE_CONTROLLER_LISTENER_OBSERVED");return 0;
+                    }
+                  }
+                  close(fd);
+                }
+              }
+              sleep(1);
+            }
+            puts(saw?"R577_LIFECYCLE_SEEN_CONTROLLER_NOT_READY":"R577_NATIVE_STARTUP_NOT_REACHED");
+            return 1;
+          }
+          C
+          docker run --rm --platform linux/amd64 -v "$PWD":/src -w /src qnx65-armv7-toolchain:8.5 bash -ec '
+            C=arm-unknown-nto-qnx6.5.0eabi-gcc
+            "$C" -D_QNX_SOURCE -std=gnu99 -Wall -Wextra -Werror -fPIC -shared -Wl,--no-undefined -Wl,--hash-style=sysv -Iintegration/mu1005_si_native r577/lifecycle.c -lc -o r577/private/core/libsi_lifecycle_probe.so
+            "$C" -D_QNX_SOURCE -std=gnu99 -Wall -Wextra -Werror r577/monitor.c -lc -o r577/native_monitor
+          '
+      - name: Execute native broker and Service Manager in existing QNX VM
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-arm python3-pexpect
+          git init -q "$RUNNER_TEMP/toolchain"
+          git -C "$RUNNER_TEMP/toolchain" remote add origin https://github.com/luka-dev/qnx65-armv7-toolchain.git
+          git -C "$RUNNER_TEMP/toolchain" fetch --depth 1 origin baa45224f18ae6b13c2e9c77c6663bb8181eb6a1
+          git -C "$RUNNER_TEMP/toolchain" checkout -q --detach FETCH_HEAD
+          cat > "$RUNNER_TEMP/r529-console.py" <<'CONSOLE'
+          import sys, pexpect, pathlib
+          bios, fat, log = sys.argv[1:]
+          args = ["-M","virt","-m","256","-cpu","cortex-a15","-bios",bios,
+                  "-drive","if=none,id=qnx_disk,file=fat:rw:"+fat+",format=raw,media=disk",
+                  "-device","virtio-blk-device,drive=qnx_disk","-nic","none",
+                  "-display","none","-monitor","none","-serial","stdio"]
+          with open(log,"wb") as f:
+              child=pexpect.spawn("qemu-system-arm",args,timeout=35,encoding=None)
+              child.logfile_read=f
+              child.delaybeforesend=0
+              try:
+                  which=child.expect([b"Hit any key to stop autoboot",b"=> "])
+                  if which==0:
+                      child.send(b"\r")
+                      child.expect_exact(b"=> ")
+                  for cmd in (b"virtio scan",b"fatload virtio 0:1 0x40200000 ifs.bin"):
+                      child.sendline(cmd)
+                      child.expect_exact(b"=> ")
+                      if cmd.startswith(b"fatload") and b"bytes read" not in child.before:
+                          raise RuntimeError("IFS not loaded; inspect full console")
+                  child.sendline(b"go 0x40200000")
+                  child.expect_exact(b"@@QNXRUN-START@@",timeout=45)
+                  child.expect_exact(b"@@QNXRUN-END@@",timeout=90)
+                  try:
+                      child.expect(pexpect.TIMEOUT,timeout=2)
+                  except pexpect.EOF:
+                      pass
+              finally:
+                  child.close(force=True)
+                  f.flush()
+          CONSOLE
+          python3 - "$RUNNER_TEMP/toolchain/tests/qemu-run.sh" "$PWD/r577/private" <<'PY'
+          import sys
+          from pathlib import Path
+          p=Path(sys.argv[1]);private=Path(sys.argv[2]);s=p.read_text()
+          def once(a,b):
+              global s
+              assert s.count(a)==1,a
+              s=s.replace(a,b,1)
+          once('cp "$BIN" "$WORK/$NAME"\n','cp "$BIN" "$WORK/$NAME"\ncp "$PRIVATE_DIR/core/"* "$WORK/"\ncp -R "$PRIVATE_DIR/config" "$PRIVATE_DIR/factories" "$WORK/"\n')
+          # Original applications run with real factory libraries. SDK
+          # provides only the disposable VM's networking/PPS infrastructure.
+          startup='''    display_msg "R577_NATIVE_SERVICES_START"
+              /proc/boot/slogger -s 65536 &
+              /proc/boot/io-pkt-v4-hc &
+              waitfor /dev/socket 8
+              /proc/boot/ifconfig lo0 alias 10.0.0.15
+              /proc/boot/pps &
+              waitfor /pps 4
+              procmgr_symlink /pps /ramdisk/pps
+              IPL_CONFIG_DIR=/config
+              IPL_CONFIG_DIR_SMARTPHONE_INTEGRATOR=/etc/eso/production
+              LD_LIBRARY_PATH=/eso/lib:/proc/boot
+              /proc/boot/broker --node mmx --name broker &
+              sleep 2
+              /proc/boot/servicemgrmibhigh &
+              waitfor /dev/eso/servicemgr 10
+              $NAME'''
+          once('    $NAME\n    display_msg "@@QNXRUN-END@@"',startup+'\n    /proc/boot/sloginfo\n    display_msg "@@QNXRUN-END@@"')
+          entries=[]
+          for x in sorted((private/"core").iterdir()):
+              if x.name in ("libc.so.3","libm.so.2","libsocket.so.3"):continue
+              dest="/eso/lib/" if ".so" in x.name and x.name!="libsi_lifecycle_probe.so" else "/proc/boot/"
+              entries.append(("[perms=0755] " if x.suffix==".sh" else "[+raw] ")+dest+x.name+"="+x.name)
+          for x in sorted((private/"config").iterdir()):
+              for dest in ("/config/","/etc/eso/production/"):entries.append(dest+x.name+"=config/"+x.name)
+          for x in sorted((private/"factories").iterdir()):
+              entries.append("[+raw] /eso/lib/factories/"+x.name+"=factories/"+x.name)
+          entries+=["[type=dir] /ramdisk","[type=dir] /var","[type=link] /tmp=/dev/shmem","[type=file]"]
+          sdk="/opt/qnx650/target/qnx6/armle-v7"
+          # Locate SDK infrastructure in its standard target path.
+          entries.extend("/proc/boot/"+n+"="+sdk+"/"+d+"/"+n for n,d in (("slogger","sbin"),("sloginfo","usr/bin"),("io-pkt-v4-hc","sbin"),("ifconfig","sbin"),("pps","usr/sbin"),("sh","bin")))
+          once('devc-serdebug\n$NAME\nEOF','devc-serdebug\n$NAME\n'+'\n'.join(entries)+'\nEOF')
+          once('cp $T/lib/libc.so.3 $T/lib/libm.so.2 $T/boot/sys/procnto-smp /w/ 2>/dev/null || true','cp $T/boot/sys/procnto-smp /w/')
+          once('cp $T/lib/libsocket.so.3 /w/ 2>/dev/null || cp $T/usr/lib/libsocket.so.3 /w/ 2>/dev/null || true','test -f /w/libsocket.so.3')
+          once('libc.so.3\nlibm.so.2\nlibsocket.so.3\nprocnto-smp','[+raw] libc.so.3\n[+raw] libm.so.2\n[+raw] libsocket.so.3\nprocnto-smp')
+          start=s.index("( printf ");end=s.index("\n\nif ! grep -q '@@QNXRUN-START@@'",start)
+          s=s[:start]+' /usr/bin/python3 "$RUNNER_TEMP/r529-console.py" "$Q/u-boot.bin" "$WORK/fat" "$LOG" || true'+s[end:]
+          once("if ! grep -q '@@QNXRUN-START@@' \"$LOG\"; then","cp \"$LOG\" \"$QEMU_KEEP_LOG\"\nif ! grep -q '@@QNXRUN-START@@' \"$LOG\"; then")
+          p.with_name("r577-start.sh").write_text(s)
+          PY
+          PRIVATE_DIR="$PWD/r577/private" QEMU_KEEP_LOG="$PWD/evidence/r577-qnx.log" QEMU_RUN_SECS=70 QEMU_TIMEOUT=120 bash "$RUNNER_TEMP/toolchain/tests/r577-start.sh" "$PWD/r577/native_monitor" 8.5 2>&1 | tee evidence/r577-runtime.log
+          grep -Fq R577_REAL_NATIVE_CONTROLLER_LISTENER_OBSERVED evidence/r577-runtime.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R577-native-si-startup-evidence-NO-INSTALL
+          path: evidence/
+      - if: always()
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=${{ job.status == 'success' && 'success' || 'failure' }} -f context=r577/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
