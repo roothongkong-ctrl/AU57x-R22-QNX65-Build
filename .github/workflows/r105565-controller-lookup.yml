@@ -1,0 +1,69 @@
+name: R565 link native controller lookup and original SI lifecycle (REVIEW ONLY)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105565-controller-lookup.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+jobs:
+  si-arm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - name: Link Audi preparation with original authenticated connection implementation
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p r534/{ap,evidence}
+          cp -R integration/mu1005_si_native/ap_live/. r534/ap/
+          git init -q "$RUNNER_TEMP/luka"
+          git -C "$RUNNER_TEMP/luka" remote add origin https://github.com/luka-dev/mib2q-carplay-rgi.git
+          git -C "$RUNNER_TEMP/luka" fetch --depth 1 origin 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          git -C "$RUNNER_TEMP/luka" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/luka" rev-parse HEAD)" = 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          cp "$RUNNER_TEMP/luka/wireless/daemon/src/qnx_process.c" r534/ap/
+          docker run --rm --platform linux/amd64 -v "$PWD":/src -w /src qnx65-armv7-toolchain:8.5 bash -ec '
+            set -euo pipefail
+            C=arm-unknown-nto-qnx6.5.0eabi-gcc
+            R=arm-unknown-nto-qnx6.5.0eabi-readelf
+            core=project/source/src
+            a=project/source/legacy_mu1005/airplay
+            b=project/source/legacy_mu1005/bluetooth
+            ap=r534/ap
+            "$C" -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -O2 -fPIC -shared -Wl,--no-undefined -I"$core" -I"$a" -I"$b" -I"$ap" -Ilab/mu1005_tomasz_core integration/mu1005_si_native/si_lifecycle_notice.c integration/mu1005_si_native/si_mu1005_listener.c lab/mu1005_tomasz_core/r546_audi_si_runtime.c "$core"/{cp_wcp_r45_cloud,cp_cloud_pipeline,cp_wcp_autoconnect,cp_wcp_handoff,cp_wcp_r45_remote,cp_step04_socket_io,cp_step04_tcp_bridge,cp_radio_policy,cp_session_handoff,cp_step04_session,cp_step04_link,cp_step04_iap2_auth,cp_step04_stock_mfi,cp_oem_boundary,cp_wireless,cp_event,cp_csm}.c "$a"/{mu1005_r34_ap_server,native_exports,cprx_service,semantic}.c "$b/mu1005_rf_ingress.c" "$ap"/{ap_live,ap_refresh,qnx_process}.c lab/mu1005_si_dio_owner/{si_dio_cloud,si_dio_owner}.c lab/mu1005_dio_launch/dio_launch.c -lsocket -lc -o r534/libmu1005_owner_join_REVIEW.so
+            "$R" -h -dW -sW r534/libmu1005_owner_join_REVIEW.so > r534/evidence/linked-elf.txt
+          '
+          grep -E 'Machine:.*ARM' r534/evidence/linked-elf.txt
+          for n in mu_si_controller_snapshot mu_si_listener_snapshot mu_si_lifecycle_notice _ZN8servmngt11Application16reportAppRunModeEj _ZN8servmngt11Application19reportSystemRunModeENS_13SystemRunModeEb _ZN8servmngt11Application17setWatchdogPeriodEj r546_audi_si_prepare r546_audi_si_tick r546_audi_si_listen r546_audi_si_cancel_listener cp_s4_listener_open cp_s4_listener_accept mu_si_dio_cloud_tick mu_si_dio_after_wifi mu_si_dio_begin mu_si_dio_retire cp_wcp_r45_cloud_tick cp_cloud_prefer_stock_dual_band cp_cloud_wired_preempt cp_s4_prepare_stock_mfi cp_cloud_bind_bootstrap cp_s4_tcp_init cp_wcp_begin_cloud cp_wcp_r45_bootstrap_tick cp_stock_mfi_bind; do
+            awk -v n="$n" '$8==n && $7!="UND" {ok=1} END {exit !ok}' r534/evidence/linked-elf.txt
+          done
+          sha256sum r534/libmu1005_owner_join_REVIEW.so > r534/evidence/sha256.txt
+          echo R565_SI_CONTROLLER_LOOKUP_LINK_PASS_REQUIRES_REAL_OEM_OWNER | tee r534/evidence/result.txt
+      - name: Save new linked SI module and exact revision
+        run: |
+          mkdir -p si
+          cp r534/libmu1005_owner_join_REVIEW.so r534/evidence/linked-elf.txt si/
+          printf '%s\n' "$GITHUB_SHA" > si/SOURCE_COMMIT.txt
+          printf '%s\n' 'Native controller singleton/listener lookup and lifecycle wrappers linked. No actual owner/provider bound. NOT INSTALL.' > si/STATUS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R565-SI-controller-lookup-REVIEW
+          path: si/
+  finish:
+    if: always()
+    needs: [si-arm]
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          state=failure
+          if test "${{ needs.si-arm.result }}" = success; then state=success; fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f "state=$state" -f context=r565/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
