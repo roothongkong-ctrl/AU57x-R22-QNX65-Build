@@ -64,95 +64,118 @@ jobs:
           curl -fL --retry 3 'https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.1.4_build/ghidra_12.1.4_PUBLIC_20260921.zip' -o "$RUNNER_TEMP/ghidra.zip"
           echo "ddac49f903da9d5bac833e5cc79395098b9c33cfd3279be5f31bd00387d2d4db  $RUNNER_TEMP/ghidra.zip" | sha256sum -c -
           unzip -q "$RUNNER_TEMP/ghidra.zip" -d "$RUNNER_TEMP/ghidra"
-      - name: Retry only file-copy proxy using expanded matching (20 workers max)
+      - name: Trace confirmed percent setter and its owning service (20 workers max)
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/ghidra-project" "$RUNNER_TEMP/ghidra-scripts"
-          cat > "$RUNNER_TEMP/ghidra-scripts/SwdlClientEvidence.java" <<'JAVA'
+          cat > "$RUNNER_TEMP/ghidra-scripts/ProgressCallTrace.java" <<'JAVA'
           import ghidra.app.script.GhidraScript;
           import ghidra.app.decompiler.*;
           import ghidra.program.model.address.*;
           import ghidra.program.model.listing.*;
           import ghidra.program.model.symbol.*;
+          import ghidra.program.model.mem.*;
           import java.util.*;
           import java.nio.file.*;
           import java.nio.charset.StandardCharsets;
-          public class SwdlClientEvidence extends GhidraScript {
+          public class ProgressCallTrace extends GhidraScript {
             public void run() throws Exception {
-              StringBuilder out=new StringBuilder();
-              out.append("TARGET ").append(currentProgram.getName()).append("\n");
               FunctionManager fm=currentProgram.getFunctionManager();
-              LinkedHashMap<Address,Function> targets=new LinkedHashMap<>();
-              java.util.regex.Pattern focus=java.util.regex.Pattern.compile("setprogress|scriptlauncher|swdlscript|swdl2app|filecopy|progress|RPCStub",java.util.regex.Pattern.CASE_INSENSITIVE);
-              for(Function fn:fm.getFunctions(true)){
-                if(focus.matcher(fn.getName(true)).find()){
-                  out.append("SYMBOL ").append(fn.getEntryPoint()).append(" ").append(fn.getName(true)).append("\n");
+              Memory mem=currentProgram.getMemory();
+              StringBuilder out=new StringBuilder();
+              TreeMap<Address,Function> targets=new TreeMap<>();
+              for(String k:new String[]{"0011e48c","0011e390","0016479c","0016407c"}) {
+                Address a=toAddr(k);
+                Function fn=fm.getFunctionContaining(a);
+                if(fn!=null) {
                   targets.put(fn.getEntryPoint(),fn);
-                  for(Function caller:fn.getCallingFunctions(monitor)) targets.put(caller.getEntryPoint(),caller);
+                  for(Function c:fn.getCallingFunctions(monitor)) targets.put(c.getEntryPoint(),c);
+                }
+                out.append("ADDRESS ").append(a).append(" FUNCTION ").append(fn==null?"NONE":fn.getEntryPoint()).append("\n");
+                if(fn==null){
+                  for(int i=-8;i<=8;i++){
+                    Address loc=a.add(i*4);
+                    try{out.append("NEARBY_WORD ").append(loc).append(" ").append(Integer.toUnsignedString(mem.getInt(loc),16)).append("\n");}catch(Exception e){}
+                  }
                 }
               }
-              for(Data d:currentProgram.getListing().getDefinedData(true)){
-                Object v=d.getValue(); if(!(v instanceof String)) continue;
-                String val=(String)v;
-                if(!focus.matcher(val).find()) continue;
-                out.append("STRING ").append(d.getAddress()).append(" ").append(val).append("\n");
-                ReferenceIterator it=currentProgram.getReferenceManager().getReferencesTo(d.getAddress());
-                while(it.hasNext()){
-                  Reference ref=it.next();
-                  Function fn=fm.getFunctionContaining(ref.getFromAddress());
-                  out.append("XREF ").append(ref.getFromAddress()).append(" ").append(fn==null?"NO_FUNCTION":fn.getEntryPoint()).append("\n");
-                  if(fn!=null) targets.put(fn.getEntryPoint(),fn);
+              // Identify table slots referencing the actual 0..100 setter.
+              // A candidate is not treated as a proven object or a callable ABI.
+              long setter=toAddr("0011e48c").getOffset();
+              int ptrCount=0;
+              for(MemoryBlock b:mem.getBlocks()) {
+                if(!b.isInitialized()||b.getSize()>100000000L) continue;
+                byte[] bytes=new byte[(int)b.getSize()];
+                int n=b.getBytes(b.getStart(),bytes);
+                for(int i=0;i+4<=n;i+=4){
+                  long word=((long)bytes[i]&255)|(((long)bytes[i+1]&255)<<8)|(((long)bytes[i+2]&255)<<16)|(((long)bytes[i+3]&255)<<24);
+                  if((word&~1L)!=setter) continue;
+                  Address loc=b.getStart().add(i);ptrCount++;
+                  out.append("SETTER_POINTER ").append(loc).append(" BLOCK ").append(b.getName()).append("\n");
+                  for(int j=-8;j<=8;j++){
+                    Address slot=loc.add(j*4);
+                    try{
+                      long v=Integer.toUnsignedLong(mem.getInt(slot));
+                      Function fn=fm.getFunctionAt(toAddr(v&~1L));
+                      out.append("TABLE_SLOT ").append(slot).append(" ").append(Long.toHexString(v)).append(" ").append(fn==null?"":fn.getName(true)).append("\n");
+                    }catch(Exception e){}
+                  }
+                  ReferenceIterator ri=currentProgram.getReferenceManager().getReferencesTo(loc);
+                  while(ri.hasNext()){
+                    Reference ref=ri.next();Function fn=fm.getFunctionContaining(ref.getFromAddress());
+                    if(fn!=null)targets.put(fn.getEntryPoint(),fn);
+                    out.append("TABLE_XREF ").append(ref.getFromAddress()).append(" ").append(fn==null?"NONE":fn.getEntryPoint()).append("\n");
+                  }
+                }
+              }
+              // Resolve symbols for the registered service and its runtime tables.
+              for(Symbol sym:currentProgram.getSymbolTable().getAllSymbols(true)){
+                String name=sym.getName(true);
+                if(name.contains("SwdlClientServiceSwdl2App")||name.contains("Swdl2AppS")||name.contains("SWDLScriptLauncher")){
+                  out.append("SERVICE_SYMBOL ").append(sym.getAddress()).append(" ").append(name).append("\n");
+                  ReferenceIterator ri=currentProgram.getReferenceManager().getReferencesTo(sym.getAddress());
+                  while(ri.hasNext()){
+                    Reference ref=ri.next();Function fn=fm.getFunctionContaining(ref.getFromAddress());
+                    if(fn!=null) targets.put(fn.getEntryPoint(),fn);
+                    out.append("SERVICE_XREF ").append(ref.getFromAddress()).append(" ").append(fn==null?"NONE":fn.getEntryPoint()).append("\n");
+                  }
                 }
               }
               DecompInterface di=new DecompInterface();di.openProgram(currentProgram);
-              int n=0;
+              int count=0;
               for(Function fn:targets.values()){
-                if(n++>=20) break;
-                out.append("\nFUNCTION ").append(fn.getEntryPoint()).append(" ").append(fn.getName(true)).append("\nCALLERS ");
-                for(Function c:fn.getCallingFunctions(monitor)) out.append(c.getEntryPoint()).append(":").append(c.getName()).append(" ");
-                out.append("\nCALLEES ");
-                for(Function c:fn.getCalledFunctions(monitor)) out.append(c.getEntryPoint()).append(":").append(c.getName()).append(" ");
-                out.append("\n");
+                if(count++>=30)break;
+                out.append("\nFUNCTION ").append(fn.getEntryPoint()).append(" ").append(fn.getName(true)).append("\n");
+                for(Function callee:fn.getCalledFunctions(monitor))out.append("CALL ").append(callee.getEntryPoint()).append(" ").append(callee.getName(true)).append("\n");
                 DecompileResults r=di.decompileFunction(fn,45,monitor);
                 if(r.decompileCompleted()&&r.getDecompiledFunction()!=null){
-                  String code=r.getDecompiledFunction().getC();
-                  out.append(code.substring(0,Math.min(code.length(),12000))).append("\n");
-                }else out.append("DECOMPILE_INCOMPLETE\n");
+                  String c=r.getDecompiledFunction().getC();
+                  out.append(c.substring(0,Math.min(c.length(),16000))).append("\n");
+                }
               }
               di.dispose();
+              out.append("SUMMARY pointers=").append(ptrCount).append(" functions=").append(targets.size()).append("\n");
               Files.write(Paths.get(getScriptArgs()[0]),out.toString().getBytes(StandardCharsets.UTF_8));
-              println("SWDL_CLIENT_TARGETS "+targets.size());
-              if(targets.isEmpty()) println("NO_MATCHING_FUNCTIONS_FOUND");
+              println("PROGRESS_CALL_TRACE pointers="+ptrCount+" functions="+targets.size());
             }
           }
           JAVA
           tool=$(find "$RUNNER_TEMP/ghidra" -path '*/support/analyzeHeadless' -type f -print -quit)
           test -n "$tool"
           export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
-          pids=()
-          for name in libasimmxspswdlfilecopyproxy.so; do
-            bin=$(find "$RUNNER_TEMP/app70-tree/filesystems" -name "$name" -type f -print -quit)
-            test -s "$bin"
-            mkdir -p "$RUNNER_TEMP/project-$name"
-            (
-              "$tool" "$RUNNER_TEMP/project-$name" swdl -import "$bin" -scriptPath "$RUNNER_TEMP/ghidra-scripts" -postScript SwdlClientEvidence.java "$PWD/evidence/$name.txt" -analysisTimeoutPerFile 240 -max-cpu 20 -deleteProject > "evidence/$name.log" 2>&1
-              test -s "evidence/$name.txt"
-            ) &
-            pids+=("$!")
-          done
-          rc=0
-          for pid in "${pids[@]}"; do wait "$pid" || rc=1; done
-          for name in libasimmxspswdlfilecopyproxy.so; do
-            echo "TARGET $name"
-            grep -E '^SYMBOL |^STRING |^FUNCTION ' "evidence/$name.txt" | head -60 || true
-          done
-          test "$rc" -eq 0
-          grep -q '^FUNCTION ' evidence/libasimmxspswdlfilecopyproxy.so.txt
-          printf '%s\n' 'Static analysis only. No QNX or vehicle runtime verification.' > evidence/scope.txt
+          bin=$(find "$RUNNER_TEMP/app70-tree/filesystems" -name swdlclient -type f -print -quit)
+          test -s "$bin"
+          readelf -Ws "$bin" | c++filt > evidence/swdlclient-symbols.txt
+          readelf -rW "$bin" > evidence/swdlclient-relocations.txt
+          sha256sum "$bin" > evidence/swdlclient.sha256
+          "$tool" "$RUNNER_TEMP/ghidra-project" swdl -import "$bin" -scriptPath "$RUNNER_TEMP/ghidra-scripts" -postScript ProgressCallTrace.java "$PWD/evidence/progress-call-trace.txt" -analysisTimeoutPerFile 240 -max-cpu 20 -deleteProject 2>&1 | tee evidence/ghidra.log
+          test -s evidence/progress-call-trace.txt
+          grep -E '^(ADDRESS|SETTER_POINTER|TABLE_XREF|SERVICE_SYMBOL|SUMMARY)' evidence/progress-call-trace.txt | head -100 || true
+          printf '%s\n' 'Only static references confirmed; native IPC acceptance and real HMI progress not verified.' > evidence/scope.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: mu1005-swdl-filecopy-retry-evidence
+          name: mu1005-swdl-percent-call-trace-evidence
           path: evidence/
           retention-days: 14
           if-no-files-found: error
