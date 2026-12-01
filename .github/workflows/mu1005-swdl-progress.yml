@@ -50,44 +50,50 @@ jobs:
           python3 -m venv /tmp/swdl-venv
           /tmp/swdl-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
           7z l -slt "$ARCHIVE" | grep '^Path = ' > evidence/archive-paths.txt
-      - name: Preserve prior extraction failure evidence
-        run: |
-          set -euo pipefail
-          mkdir -p previous-evidence
-          gh run download 46550749774 --repo "$GITHUB_REPOSITORY" --name mu1005-rcc-swdl-detail-evidence --dir previous-evidence
-          cat previous-evidence/rcc-extract.log
-      - name: Extract only RCC update controller images using pinned tools
+      - name: Extract remaining original SWDL partitions independently
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y liblzo2-dev python3-dev binutils-arm-linux-gnueabi
-          /tmp/swdl-venv/bin/pip install python-lzo==1.15
-          git init dumpifs
-          git -C dumpifs remote add origin https://github.com/lclevy/dumpifs.git
-          git -C dumpifs fetch --depth 1 origin bb77c71bae3ebb54b8b7469ac810c890530f3213
-          git -C dumpifs checkout --detach FETCH_HEAD
-          /tmp/swdl-venv/bin/python - <<'PY' 2>&1 | tee evidence/rcc-extract.log
-          import os, pathlib, sys, subprocess, json
-          root=pathlib.Path(os.environ['RUNNER_TEMP'])/'rcc-tree'
-          root.mkdir()
-          (root/'raw').mkdir()
-          sys.path.insert(0,str(pathlib.Path('extractor/tools').resolve()))
-          from extract_firmware import list_members
-          from filesystem_readers import extract_rcc_root
+          sudo apt-get install -y binutils-arm-linux-gnueabi
+          PYTHONPATH="$PWD/qnxmount:$PWD/extractor/tools" /tmp/swdl-venv/bin/python - <<'PY' 2>&1 | tee evidence/remaining-extract.log
+          import os, pathlib, subprocess, json, concurrent.futures
+          from extract_firmware import list_members, extract_rcc_efs
+          from android_image import decompress_module
+          from qnx_ifs import decompress_ucl_ifs
+          from imagefs import materialize_imagefs
           archive=pathlib.Path(os.environ['ARCHIVE']).resolve()
+          base=pathlib.Path(os.environ['RUNNER_TEMP'])/'rcc-tree'
+          base.mkdir()
           members=list_members(pathlib.Path('/usr/bin/7z'),archive)
-          expected='RCC/ifs-root/31/default/ifs-root.ifs'
-          matches=[m for m in members if m['path']==expected or m['path'].endswith('/'+expected)]
-          if len(matches)!=1: raise RuntimeError('expected unique RCC root: '+str(matches))
-          m=matches[0]
-          dest=root/'raw'/'ifs-root.ifs'
-          with dest.open('xb') as out:
-              subprocess.run(['7z','x','-so','-spd',str(archive),'--',m['path']],stdout=out,check=True,timeout=900)
-          if dest.stat().st_size!=m['size']: raise RuntimeError('RCC root size mismatch')
-          print('RCC_ROOT_EXTRACTED',dest.stat().st_size,flush=True)
-          result=extract_rcc_root(dest,root,pathlib.Path('dumpifs').resolve())
-          pathlib.Path('evidence/rcc-root-summary.json').write_text(json.dumps(result,indent=2))
-          print('RCC_FILESYSTEM_OK',result,flush=True)
+          targets={
+            'rcc-efs':'RCC/efs-system/31/default/efs-system.efs',
+            'rcc-emergency':'RCC/ifs-emg/31/default/ifs-emergency.ifs',
+            'mmx-stage1':'MMX2/mifs-stage1/70/default/mifs-stage1.img',
+          }
+          def extract(item):
+              label,suffix=item
+              root=base/label
+              for sub in ('raw','metadata','decoded','filesystems'): (root/sub).mkdir(parents=True,exist_ok=True)
+              try:
+                  matches=[m for m in members if m['path']==suffix or m['path'].endswith('/'+suffix)]
+                  if len(matches)!=1: raise ValueError('not unique: '+suffix)
+                  m=matches[0]; dest=root/'raw'/pathlib.Path(suffix).name
+                  with dest.open('xb') as out:
+                      subprocess.run(['7z','x','-so','-spd',str(archive),'--',m['path']],stdout=out,check=True,timeout=900)
+                  if dest.stat().st_size!=m['size']: raise ValueError('size mismatch')
+                  if label=='rcc-efs':
+                      report=extract_rcc_efs(dest,root)
+                  else:
+                      decoded=root/'decoded'/'inner.imagefs'
+                      if label=='mmx-stage1': decompress_module(dest,root/'decoded'/'kernel.bin',decoded)
+                      else: decompress_ucl_ifs(dest,decoded)
+                      report=materialize_imagefs(decoded,root/'filesystems'/'imagefs',root/'metadata'/'imagefs.json')
+                  return {'partition':label,'ok':True,'report':report}
+              except Exception as e: return {'partition':label,'ok':False,'error':repr(e)}
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool: reports=list(pool.map(extract,targets.items()))
+          pathlib.Path('evidence/remaining-partitions.json').write_text(json.dumps(reports,indent=2))
+          for r in reports: print('PARTITION_RESULT',r['partition'],r['ok'],r.get('error',''))
+          if not all(r['ok'] for r in reports): raise SystemExit('PARTITION_EXTRACTION_PARTIAL_OR_FAILED')
           PY
       - name: Locate FinalScript owner and progress transport in RCC (20 workers maximum)
         if: always()
@@ -95,8 +101,8 @@ jobs:
           mkdir -p evidence
           python3 - <<'PY'
           import concurrent.futures as cf, pathlib, subprocess, os, re, json
-          root=pathlib.Path(os.environ['RUNNER_TEMP'])/'rcc-tree'/'filesystems'
-          files=[p for p in root.rglob('*') if p.is_file() and not p.is_symlink()]
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])/'rcc-tree'
+          files=[p for p in root.glob('*/filesystems/**/*') if p.is_file() and not p.is_symlink()]
           focus=re.compile(r'SWDLScript|FinalScript|SetProgress|SwdlProgress|DeviceOverviewProgress|Progress_Status|Swdl2App|ScriptLauncher|/tmp/[^ ]*(?:swdl|progress)|progress.*(?:percent|script)|(?:percent|script).*progress',re.I)
           named=re.compile(r'swdl|software.?download|update.?manager|finalscript',re.I)
           def scan(p):
@@ -121,7 +127,7 @@ jobs:
               return row
           with cf.ThreadPoolExecutor(max_workers=20) as pool:
               rows=[r for r in pool.map(scan,files) if r is not None]
-          report={'files_scanned':len(files),'candidates':rows,'runtime_verified':False,'scope':'RCC only; no execution of OEM binaries'}
+          report={'files_scanned':len(files),'candidates':rows,'runtime_verified':False,'scope':'RCC EFS/emergency and MMX stage1 only; no execution of OEM binaries'}
           pathlib.Path('evidence/rcc-swdl-detail.json').write_text(json.dumps(report,indent=2))
           print('RCC_SCANNED',len(files),'CANDIDATES',len(rows))
           for r in rows:
@@ -133,7 +139,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: mu1005-rcc-swdl-detail-evidence
+          name: mu1005-swdl-remaining-partitions-evidence
           path: evidence/
           retention-days: 14
           if-no-files-found: error
