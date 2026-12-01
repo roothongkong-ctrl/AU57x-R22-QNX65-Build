@@ -27,8 +27,17 @@ static int ready(const MuCongoAutoConfig*c){
  r=c->authorized(c->ctx);
  return r==1?1:r==0?0:-1;
 }
-static int terminal(MuCongoAutoStart*s){s->phase=-1;s->result=-1;return -1;}
+/* All terminal supervisor faults must close the already published wireless
+ * gate, even when the clock or cleanup witnesses cannot be trusted.
+ * Keep owner contexts and children intact for verified retirement. */
+static void close_admission(MuCongoAutoStart*s){
+ if(s->first.phase)__sync_lock_test_and_set(&s->first.admission,2u);
+}
+static int terminal(MuCongoAutoStart*s){
+ close_admission(s);s->phase=-1;s->result=-1;return -1;
+}
 static int stopping(MuCongoAutoStart*s,uint64_t now,int why){
+ close_admission(s);
  s->result=why;
  if(!s->first.phase){s->phase=why<0?-1:4;return why<0?-1:2;}
  if(now>UINT64_MAX-15000u)return terminal(s);
@@ -79,7 +88,8 @@ static int millis(uint64_t*out){
  *out=sec*1000u+ns/1000000u;return 0;
 }
 int mu_congo_auto_start_run(MuCongoAutoStart*s,const MuCongoAutoConfig*c,int(*stop)(void*),void*ctx){
- if(!s||!stop)return -1;
+ if(!s)return -1;
+ if(!stop)return terminal(s);
  for(;;){
   uint64_t now;int request=stop(ctx);
   if(millis(&now)||request<0||request>1)return terminal(s);
