@@ -62,7 +62,77 @@ jobs:
           for x in meta: print('K0384_IDENTITY',json.dumps(x,ensure_ascii=False))
           if not entries: raise SystemExit('K0384_NO_VISIBLE_ENTRIES')
           if not candidates: raise SystemExit('K0384_NO_HMI_CANDIDATES')
-          if all(x['encrypted']!='-' for x in candidates): print('K0384_HMI_PASSWORD_REQUIRED: obtain authorized decrypted resources; no password guessing')
+          if all(x['encrypted']!='-' for x in candidates): print('K0384_HMI_ENCRYPTED: use repository Actions secret in next step')
+          PY
+      - name: Decode selected HMI candidates and scan with up to 12 workers
+        shell: bash
+        env:
+          K0384_RAR_PASSWORD: ${{ secrets.K0384_RAR_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$K0384_RAR_PASSWORD" ]; then
+            echo '::error::Set repository Actions secret K0384_RAR_PASSWORD before rerunning the job.'
+            exit 1
+          fi
+          python3 - <<'PY'
+          import concurrent.futures, hashlib, json, os, pathlib, re, struct, subprocess, tempfile
+          inventory=json.loads(pathlib.Path('report/k0384-hmi-inventory.json').read_text())
+          candidates=inventory['hmi_candidates']
+          password=os.environ['K0384_RAR_PASSWORD']
+          archive=str(pathlib.Path('firmware/K0384.rar').resolve())
+          if not candidates: raise SystemExit('No resource candidates')
+          def scan(item, work):
+              name=item['path']
+              row=dict(path=name,size=item['size'])
+              # Only use exact entries and a generated temporary output filename.
+              target=work/(hashlib.sha256(name.encode()).hexdigest()+'.bin')
+              try:
+                  with target.open('xb') as out:
+                      result=subprocess.run(['7z','x','-so','-spd','-mmt=1','-p'+password,archive,'--',name],stdout=out,stderr=subprocess.DEVNULL,timeout=300)
+                  if result.returncode or target.stat().st_size!=item['size']:
+                      row['status']='decode_or_size_check_failed'
+                      return row
+                  with target.open('rb') as src:
+                      row['sha256']=hashlib.file_digest(src,'sha256').hexdigest()
+                  row['status']='decoded'
+                  data=target.read_bytes()
+                  markers=[b'lsd.jxe',b'stock.jxe',b'content.kzb',b'HMIMediaD4',b'HMIMediaMIBHigh3D',b'efs-system',b'imagefs',b'mainmenu',b'background',b'wallpaper',b'Radio',b'Settings']
+                  lower=data.lower()
+                  row['marker_counts']={m.decode():lower.count(m.lower()) for m in markers if m.lower() in lower}
+                  dimensions={}
+                  for match in re.finditer(rb'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR',data):
+                      offset=match.end()
+                      if offset+8>len(data): continue
+                      w,h=struct.unpack_from('>II',data,offset)
+                      if 0<w<=8192 and 0<h<=8192:
+                          key=f'{w}x{h}'
+                          dimensions[key]=dimensions.get(key,0)+1
+                  row['png_header_candidates']=dimensions
+                  if pathlib.PurePosixPath(name).name.lower() in ('metainfo2.txt','metainfo.txt'):
+                      decoded=data.decode('utf-16' if b'\x00' in data[:80] else 'utf-8',errors='replace')
+                      row['identity']=[line.strip() for line in decoded.splitlines() if re.search(r'(?i)^\s*(release|train|variant|region|vendor|version|muversion|device|project|partnumber|hwversion|swversion)\s*=',line)][:60]
+                  return row
+              except (OSError, subprocess.SubprocessError, ValueError):
+                  row['status']='scan_failed'
+                  return row
+              finally:
+                  target.unlink(missing_ok=True)
+          # Verify the password on a single metadata file before concurrent extraction.
+          with tempfile.TemporaryDirectory(prefix='k0384-scan-') as tmp:
+              work=pathlib.Path(tmp)
+              first=next((x for x in candidates if pathlib.PurePosixPath(x['path']).name.lower() in ('metainfo2.txt','metainfo.txt')),candidates[0])
+              initial=scan(first,work)
+              if initial['status']!='decoded':
+                  pathlib.Path('report/k0384-decode.json').write_text(json.dumps(dict(status='password_or_archive_check_failed',first=initial),indent=2))
+                  raise SystemExit('K0384 initial decode failed; verify secret and archive.')
+              remaining=[x for x in candidates if x['path']!=first['path']]
+              with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
+                  rows=[initial]+list(pool.map(lambda item:scan(item,work),remaining))
+          report=dict(workers=12,archive_sha256=inventory['archive_sha256'],files=rows,scope='read-only signature scan; no original binaries retained or published; resource mapping not yet proven')
+          pathlib.Path('report/k0384-decode.json').write_text(json.dumps(report,indent=2,ensure_ascii=False))
+          for row in rows: print('K0384_SCAN',json.dumps(row,ensure_ascii=False))
+          print('K0384_DECODED',sum(row['status']=='decoded' for row in rows),'TOTAL',len(rows))
+          if any(row['status']!='decoded' for row in rows): raise SystemExit('One or more candidate decodes failed; see report.')
           PY
       - uses: actions/upload-artifact@v4
         if: always()
