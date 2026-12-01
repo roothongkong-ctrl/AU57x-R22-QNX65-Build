@@ -1,0 +1,113 @@
+name: R557 compare exact native object identities across donor approaches (read only)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105557-object-identity.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+jobs:
+  track:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context=r557/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+  object-identity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        lane: [bt,si-dio]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-oem-elf
+        id: oem
+        with:
+          require-cache: 'true'
+          github-token: ${{ github.token }}
+      - name: Compare exact object types, symbol sizes, relocations and original call context
+        env:
+          OEM: ${{ steps.oem.outputs.root }}
+          LANE: ${{ matrix.lane }}
+        run: |
+          set -euo pipefail
+          python3 -m venv /tmp/r557
+          /tmp/r557/bin/pip install -q capstone==5.0.3 pyelftools==0.31
+          mkdir -p evidence
+          /tmp/r557/bin/python - "$OEM" "$LANE" <<'PY'
+          import sys,json,re,hashlib
+          from pathlib import Path
+          sys.path.insert(0,"lab/mu1005_first_link_matrix")
+          from probe import Binary,load
+          from elftools.elf.sections import SymbolTableSection
+          root=Path(sys.argv[1]).resolve()
+          lane=sys.argv[2]
+          patterns={
+            "btstack":r"BluetoothServices|CmgrHandlerEx|BtJobStartService|CMGR_GetRemoteDevice|RF_OpenClientChannel",
+            "bluetooth":r"BluetoothServices|CIapBTChannel|IapDeviceServices",
+            "smartphone_integrator":r"CControllerInternalJobListener|CController|DataProxy|FakeConnectJob|reportAppRunMode",
+            "dio_manager":r"CDIOManager|CIpodAP2Service|CAirPlayMainThread|AirPlayReceiverServer(Create|SetDelegate|Control)|iap2_connect",
+            "libairplay.so":r"AirPlayReceiverSession(Create|GetTypeID|Control|SendCommand)|AirPlayReceiverServer(Create|SetDelegate)"
+          }
+          names=("btstack","bluetooth") if lane=="bt" else ("smartphone_integrator","dio_manager","libairplay.so")
+          rows=[]
+          for name in names:
+              if name=="libairplay.so":
+                  pin="193a4fd9101ec2aa05e7159cfa307b96500810d379ca74a194f172adc13a46b5"
+                  data=next((p.read_bytes() for p in root.rglob(name) if p.is_file() and hashlib.sha256(p.read_bytes()).hexdigest()==pin),None)
+                  if data is None:
+                      rows.append({"name":name,"exact_image_available":False})
+                      print("R557_EXACT_IMAGE_UNAVAILABLE",name)
+                      continue
+              else:data=load(root,name)
+              b=Binary(data);pat=re.compile(patterns[name])
+              syms={}
+              for sec in b.e.iter_sections():
+                  if isinstance(sec,SymbolTableSection):
+                      for sym in sec.iter_symbols():
+                          if not pat.search(sym.name):continue
+                          v=int(sym["st_value"])
+                          entry={"name":sym.name,"va":hex(v),"size":int(sym["st_size"]),"kind":sym["st_info"]["type"],"defined":sym["st_shndx"]!="SHN_UNDEF"}
+                          syms[(sym.name,v)]=entry
+              rels=[{"slot":hex(a),**r} for a,rr in b.reloc.items() for r in rr if r["symbol"] and pat.search(r["symbol"])]
+              objects=[v for v in syms.values() if v["defined"] and (v["kind"]=="STT_OBJECT" or v["name"].startswith(("_ZTV","_ZTI")))]
+              print("R557_OBJECT_TABLE",name,"symbols",len(syms),"defined_objects",len(objects),"relocations",len(rels))
+              for item in objects[:50]:print("R557_OBJECT",name,json.dumps(item,sort_keys=True))
+              row={"name":name,"sha256":hashlib.sha256(data).hexdigest(),"symbols":list(syms.values()),"object_candidates":objects,"relocations":rels}
+              # A static original callback is a possible source of a current
+              # object; do not identify its current heap address from a file.
+              if name=="btstack":
+                  row["known_factory_vtable"]={"address":"0x2be500","start_slot":hex(b.word(0x2be500))}
+                  assert b.word(0x2be500)==0x11e9b0
+              if name=="dio_manager":
+                  row["existing_native_calls"]={s:b.symbol(s) for s in ("AirPlayReceiverServerCreate","AirPlayReceiverServerSetDelegate","iap2_connect")}
+              rows.append(row)
+          comparison={
+              "luka_MU1316":{"bt":"RfChannel / callback RfEvent.data","si":"CController singleton, DSI implementation, registered listener"},
+              "congobg_3638_5092":{"bt":"BtJobStartService ACL, CMGR handler, RF channel","dio":"CDIOManager and actual AirPlay session; separate firmware tables"},
+              "joeyQuery_MU0678":{"bt":"CIapBTChannel runtime endpoint","dio":"caller-supplied iAP2 transport, unresolved"},
+              "target":"MHI2_CN_AU57x_K1006_2 MU1005",
+              "scope":"object type and symbol identity only; no running object pointer or lease is proved",
+              "rows":rows,"live_owner_bound":False,"installable":False}
+          Path("evidence/"+lane+".json").write_text(json.dumps(comparison,indent=2)+"\n")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R557-object-identity-${{ matrix.lane }}
+          path: evidence/
+  finish:
+    if: always()
+    needs: [track,object-identity]
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          state=failure
+          if test "${{ needs.object-identity.result }}" = success; then state=success; fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f "state=$state" -f context=r557/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" -f "description=Read-only object identity comparison, not runtime binding"
