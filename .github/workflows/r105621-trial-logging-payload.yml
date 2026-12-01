@@ -1,0 +1,79 @@
+name: R621 build log-enabled versions of retained trial modules (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105621-trial-logging-payload.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  auth-log-payload:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - name: Reuse retained exact source and build only the log-enabled connection DSO
+        run: |
+          set -euxo pipefail
+          mkdir -p review output
+          gh run download 46593835227 --repo "$GITHUB_REPOSITORY" --name mu1005-si-cprx-arm-NO-INSTALL --dir review
+          (cd review && sha256sum -c SHA256SUMS > /tmp/r621-verified)
+          cmp review/source/connection/cp_step04_stock_mfi.c project/source/src/cp_step04_stock_mfi.c
+          cmp review/source/connection/cp_step04_session.c project/source/src/cp_step04_session.c
+          docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 bash -ec '
+            C=arm-unknown-nto-qnx6.5.0eabi-gcc
+            R=arm-unknown-nto-qnx6.5.0eabi-readelf
+            core=review/source/connection
+            a=review/source/airplay
+            b=review/source/bluetooth
+            ap=review/source/ap-live
+            "$C" -std=gnu99 -D_QNX_SOURCE -DCP_FIRST_CONNECT_LOG=1 -Wall -Wextra -Werror -O2 -fPIC -shared -Wl,--no-undefined -I"$core" -I"$a" -I"$b" -I"$ap" "$core"/{cp_cloud_pipeline,cp_wcp_autoconnect,cp_wcp_handoff,cp_wcp_r45_remote,cp_step04_socket_io,cp_step04_tcp_bridge,cp_radio_policy,cp_session_handoff,cp_step04_session,cp_step04_link,cp_step04_iap2_auth,cp_step04_stock_mfi,cp_oem_boundary,cp_wireless,cp_event,cp_csm}.c "$a"/{mu1005_r34_ap_server,native_exports,cprx_service,semantic}.c "$b/mu1005_rf_ingress.c" "$ap"/{ap_live,ap_refresh,qnx_process}.c -lsocket -lc -o output/libmu1005_connection_review.so
+            "$R" -h -dW -sW output/libmu1005_connection_review.so > output/elf.txt
+          '
+          strings output/libmu1005_connection_review.so | grep -F 'MFI_DIAG epoch='
+          strings output/libmu1005_connection_review.so | grep -F 'FC S4'
+          grep -F cp_stock_mfi_bind output/elf.txt
+          printf '%s\n' 'R621 log-enabled ARM payload only; no actual OEM session binding; NO INSTALL.' > output/STATUS.txt
+          (cd output && sha256sum libmu1005_connection_review.so STATUS.txt > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R621-connection-logging-ARM-NO-INSTALL
+          path: output/
+  startup-log-payload:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - name: Reuse retained Bluetooth runtime; relink only startup with diagnostic flag
+        run: |
+          set -euxo pipefail
+          mkdir -p prior output
+          gh run download 46593835516 --repo "$GITHUB_REPOSITORY" --name R105396-FIRST-START-ARM-NO-INSTALL --dir prior
+          (cd prior && sha256sum -c SHA256SUMS)
+          docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 sh -ec '
+            C=arm-unknown-nto-qnx6.5.0eabi-gcc
+            R=arm-unknown-nto-qnx6.5.0eabi-readelf
+            b=project/source/legacy_mu1005/bluetooth
+            s=project/source/src
+            l=lab/mu1005_congo_final
+            "$C" -std=gnu99 -D_QNX_SOURCE -DCP_FIRST_CONNECT_LOG=1 -O2 -Wall -Wextra -Werror -fPIC -shared -Wl,--no-undefined -I"$b" -I"$s" -Ilab/mu1005_route4_5 -Ilab/mu1005_stock_reconnect -Ilab/mu1005_paired_start "$l/congo_daemon_start.c" "$l/congo_first_start.c" "$l/congo_profile_entry.c" "$l/congo_auto_start.c" "$l/congo_boot_entry.c" -Lprior -lmu1005_bt_runtime_review -lsocket -lc -o output/libmu1005_congo_first_start_review.so
+            "$R" -h -dW -sW output/libmu1005_congo_first_start_review.so > output/elf.txt
+          '
+          strings output/libmu1005_congo_first_start_review.so | grep -F 'WCP_BOOT event='
+          grep -F mu_congo_boot_bind output/elf.txt
+          cp prior/libmu1005_bt_runtime_review.so prior/mu1005-congo-exec output/
+          printf '%s\n' 'R621 log-enabled startup ARM payload only; native owner not yet bound; NO INSTALL.' > output/STATUS.txt
+          (cd output && sha256sum libmu1005*.so mu1005-congo-exec STATUS.txt > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R621-startup-logging-ARM-NO-INSTALL
+          path: output/
