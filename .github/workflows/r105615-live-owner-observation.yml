@@ -1,0 +1,149 @@
+name: R615 obtain original Bluetooth owner snapshot in native Tegra guest (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105615-live-owner-observation.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native-boot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reuse R611 engine and media preparation, no engine rebuild
+        run: |
+          set -euo pipefail
+          mkdir -p evidence prior engine firmware bootstrap
+          gh run download 46588607632 --repo "$GITHUB_REPOSITORY" --name R611-emulator-engine-NO-INSTALL --dir engine
+          gh run download 46588607632 --repo "$GITHUB_REPOSITORY" --name R611-MU1005-media-report-NO-INSTALL --dir prior
+          binary=$(find engine -type f -name qemu-system-arm -print -quit)
+          sum=$(find engine -type f -name engine-sha256.txt -print -quit)
+          test -n "$binary" && test -n "$sum"
+          echo "$(awk '{print $1}' "$sum")  $binary" | sha256sum -c -
+          chmod +x "$binary"
+          echo "QEMU_SYSTEM_ARM=$PWD/$binary" >> "$GITHUB_ENV"
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          archive="$PWD/firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z"
+          echo "6946216d1f87f073aefc873a4252b9b952d261e3b9fd2fedf403d26ea2f2db94  $archive" | sha256sum -c -
+          gh release download mhi2-bootstrap-v1 -R iscle/qemu-mhi2 --pattern mhi2-bootstrap-v1.tar.zst --dir bootstrap
+          echo '4c4e8eaa5a693dcfe9ece461bca302549f6f66fc1de191ccc36af11a67e4186e  bootstrap/mhi2-bootstrap-v1.tar.zst' | sha256sum -c -
+          tar --zstd -xf bootstrap/mhi2-bootstrap-v1.tar.zst -C bootstrap
+          git init emulator
+          git -C emulator remote add origin https://github.com/iscle/qemu-mhi2.git
+          git -C emulator fetch --depth 1 origin 78b8cb2d34d7c08f34fc33c0cab1ab960edfc000
+          git -C emulator checkout --detach FETCH_HEAD
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq p7zip-full python3-cryptography libslirp0 libusb-1.0-0 libpixman-1-0 libglib2.0-0t64
+          7z x -y "$archive" "-o$RUNNER_TEMP/mu1005-extracted" 'metainfo2.txt' 'MMX2/qb-primary/50/default/qb_primary.img' 'MMX2/qb-recovery/50/default/qb_recovery.img' 'MMX2/mifs-stage1/70/default/mifs-stage1.img' 'MMX2/eifs/50/default/eifs.img' 'MMX2/mifs-stage2/70/default/mifs-stage2.img' 'MMX2/efs-sys/70/default/efs-system.img' 'MMX2/efs-pers/70/default/efs-persist.img' 'MMX2/app/70/default/app.img'
+          base=bootstrap/bootstrap-v1
+          /usr/bin/python3 emulator/tools/mhi2/prepare.py --extracted "$RUNNER_TEMP/mu1005-extracted" --base-nor "$base/nor.bin" --base-iram "$base/iram.bin" --base-emmc "$base/emmc-template.raw" --output "$RUNNER_TEMP/mu1005-media"
+          python3 - <<'PY'
+          import pathlib,os,json
+          P=pathlib.Path
+          old=json.loads(next(P("prior").rglob("media-manifest.json")).read_text())
+          new=json.loads((P(os.environ["RUNNER_TEMP"])/"mu1005-media/manifest.json").read_text())
+          assert old==new,"media recipe changed from R611"
+          PY
+      - name: Reuse existing R466 observer, no rebuild
+        run: |
+          set -euo pipefail
+          gh run download 46468089147 --repo "$GITHUB_REPOSITORY" --name R466-SD-READONLY-NOT-INSTALL --dir observer
+          unzip -q observer/R466-readonly.zip -d observer
+          (cd observer/mod/r466 && sha256sum -c SHA256SUMS)
+          readelf -h observer/mod/r466/bt-live-observe | grep -E 'Machine:.*ARM'
+      - name: Add disposable serial diagnostic shell, preserve original firmware executables
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import struct,zlib,pathlib,os,sys
+          P=pathlib.Path
+          sys.path.insert(0,"emulator/tools/mhi2")
+          from prepare_ui import entries
+          media=P(os.environ["RUNNER_TEMP"])/"mu1005-media"
+          nor=bytearray((media/"nor.bin").read_bytes())
+          kernel=nor[0x760000:0xa60000]
+          raw=bytearray(zlib.decompress(kernel[0x800:]))
+          base=8+struct.unpack_from("<I",raw,40)[0]
+          found=[(off,size) for name,off,size in entries(raw,base) if name=="usr/sbin/startup.sh"]
+          assert len(found)==1,found
+          off,size=found[0]
+          lines=[line.strip() for line in raw[off:off+size].splitlines() if line.strip() and not line.strip().startswith(b"#") and line.strip()!=b"tinit &"]
+          script=b"#!/bin/ksh\n(\n"+b"\n".join(lines)+b"\n)&\necho R615_DIAGNOSTIC_SHELL\nexec ksh -i\n"
+          assert len(script)<=size
+          raw[off:off+size]=script.ljust(size,b" ")
+          packed=zlib.compress(raw,9)
+          header=kernel[:0x800]
+          header[:8]=b"ANDROID!"
+          struct.pack_into("<I",header,8,len(packed))
+          struct.pack_into("<I",header,0x264,zlib.crc32(packed))
+          struct.pack_into("<I",header,0x7fc,zlib.crc32(header[:0x7fc]))
+          assert len(header)+len(packed)<=0x300000
+          nor[0x760000:0xa60000]=(header+packed).ljust(0x300000,b"\xff")
+          (media/"nor.bin").write_bytes(nor)
+          PY
+      - name: Observe actual original btstack runtime object in new environment
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os,pathlib,subprocess,time,selectors,re,json
+          P=pathlib.Path
+          media=P(os.environ["RUNNER_TEMP"])/"mu1005-media"
+          binary=P("observer/mod/r466/bt-live-observe").read_bytes()
+          assert 0<len(binary)<128*1024
+          out=P("evidence/uart.log")
+          env=dict(os.environ,MHI2_CONSOLE="stdio")
+          with P("evidence/host.log").open("wb") as err,out.open("wb") as log:
+              p=subprocess.Popen(["bash","emulator/tools/mhi2/run.sh",str(media),"-nic","user,model=mv8787-sdio,id=wifi"],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=err,env=env,bufsize=0)
+              sel=selectors.DefaultSelector();sel.register(p.stdout,selectors.EVENT_READ)
+              data=bytearray()
+              def until(pattern,seconds):
+                  end=time.monotonic()+seconds
+                  while time.monotonic()<end:
+                      if re.search(pattern,data):return
+                      if sel.select(.2):
+                          chunk=os.read(p.stdout.fileno(),65536)
+                          if not chunk:raise RuntimeError("guest exited")
+                          log.write(chunk);log.flush();data.extend(chunk)
+                  raise RuntimeError("missing marker "+repr(pattern))
+              def command(cmd):
+                  p.stdin.write((cmd+"\n").encode("ascii"));p.stdin.flush()
+              def marker(tag):
+                  return rb"(?:^|[\r\n])"+tag.encode()+rb"[\r\n]"
+              try:
+                  until(marker("R615_DIAGNOSTIC_SHELL"),60)
+                  # These commands execute only in disposable VM RAM.
+                  command("umask 077; : > /tmp/r615-observe; printf '%s%s\\n' R615_ RAM_READY")
+                  until(marker("R615_RAM_READY"),20)
+                  for i,off in enumerate(range(0,len(binary),128)):
+                      payload="".join("\\0%03o"%v for v in binary[off:off+128])
+                      tag="R615_CHUNK_%04d"%i
+                      command("printf '%b' '"+payload+"' >> /tmp/r615-observe; printf '%s%s\\n' R615_ CHUNK_%04d"%i)
+                      until(marker(tag),8)
+                  command("chmod 700 /tmp/r615-observe; wc -c /tmp/r615-observe; printf '%s%s\\n' R615_ TRANSFER_DONE")
+                  until(marker("R615_TRANSFER_DONE"),10)
+                  # Original process must be unique; never invoke private SDK or MFi.
+                  command("sleep 100; set -- $(pidin -p btstack ar 2>/dev/null | awk '$1 ~ /^[0-9]+$/ {if(!seen[$1]++)print $1}'); if [ \"$#\" -eq 1 ]; then /tmp/r615-observe \"$1\"; else echo BTSTACK_PID_NOT_UNIQUE; fi; rm -f /tmp/r615-observe; printf '%s%s\\n' R615_ OBSERVE_DONE")
+                  until(marker("R615_OBSERVE_DONE"),160)
+              finally:
+                  sel.close()
+                  if p.poll() is None:p.terminate()
+                  try:p.wait(timeout=10)
+                  except subprocess.TimeoutExpired:p.kill();p.wait()
+          txt=out.read_text(errors="replace")
+          findings={k:int(v) for k,v in re.findall(r"(?m)^(BTSTACK_[A-Z_]+)=([01])\s*$",txt)}
+          report={"observations":findings,"scope":"read-only runtime observation of original stock btstack in full target Tegra VM; not owner lease, iAP2 admission or MFi","installable":False}
+          P("evidence/owner-report.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          assert findings.get("BTSTACK_EXACT_STOCK")==1,"original executable identity not observed"
+          assert findings.get("BTSTACK_SNAPSHOT_STABLE")==1,"original owner object not confirmed"
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R615-original-owner-observation-NO-INSTALL
+          path: evidence/
