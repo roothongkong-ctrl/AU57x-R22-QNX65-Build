@@ -1,0 +1,92 @@
+name: R562 trace original SI listener registration and dispatch (read only)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105562-listener-origin.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+jobs:
+  trace:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-oem-elf
+        id: oem
+        with:
+          require-cache: 'true'
+          github-token: ${{ github.token }}
+      - name: Resolve actual listener table relocations and native vtable references
+        env:
+          OEM: ${{ steps.oem.outputs.root }}
+        run: |
+          set -euo pipefail
+          python3 -m venv /tmp/r562
+          /tmp/r562/bin/pip install -q capstone==5.0.3 pyelftools==0.31
+          mkdir -p evidence
+          /tmp/r562/bin/python - "$OEM" <<'PY'
+          import sys,json,struct
+          from pathlib import Path
+          sys.path.insert(0,"lab/mu1005_first_link_matrix")
+          from probe import Binary,load
+          from capstone import Cs,CS_ARCH_ARM,CS_MODE_ARM
+          b=Binary(load(Path(sys.argv[1]).resolve(),"smartphone_integrator"))
+          listener=0x1c4be8
+          vtable=0x1c00f8
+          assert any("s_listenerArray" in x for x in b.labels(listener))
+          assert any("CControllerInternalJobListener" in x for x in b.labels(vtable))
+          # The previous linear scan found zero references. Instead resolve
+          # exact relocation slots and PC-relative literal offsets directly.
+          got=b.e.get_section_by_name(".got")
+          gotbase=int(got["sh_addr"]) if got is not None else None
+          addresses={listener:"listener_array",vtable:"listener_vtable",vtable+8:"listener_address_point"}
+          for a,rs in b.reloc.items():
+              for r in rs:
+                  if r["symbol_va"] in addresses:
+                      addresses[a]="relocation_to_"+addresses[r["symbol_va"]]
+                      break
+          md=Cs(CS_ARCH_ARM,CS_MODE_ARM);md.skipdata=True
+          def window(v,lo=24,hi=48):
+              a=max(b.va,v-lo);z=min(b.va+len(b.code),v+hi)
+              return [{"va":hex(i.address),"op":i.mnemonic,"args":i.op_str} for i in md.disasm(b.code[a-b.va:z-b.va],a)]
+          refs=[]
+          for off in range(0,len(b.code)-3,4):
+              v=b.va+off;w=struct.unpack_from("<I",b.code,off)[0]
+              if w&0x0f7f0000!=0x051f0000:continue
+              rd=(w>>12)&15
+              if rd==15:continue
+              lit=v+8+(w&4095)*(1 if w&0x00800000 else -1)
+              value=b.word(lit)
+              if value is None:continue
+              hits=[]
+              if value in addresses:hits.append(("absolute",value))
+              if gotbase is not None and (gotbase+value)&0xffffffff in addresses:hits.append(("got_relative",(gotbase+value)&0xffffffff))
+              # Linker PIC literals can be relative to a subsequent ADD pc.
+              for k in range(1,13):
+                  j=off+k*4
+                  if j+4>len(b.code):break
+                  x=struct.unpack_from("<I",b.code,j)[0]
+                  if x&0x0e000000==0x0a000000:break
+                  if x&0x0fe00ff0==0x00800000 and ((x>>16)&15,x&15) in ((15,rd),(rd,15)):
+                      a=(b.va+j+8+value)&0xffffffff
+                      if a in addresses:hits.append(("pic_add",a))
+              if hits:refs.append({"site":hex(v),"literal":hex(lit),"matches":[{"method":m,"target":hex(a),"name":addresses[a]} for m,a in hits],"context":window(v)})
+          rows=b.vtable(vtable,68)
+          result={"scope":"static registration and dispatch candidates only","target_listener_array":hex(listener),"target_listener_vtable":hex(vtable),"got_base":hex(gotbase) if gotbase else None,"address_candidates":{hex(k):v for k,v in addresses.items()},"vtable":rows,"literal_references":refs,"live_owner_bound":False,"installable":False}
+          Path("evidence/listener-origin.json").write_text(json.dumps(result,indent=2)+"\n")
+          print("R562_ADDRESS_CANDIDATES",json.dumps(result["address_candidates"]))
+          print("R562_VTABLE",json.dumps(rows))
+          for r in refs[:100]:print("R562_REFERENCE",json.dumps(r))
+          print("R562_REFERENCE_COUNT",len(refs))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R562-listener-origin
+          path: evidence/
+      - if: always()
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=${{ job.status == 'success' && 'success' || 'failure' }} -f context=r562/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
