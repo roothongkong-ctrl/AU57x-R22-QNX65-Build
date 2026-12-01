@@ -5,6 +5,12 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef CP_FIRST_CONNECT_LOG
+#include <stdio.h>
+#define BOOT_DIAG(ev,rc,reason,detail) ((void)fprintf(stderr,"WCP_BOOT event=%s rc=%d reason=%d detail=%d\n",ev,(int)(rc),(int)(reason),(int)(detail)))
+#else
+#define BOOT_DIAG(ev,rc,reason,detail) ((void)0)
+#endif
 static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
 static MuCongoAutoStart startup;
 static MuCongoAutoConfig config;
@@ -16,13 +22,15 @@ static int stop(void*unused){
 }
 static void *worker(void*unused){
  (void)unused;
+ BOOT_DIAG("worker_started",0,0,0);
  int r=mu_congo_auto_start_run(&startup,&config,stop,NULL);
+ BOOT_DIAG("worker_exit",r,startup.first.daemon.reason,startup.first.daemon.detail);
  pthread_mutex_lock(&lock);phase=r==2?3:-1;pthread_mutex_unlock(&lock);
  return NULL;
 }
 static void boot_arm(void){
  pthread_mutex_lock(&lock);
- if(!phase&&!stop_requested&&au57x_r92_stock_image_verified()==1)phase=1;
+ if(!phase&&!stop_requested&&au57x_r92_stock_image_verified()==1){phase=1;BOOT_DIAG("await_original_binding",0,0,0);}
  pthread_mutex_unlock(&lock);
 }
 #if defined(__QNXNTO__) && defined(__arm__) && UINTPTR_MAX==UINT32_MAX
@@ -50,7 +58,7 @@ int mu_congo_boot_bind(const MuCongoAutoConfig*c){
  config=*c;phase=2;
  pthread_t t;int rc=pthread_create(&t,&a,worker,NULL);
  pthread_attr_destroy(&a);
- if(rc)phase=-1;
+ if(rc){phase=-1;BOOT_DIAG("worker_create_failed",rc,0,0);}
  pthread_mutex_unlock(&lock);
  return rc?-1:0;
 }

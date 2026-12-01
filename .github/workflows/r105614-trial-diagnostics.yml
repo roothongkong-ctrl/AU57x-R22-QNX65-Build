@@ -1,0 +1,54 @@
+name: R614 new vehicle first-connect failure diagnostics (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105614-trial-diagnostics.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mfi-log:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate only newly added vendor error detail and revocation logging
+        run: |
+          set -euxo pipefail
+          s=project/source/src
+          gcc -std=c99 -Wall -Wextra -Werror -DCP_FIRST_CONNECT_LOG -I"$s" "$s/cp_step04_stock_mfi.c" tests/test_r614_mfi_log.c -ldl -o /tmp/r614
+          /tmp/r614 2>/tmp/r614.log
+          cat /tmp/r614.log
+          grep -Fx 'MFI_DIAG epoch=7 gen=3 op=certificate stage=vendor rc=-3 vendor_rc=-73' /tmp/r614.log
+          grep -Fx 'MFI_DIAG epoch=7 gen=3 op=signature stage=vendor rc=-3 vendor_rc=-91' /tmp/r614.log
+          grep -Fx 'MFI_DIAG epoch=7 gen=3 op=signature stage=owner_before_call rc=-2 vendor_rc=0' /tmp/r614.log
+          test "$(wc -l </tmp/r614.log)" -eq 3
+  startup-log:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate new startup wait and worker exit messages using retained fixture
+        run: |
+          set -euxo pipefail
+          l=lab/mu1005_congo_final
+          gcc -std=gnu99 -Wall -Wextra -Werror -pthread -DMU_CONGO_BOOT_HOST_TEST -DCP_FIRST_CONNECT_LOG -Iproject/source/legacy_mu1005/bluetooth -Iproject/source/src -Ilab/mu1005_route4_5 -Ilab/mu1005_stock_reconnect -Ilab/mu1005_paired_start "$l/congo_boot_entry.c" "$l/test_r517_boot_entry.c" -o /tmp/r614boot
+          /tmp/r614boot 2>/tmp/r614boot.log
+          cat /tmp/r614boot.log
+          grep -Fx 'WCP_BOOT event=await_original_binding rc=0 reason=0 detail=0' /tmp/r614boot.log
+          grep -Fx 'WCP_BOOT event=worker_started rc=0 reason=0 detail=0' /tmp/r614boot.log
+          grep -Fx 'WCP_BOOT event=worker_exit rc=2 reason=0 detail=0' /tmp/r614boot.log
+  arm-compile:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - name: Compile two changed diagnostic objects only
+        run: |
+          set -euxo pipefail
+          docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 bash -ec '
+            C=arm-unknown-nto-qnx6.5.0eabi-gcc
+            "$C" -std=gnu99 -D_QNX_SOURCE -DCP_FIRST_CONNECT_LOG -O2 -Wall -Wextra -Werror -fPIC -Iproject/source/src -c project/source/src/cp_step04_stock_mfi.c -o /tmp/r614mfi.o
+            "$C" -std=gnu99 -D_QNX_SOURCE -DCP_FIRST_CONNECT_LOG -O2 -Wall -Wextra -Werror -fPIC -Iproject/source/legacy_mu1005/bluetooth -Iproject/source/src -Ilab/mu1005_route4_5 -Ilab/mu1005_stock_reconnect -Ilab/mu1005_paired_start -c lab/mu1005_congo_final/congo_boot_entry.c -o /tmp/r614boot.o
+            echo R614_DIAGNOSTIC_OBJECTS_BUILT
+          '

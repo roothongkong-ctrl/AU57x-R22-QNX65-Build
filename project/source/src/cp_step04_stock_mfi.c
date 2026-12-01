@@ -6,6 +6,12 @@
 #include "cp_step04_stock_mfi.h"
 #include <dlfcn.h>
 #include <string.h>
+#ifdef CP_FIRST_CONNECT_LOG
+#include <stdio.h>
+#define MFI_DIAG(s,op,stage,rc,vendor) ((void)fprintf(stderr,"MFI_DIAG epoch=%lu gen=%lu op=%s stage=%s rc=%d vendor_rc=%d\n",(unsigned long)(s)->epoch,(unsigned long)(s)->bt_generation,op,stage,(int)(rc),(int)(vendor)))
+#else
+#define MFI_DIAG(s,op,stage,rc,vendor) ((void)0)
+#endif
 static int symbol(void *lib,const char *name,void *out,size_t n){
  void *p;
  if(!lib||!out||n!=sizeof p)return -1;
@@ -47,14 +53,17 @@ static void release(struct cp_stock_mfi *s,uint8_t *ptr){
  * change. Release the original allocation once even when revoked; never
  * publish its bytes for a stale session. Serialized owner contract remains. */
 static int finish_oem(struct cp_stock_mfi *s,int r,uint8_t *owned,size_t size,
- uint8_t *dst,size_t cap,size_t limit,size_t *n){
+ uint8_t *dst,size_t cap,size_t limit,size_t *n,const char *operation){
+ (void)operation;
  if(!cp_stock_mfi_live(s)){
+  MFI_DIAG(s,operation,"owner_after_call",CP_STOCK_OWNER,r);
   release(s,owned);cp_stock_mfi_invalidate(s);return CP_STOCK_OWNER;
  }
- if(r!=0){release(s,owned);return CP_STOCK_VENDOR;}
- if(!owned||!size||size>limit||size>cap){release(s,owned);return CP_STOCK_OVERFLOW;}
+ if(r!=0){MFI_DIAG(s,operation,"vendor",CP_STOCK_VENDOR,r);release(s,owned);return CP_STOCK_VENDOR;}
+ if(!owned||!size||size>limit||size>cap){MFI_DIAG(s,operation,"output_bounds",CP_STOCK_OVERFLOW,r);release(s,owned);return CP_STOCK_OVERFLOW;}
  memcpy(dst,owned,size);release(s,owned);
  if(!cp_stock_mfi_live(s)){
+  MFI_DIAG(s,operation,"owner_after_release",CP_STOCK_OWNER,r);
   volatile uint8_t *p=dst;for(size_t i=0;i<size;i++)p[i]=0;
   cp_stock_mfi_invalidate(s);return CP_STOCK_OWNER;
  }
@@ -64,9 +73,9 @@ int cp_stock_mfi_cert(struct cp_stock_mfi *s,uint8_t *dst,size_t cap,size_t *n){
  uint8_t *owned=NULL;size_t size=0;int r;
  if(n)*n=0;
  if(!s||!dst||!n||!cap||!s->copy_certificate)return CP_STOCK_INVALID;
- if(!cp_stock_mfi_live(s)){cp_stock_mfi_invalidate(s);return CP_STOCK_OWNER;}
+ if(!cp_stock_mfi_live(s)){MFI_DIAG(s,"certificate","owner_before_call",CP_STOCK_OWNER,0);cp_stock_mfi_invalidate(s);return CP_STOCK_OWNER;}
  r=s->copy_certificate(&owned,&size);
- return finish_oem(s,r,owned,size,dst,cap,CP_STOCK_CERT_MAX,n);
+ return finish_oem(s,r,owned,size,dst,cap,CP_STOCK_CERT_MAX,n,"certificate");
 }
 int cp_stock_mfi_sign(struct cp_stock_mfi *s,const uint8_t *challenge,size_t len,
                       uint8_t *dst,size_t cap,size_t *n){
@@ -74,8 +83,8 @@ int cp_stock_mfi_sign(struct cp_stock_mfi *s,const uint8_t *challenge,size_t len
  if(n)*n=0;
  if(!s||!dst||!n||!cap||!challenge||len!=CP_STOCK_CHALLENGE||
     !s->create_signature)return CP_STOCK_INVALID;
- if(!cp_stock_mfi_live(s)){cp_stock_mfi_invalidate(s);return CP_STOCK_OWNER;}
+ if(!cp_stock_mfi_live(s)){MFI_DIAG(s,"signature","owner_before_call",CP_STOCK_OWNER,0);cp_stock_mfi_invalidate(s);return CP_STOCK_OWNER;}
  r=s->create_signature(challenge,len,&owned,&size);
- return finish_oem(s,r,owned,size,dst,cap,CP_STOCK_SIGNATURE_MAX,n);
+ return finish_oem(s,r,owned,size,dst,cap,CP_STOCK_SIGNATURE_MAX,n,"signature");
 }
 void cp_stock_mfi_invalidate(struct cp_stock_mfi *s){if(s)memset(s,0,sizeof *s);}
