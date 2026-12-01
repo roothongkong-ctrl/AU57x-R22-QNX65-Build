@@ -1,8 +1,5 @@
 name: R576 cache verified SI dependencies and execute native allocation and dispatcher
 on:
-  push:
-    branches: [mu1005-si-cprx-real-review]
-    paths: ['.github/workflows/r105576-native-dispatch-runtime.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -491,7 +488,7 @@ jobs:
           p.with_name("r574-loader.sh").write_text(s)
           PY
           PRIVATE_DIR="$PWD/r574/private" QEMU_KEEP_LOG="$PWD/evidence/r574-qnx-boot.log" QEMU_RUN_SECS=25 QEMU_TIMEOUT=90 bash "$RUNNER_TEMP/toolchain/tests/r574-loader.sh" "$PWD/r574/loader_probe" 8.5 2>&1 | tee evidence/r574-runtime.log
-          for marker in R574_ORIGINAL_LOADER_OK R574_CANDIDATE_LOADER_ROOT_CAVE_OK R574_QNX_ACTUAL_LOADER_COMPARISON_PASS_NO_MAIN; do
+          for marker in R576_ORIGINAL_REAL_ALLOC_DISPATCH_DELETE_PASS R576_CANDIDATE_REAL_DISPATCH_AND_DELETE_PASS R576_QNX_NATIVE_DISPATCH_COMPARISON_PASS_NO_MAIN; do
             grep -Fq "$marker" evidence/r574-runtime.log
           done
       - uses: actions/upload-artifact@v4
