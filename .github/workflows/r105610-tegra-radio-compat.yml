@@ -1,0 +1,104 @@
+name: R610 target compatibility with upstream Tegra SDIO emulator (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105610-tegra-radio-compat.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  target-radio:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        id: original
+        with:
+          path: |
+            ${{ runner.temp }}/si-start/startup-tree/filesystems
+            ${{ runner.temp }}/si-start/startup-tree/metadata
+            ${{ runner.temp }}/si-start/app-tree/filesystems
+            ${{ runner.temp }}/si-start/app-tree/metadata
+          key: mu1005-native-startup-source-6946216d1f87f073-r582-v1
+      - name: Compare actual stock radio images with the new emulator chip family
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "${{ steps.original.outputs.cache-hit }}" = true
+          mkdir evidence prior
+          gh run download 46573581121 --repo "$GITHUB_REPOSITORY" --name R596-original-guard-mvloaded-NO-INSTALL --dir prior
+          git init emulator
+          git -C emulator remote add origin https://github.com/iscle/qemu-mhi2.git
+          git -C emulator fetch --depth 1 origin 78b8cb2d34d7c08f34fc33c0cab1ab960edfc000
+          git -C emulator checkout --detach FETCH_HEAD
+          python3 - <<'PY'
+          import pathlib,hashlib,json,os,re
+          P=pathlib.Path
+          base=P(os.environ["RUNNER_TEMP"])/"si-start"
+          prior=json.loads(next(P("prior").rglob("guard-context.json")).read_text())
+          assert prior["script_sha256"]=="85a1a50d791b1c39fdd84e1f4f3746b5ad3f5064830564e9adf8671894a4f20b"
+          model=P("emulator/hw/sd/mv8787.c").read_text()
+          assert "0x02df" in model and "0x9118 + f" in model and "0xfc0f" in model
+          names=re.compile(r"8787|mrvl|marvell|mvload|sdiorm|sdio",re.I)
+          needles=re.compile(rb"[\x20-\x7e]{4,160}")
+          rows=[]
+          for tree in (base/"startup-tree/filesystems",base/"app-tree/filesystems"):
+              for p in tree.rglob("*"):
+                  if not p.is_file() or p.is_symlink() or not names.search(p.name):continue
+                  if p.stat().st_size>32*1024*1024:continue
+                  b=p.read_bytes()
+                  hits=sorted(set(m.group().decode("ascii") for m in needles.finditer(b) if re.search(rb"8787|911[89ab]|02df|w8787|Marvell",m.group(),re.I)))[:30]
+                  rows.append({"path":str(p.relative_to(base)),"sha256":hashlib.sha256(b).hexdigest(),"bytes":len(b),"family_markers":hits})
+          report={"scope":"actual cached target driver/radio assets vs upstream model; no firmware execution","model_vendor":"02df","model_function_ids":["9118","9119","911a","911b"],"target_assets":rows,"explicit_8787_marker":any("8787" in x["path"] or any("8787" in v for v in x["family_markers"]) for x in rows),"native_boot_verified":False,"real_mfi_verified":False,"installable":False}
+          P("evidence/target-radio.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          assert rows,"no original target radio assets"
+          print("R610_TARGET_RADIO_COMPARISON_COMPLETE")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R610-target-radio-NO-INSTALL
+          path: evidence/
+  bootstrap:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify independently published boot assets and exact profile eligibility
+        run: |
+          set -euo pipefail
+          mkdir evidence bootstrap
+          gh release download mhi2-bootstrap-v1 -R iscle/qemu-mhi2 --pattern mhi2-bootstrap-v1.tar.zst --pattern SHA256SUMS --dir bootstrap
+          echo '4c4e8eaa5a693dcfe9ece461bca302549f6f66fc1de191ccc36af11a67e4186e  bootstrap/mhi2-bootstrap-v1.tar.zst' | sha256sum -c -
+          echo '2a4af9c3d2b10162269d02b92ea54b426d59cb244a615d1e7b62f906d09ebf67  bootstrap/SHA256SUMS' | sha256sum -c -
+          tar --zstd -tf bootstrap/mhi2-bootstrap-v1.tar.zst > evidence/members.txt
+          member=$(grep -E '(^|/)bootstrap.json$' evidence/members.txt)
+          test "$(printf '%s\n' "$member" | wc -l)" = 1
+          tar --zstd -xOf bootstrap/mhi2-bootstrap-v1.tar.zst "$member" > evidence/bootstrap.json
+          git init emulator
+          git -C emulator remote add origin https://github.com/iscle/qemu-mhi2.git
+          git -C emulator fetch --depth 1 origin 78b8cb2d34d7c08f34fc33c0cab1ab960edfc000
+          git -C emulator checkout --detach FETCH_HEAD
+          python3 - <<'PY'
+          import sys,json,pathlib
+          P=pathlib.Path
+          sys.path.insert(0,"emulator/tools/mhi2")
+          import firmware_profile as f
+          target="MHI2_CN_AU57x_K1006_2"
+          exact=[k for k,v in f.PROFILES.items() if v["train"].lower()==target.lower() and v["mu"]=="1005"]
+          report={"target":target,"target_mu":"1005","upstream_profiles":{k:{"train":v["train"],"mu":v["mu"]} for k,v in f.PROFILES.items()},"exact_supported_profile":exact,"bootstrap_manifest":json.loads(P("evidence/bootstrap.json").read_text()),"scope":"verified actual upstream archive and stock profile eligibility; not target boot","installable":False}
+          P("evidence/compatibility.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          print("R610_BOOTSTRAP_ELIGIBILITY_COMPLETE")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R610-bootstrap-NO-INSTALL
+          path: evidence/
