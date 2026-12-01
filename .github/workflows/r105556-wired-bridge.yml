@@ -1,0 +1,68 @@
+name: R556 reuse existing wired receiver data bridge (REVIEW ONLY)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105556-wired-bridge.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+jobs:
+  bridge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context=r556/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - name: Build existing original receiver bridge without rewriting protocol
+        run: |
+          set -euo pipefail
+          mkdir -p bridge
+          docker run --rm --platform linux/amd64 -v "$PWD":/src -w /src qnx65-armv7-toolchain:8.5 bash -ec '
+            C=arm-unknown-nto-qnx6.5.0eabi-gcc
+            R=arm-unknown-nto-qnx6.5.0eabi-readelf
+            inner=integration/mu1005_si_native/inner_iap2
+            "$C" -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -O2 -fPIC -shared -Wl,--no-undefined "$inner"/{inner_iap2,inner_airplay,inner_socket,inner_session,mm_peer,mm_notify}.c -lsocket -lc -o bridge/libmu1005_inner_iap2_review.so
+            "$R" -h -dW -sW bridge/libmu1005_inner_iap2_review.so > bridge/elf.txt
+          '
+          for n in mu_inner_session_start mu_inner_session_dispatch_at mu_inner_session_tick_at mu_inner_ap_send mu_inner_session_stop mu_inner_dio_iap_post; do
+            awk -v n="$n" '$8==n && $7!="UND" {ok=1} END {exit !ok}' bridge/elf.txt
+          done
+          cp -R integration/mu1005_si_native/inner_iap2 bridge/source
+          printf '%s\n' "$GITHUB_SHA" > bridge/SOURCE_COMMIT.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: R555-MU1005-software-review-NOT-INSTALL
+          run-id: 46543851063
+          github-token: ${{ github.token }}
+          path: prior
+      - name: Add existing data bridge to R555 archive
+        run: |
+          set -euo pipefail
+          unzip -q prior/MU1005-R555-software-review-NOT-INSTALL.zip -d bundle
+          (cd bundle && sha256sum -c SHA256SUMS >/dev/null)
+          mkdir -p bundle/arm/inner-review
+          cp -R bridge/. bundle/arm/inner-review/
+          printf '%s\n' 'R556 adds the existing OEM receiver data bridge. Original live receiver callback and mm-ipod transport ownership are not bound. NO INSTALL.' >> bundle/README_CN.txt
+          python3 - <<'PY'
+          import json,pathlib
+          p=pathlib.Path("bundle/STATUS.json")
+          s=json.loads(p.read_text())
+          s.update(inner_bridge_packaged=True,inner_live_bound=False,installable=False)
+          p.write_text(json.dumps(s,indent=2)+"\n")
+          PY
+          (cd bundle && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum -c SHA256SUMS >/dev/null)
+          (cd bundle && zip -qr ../MU1005-R556-software-review-NOT-INSTALL.zip .)
+          unzip -tq MU1005-R556-software-review-NOT-INSTALL.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R556-MU1005-software-review-NOT-INSTALL
+          path: MU1005-R556-software-review-NOT-INSTALL.zip
+      - if: always()
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=${{ job.status == 'success' && 'success' || 'failure' }} -f context=r556/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
