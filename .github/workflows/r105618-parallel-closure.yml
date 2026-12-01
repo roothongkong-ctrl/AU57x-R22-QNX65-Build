@@ -1,0 +1,90 @@
+name: R618 parallel retained native boot evidence and trial payload closure (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105618-parallel-closure.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  original-auth-process:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Locate original MFi and iAP2 process lifecycle in actual R612 serial evidence
+        run: |
+          set -euo pipefail
+          mkdir -p prior evidence
+          gh run download 46591566661 --repo "$GITHUB_REPOSITORY" --name R612-MU1005-native-boot-NO-INSTALL --dir prior
+          gh run download 46456037163 --repo "$GITHUB_REPOSITORY" --name R454-stock-auth-caller-review-NO-INSTALL --dir prior/auth
+          python3 - <<'PY'
+          import pathlib,re,json
+          P=pathlib.Path
+          lines=next(P("prior").rglob("uart.log")).read_text(errors="replace").splitlines()
+          categories={"mfi":r"\bmfi\b|auth.?chip|ipod.acp|/dev/i2c8|APSMFi","iap2":r"\biap2\b|mm-ipod|ipod.drvr","airplay":r"airplay|cprx","owner":r"smartphone_integrator|dio_manager","fault":r"SIGSEGV|TIMEOUT ON WAITING FOR OOC"}
+          observations={}
+          for name,pattern in categories.items():
+              matched=[{"line":i,"evidence":s[:300]} for i,s in enumerate(lines,1) if re.search(pattern,s,re.I)]
+              observations[name]={"count":len(matched),"first":matched[:8],"last":matched[-8:]}
+          files=[str(p.relative_to("prior/auth")) for p in P("prior/auth").rglob("*") if p.is_file()]
+          report={"source_run":46591566661,"auth_static_source_run":46456037163,"auth_artifacts":files,"observations":observations,"scope":"retained actual guest output, not physical chip or session proof","installable":False}
+          P("evidence/auth-process.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          assert lines and files
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R618-original-auth-process-evidence-NO-INSTALL
+          path: evidence/
+  trial-payload:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inventory retained compiled payloads against actual required entrypoints without rebuilding
+        run: |
+          set -euo pipefail
+          mkdir -p prior/start prior/native evidence
+          gh run download 46593835516 --repo "$GITHUB_REPOSITORY" --name R105396-FIRST-START-ARM-NO-INSTALL --dir prior/start
+          gh run download 46593835227 --repo "$GITHUB_REPOSITORY" --name mu1005-si-cprx-arm-NO-INSTALL --dir prior/native
+          python3 - <<'PY'
+          import pathlib,zipfile,stat,hashlib,subprocess,json,re
+          P=pathlib.Path
+          for i,z in enumerate(list(P("prior").rglob("*.zip"))):
+              dest=P("prior")/("expanded-%d"%i)
+              with zipfile.ZipFile(z) as f:
+                  for x in f.infolist():
+                      p=pathlib.PurePosixPath(x.filename)
+                      assert not p.is_absolute() and ".." not in p.parts and not stat.S_ISLNK(x.external_attr>>16)
+                  f.extractall(dest)
+          required=("mu_congo_boot_bind","mu_bt_native_attach","cp_s4_prepare_stock_mfi","cp_s4_init","cp_stock_mfi_bind")
+          found={s:[] for s in required}
+          rows=[]
+          for p in P("prior").rglob("*"):
+              if not p.is_file():continue
+              with p.open("rb") as f:magic=f.read(4)
+              if magic!=b"\x7fELF":continue
+              header=subprocess.check_output(["readelf","-h",str(p)],text=True)
+              if not re.search(r"Machine:\s+ARM",header):continue
+              symbols=subprocess.check_output(["readelf","-sW",str(p)],text=True,errors="replace")
+              defined=set()
+              for l in symbols.splitlines():
+                  fields=l.split()
+                  if len(fields)>=8 and fields[0].endswith(":") and fields[6]!="UND":defined.add(fields[7].split("@")[0])
+              name=str(p.relative_to("prior"))
+              for s in required:
+                  if s in defined:found[s].append(name)
+              rows.append({"path":name,"sha256":hashlib.sha256(p.read_bytes()).hexdigest(),"bytes":p.stat().st_size})
+          report={"source_runs":[46593835516,46593835227],"arm_files":rows,"defined_entrypoints":found,"missing_entrypoints":[s for s in required if not found[s]],"live_owner_bound":False,"installable":False,"scope":"inventory of existing actual binaries, not owner verification or another compile"}
+          P("evidence/trial-payload.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          assert rows,"no retained ARM binaries accessible"
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R618-trial-payload-closure-NO-INSTALL
+          path: evidence/
