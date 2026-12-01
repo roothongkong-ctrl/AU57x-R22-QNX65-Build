@@ -1,0 +1,32 @@
+name: R558 exact upstream helper compile only
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105558-reuse-env.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context=r558/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - name: Check exact upstream bytes and compile modified DIO module only
+        run: |
+          set -euo pipefail
+          p=third_party/luka-dev/mib2q-carplay-rgi/wireless/si
+          test "$(git hash-object "$p/si_envv.h")" = ed1a194fe3d6fa4bbf4b4ab4b05cb774471d27d5
+          test "$(git hash-object "$p/si_envv.c")" = 2df793eb58beb364d72b316322b821a394080fd4
+          docker run --rm --platform linux/amd64 -v "$PWD":/src -w /src qnx65-armv7-toolchain:8.5 arm-unknown-nto-qnx6.5.0eabi-gcc -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -O2 -fPIC -c lab/mu1005_dio_launch/dio_launch.c -o /tmp/r558.o
+          echo R558_EXACT_UPSTREAM_HELPER_COMPILE_OK_NOT_LIVE_BINDING
+      - if: always()
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=${{ job.status == 'success' && 'success' || 'failure' }} -f context=r558/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
