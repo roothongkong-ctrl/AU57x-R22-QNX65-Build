@@ -1,0 +1,91 @@
+name: R612 first actual MU1005 Tegra boot and original radio observation (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105612-tegra-native-boot.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native-boot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reuse R611 engine and media preparation, no engine rebuild
+        run: |
+          set -euo pipefail
+          mkdir -p evidence prior engine firmware bootstrap
+          gh run download 46588607632 --repo "$GITHUB_REPOSITORY" --name R611-emulator-engine-NO-INSTALL --dir engine
+          gh run download 46588607632 --repo "$GITHUB_REPOSITORY" --name R611-MU1005-media-report-NO-INSTALL --dir prior
+          binary=$(find engine -type f -name qemu-system-arm -print -quit)
+          sum=$(find engine -type f -name engine-sha256.txt -print -quit)
+          test -n "$binary" && test -n "$sum"
+          echo "$(awk '{print $1}' "$sum")  $binary" | sha256sum -c -
+          chmod +x "$binary"
+          echo "QEMU_SYSTEM_ARM=$PWD/$binary" >> "$GITHUB_ENV"
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          archive="$PWD/firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z"
+          echo "6946216d1f87f073aefc873a4252b9b952d261e3b9fd2fedf403d26ea2f2db94  $archive" | sha256sum -c -
+          gh release download mhi2-bootstrap-v1 -R iscle/qemu-mhi2 --pattern mhi2-bootstrap-v1.tar.zst --dir bootstrap
+          echo '4c4e8eaa5a693dcfe9ece461bca302549f6f66fc1de191ccc36af11a67e4186e  bootstrap/mhi2-bootstrap-v1.tar.zst' | sha256sum -c -
+          tar --zstd -xf bootstrap/mhi2-bootstrap-v1.tar.zst -C bootstrap
+          git init emulator
+          git -C emulator remote add origin https://github.com/iscle/qemu-mhi2.git
+          git -C emulator fetch --depth 1 origin 78b8cb2d34d7c08f34fc33c0cab1ab960edfc000
+          git -C emulator checkout --detach FETCH_HEAD
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq p7zip-full python3-cryptography libslirp0 libusb-1.0-0 libpixman-1-0 libglib2.0-0t64
+          7z x -y "$archive" "-o$RUNNER_TEMP/mu1005-extracted" 'metainfo2.txt' 'MMX2/qb-primary/50/default/qb_primary.img' 'MMX2/qb-recovery/50/default/qb_recovery.img' 'MMX2/mifs-stage1/70/default/mifs-stage1.img' 'MMX2/eifs/50/default/eifs.img' 'MMX2/mifs-stage2/70/default/mifs-stage2.img' 'MMX2/efs-sys/70/default/efs-system.img' 'MMX2/efs-pers/70/default/efs-persist.img' 'MMX2/app/70/default/app.img'
+          base=bootstrap/bootstrap-v1
+          /usr/bin/python3 emulator/tools/mhi2/prepare.py --extracted "$RUNNER_TEMP/mu1005-extracted" --base-nor "$base/nor.bin" --base-iram "$base/iram.bin" --base-emmc "$base/emmc-template.raw" --output "$RUNNER_TEMP/mu1005-media"
+          python3 - <<'PY'
+          import pathlib,os,json
+          P=pathlib.Path
+          old=json.loads(next(P("prior").rglob("media-manifest.json")).read_text())
+          new=json.loads((P(os.environ["RUNNER_TEMP"])/"mu1005-media/manifest.json").read_text())
+          assert old==new,"media recipe changed from R611"
+          PY
+      - name: Boot exact original MU1005 with existing SDIO model, retain serial evidence
+        run: |
+          set -euo pipefail
+          export MHI2_CONSOLE="file:$PWD/evidence/uart.log"
+          # No real phone, no H4 pairing backend, no synthetic MFi or readiness markers.
+          # Stock app and radio firmware are unchanged. Disposable NOR/eMMC snapshots only.
+          set +e
+          timeout --signal=TERM --kill-after=10s 180s bash emulator/tools/mhi2/run.sh "$RUNNER_TEMP/mu1005-media" -nic user,model=mv8787-sdio,id=wifi -d guest_errors -D "$PWD/evidence/devices.log" >evidence/host.log 2>&1
+          code=$?
+          set -e
+          echo "$code" > evidence/exit-code.txt
+          python3 - <<'PY'
+          import pathlib,re,json
+          P=pathlib.Path
+          u=P("evidence/uart.log")
+          h=P("evidence/host.log")
+          d=P("evidence/devices.log")
+          uart=u.read_text(errors="replace") if u.exists() else ""
+          host=h.read_text(errors="replace") if h.exists() else ""
+          device=d.read_text(errors="replace") if d.exists() else ""
+          patterns={"qnx":r"procnto|Starting /usr/sbin/startup.sh|Starting i2c interface for PMU","sdio":r"mv8787|io-sdiorm|sdio","radio_fw":r"firmware received|MV8787.*FW","native_hci":r"mv8787: HCI [0-9a-f]{4}","btstack":r"btstack|BluetoothServices","wlan":r"uap0|mlan0|wlan","fault":r"Error in Loading Stage2|kernel dump|SIGSEGV|fatal"}
+          findings={}
+          for name,pattern in patterns.items():
+              findings[name]={}
+              for source,data in (("uart",uart),("host",host),("devices",device)):
+                  matches=[line[:400] for line in data.splitlines() if re.search(pattern,line,re.I)]
+                  if matches:findings[name][source]={"count":len(matches),"first":matches[:5],"last":matches[-5:]}
+          report={"exit":int(P("evidence/exit-code.txt").read_text()),"observations":findings,"physical_mfi":False,"real_phone":False,"installable":False,"scope":"native original target boot observation only, not iAP2 owner proof"}
+          P("evidence/boot-report.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          print("R612_OBSERVATION_RETAINED")
+          assert findings["qnx"],"target QNX startup not observed"
+          assert findings["native_hci"],"native HCI traffic not observed"
+          print("R612_NATIVE_HCI_OBSERVED")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R612-MU1005-native-boot-NO-INSTALL
+          path: evidence/
