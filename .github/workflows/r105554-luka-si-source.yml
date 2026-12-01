@@ -1,0 +1,76 @@
+name: R554 reuse exact LuKa SI startup sources and check target lifecycle imports (SOURCE ONLY)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105554-luka-si-source.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -euo pipefail
+          git init -q /tmp/luka
+          git -C /tmp/luka remote add origin https://github.com/luka-dev/mib2q-carplay-rgi.git
+          git -C /tmp/luka fetch --depth 1 origin 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          test "$(git -C /tmp/luka rev-parse FETCH_HEAD)" = 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          mkdir -p source
+          git -C /tmp/luka archive FETCH_HEAD LICENSE wireless/si wireless/graft docs/wireless-carplay | tar -x -C source
+          printf '%s\n' 'SOURCE ONLY; target MU1005 integration not completed; no firmware writes.' > source/NO_INSTALL.txt
+          printf '%s\n' 20c94f51c0f0ae88b154c12e4f604643ba23022c > source/UPSTREAM_COMMIT.txt
+          echo R554_EXACT_UPSTREAM_SOURCE_STAGED
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R554-LuKa-pinned-source-NOT-INSTALL
+          path: source/
+  lifecycle-abi:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-oem-elf
+        id: oem
+        with:
+          require-cache: 'true'
+          github-token: ${{ github.token }}
+      - name: Match only LuKa startup lifecycle imports in original MU1005
+        env:
+          OEM: ${{ steps.oem.outputs.root }}
+        run: |
+          python3 -m venv /tmp/r554
+          /tmp/r554/bin/pip install -q capstone==5.0.3 pyelftools==0.31
+          mkdir -p evidence
+          /tmp/r554/bin/python - "$OEM" <<'PY'
+          import sys,json
+          from pathlib import Path
+          sys.path.insert(0,"lab/mu1005_first_link_matrix")
+          from probe import Binary,load
+          names=("reportAppRunMode","reportSystemRunMode","setWatchdogPeriod")
+          r={}
+          for n in ("btstack","smartphone_integrator"):
+              b=Binary(load(Path(sys.argv[1]).resolve(),n))
+              r[n]={s:b.symbol(s) for s in names}
+              for s,v in r[n].items():
+                  print("R554_LIFECYCLE",n,s,"targets",len(v["target_candidates"]),"calls",v["direct_call_count"])
+          Path("evidence/lifecycle.json").write_text(json.dumps({"scope":"static lifecycle import comparison only","matches":r,"owner_bound":False,"installable":False},indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R554-MU1005-lifecycle-ABI
+          path: evidence/
+  finish:
+    if: always()
+    needs: [source,lifecycle-abi]
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          state=failure
+          if test "${{ needs.source.result }}" = success && test "${{ needs.lifecycle-abi.result }}" = success; then state=success; fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f "state=$state" -f context=r554/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" -f "description=Source staging and static ABI comparison only"
