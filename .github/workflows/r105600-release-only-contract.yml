@@ -1,0 +1,114 @@
+name: R600 exact release-only minimal donor transplant contract (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105600-release-only-contract.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+jobs:
+  release-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - {lane: omonob-v32, repo: omonob/VW-MHI2-Wireless-Carplay-Maps}
+          - {lane: mu1367, repo: tomasz-twardzicki/MHI2-Carplay-Maps}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DONOR: ${{ matrix.repo }}
+      LANE: ${{ matrix.lane }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reuse the exact R599 release selection and full comparison, no repository rescan
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          gh run download 46575070291 --repo "$GITHUB_REPOSITORY" --name "R599-$LANE-comparison-NO-INSTALL" --dir prior
+          python3 - <<'PY'
+          import pathlib,json,os
+          p=next(pathlib.Path("prior").rglob("comparison.json"))
+          d=json.loads(p.read_text())
+          assert d["donor"]==os.environ["DONOR"] and d["published_checksum_verified"]
+          sel=json.loads(next(pathlib.Path("prior").rglob("release-selection.json")).read_text())
+          assert sel["digest"]=="sha256:"+d["archive_sha256"]
+          pathlib.Path("evidence/release-selection.json").write_text(json.dumps(sel))
+          # Do not mistake repository files or instrument-cluster payloads for
+          # the actual selected release. Only use the already inspected archive.
+          selected=[x for x in d["candidate_elfs"] if x["path"].startswith("donor-unpacked/")]
+          relevant=[x for x in selected if pathlib.Path(x["path"]).name in ("connectionmanager","libbtwcp.so","wcp_receiver","wireless-entry","wireless-receiver-exec","libCarPlayPairingCore.so","carplay-pairing-helper","ipod-drvr-iap2.so","wcp_video","wcp_video_stock","libv75-transport.so")]
+          pathlib.Path("evidence/release-candidates.json").write_text(json.dumps(relevant,indent=2))
+          print("R600_RELEASE_ONLY_CANDIDATES",json.dumps([{"path":x["path"],"sha256":x["binary"]["sha256"],"needed":x["binary"]["needed"]} for x in relevant]))
+          PY
+      - name: Read exact release startup and compatibility contracts without executing installer
+        run: |
+          set -euo pipefail
+          mkdir assets
+          tag=$(python3 -c 'import json;print(json.load(open("evidence/release-selection.json"))["tag"])')
+          asset=$(python3 -c 'import json;print(json.load(open("evidence/release-selection.json"))["asset"])')
+          gh release download "$tag" -R "$DONOR" --pattern "$asset" --dir assets
+          python3 - <<'PY'
+          import pathlib,json,hashlib,zipfile,re
+          P=pathlib.Path
+          sel=json.loads(P("evidence/release-selection.json").read_text())
+          p=P("assets")/sel["asset"]
+          assert "sha256:"+hashlib.sha256(p.read_bytes()).hexdigest()==sel["digest"]
+          candidates=json.loads(P("evidence/release-candidates.json").read_text())
+          matches=[]
+          terms=re.compile(r"MU1005|MU1102|MU1367|MU1440|btstack|libbtwcp|connectionmanager|wcp_receiver|wireless-entry|wireless-receiver-exec|MFi|57342|15000",re.I)
+          with zipfile.ZipFile(p) as z:
+              for x in z.infolist():
+                  if x.is_dir() or x.file_size>2*1024*1024:continue
+                  path=P(x.filename)
+                  if path.suffix.lower() not in (".sh",".json",".md",".txt",".conf",".ini",".cfg",".lua") and path.name not in ("install","verify","uninstall"):continue
+                  b=z.read(x)
+                  if b"\0" in b[:8192]:continue
+                  lines=b.decode("utf8","replace").splitlines()
+                  refs=[{"line":i,"text":line[:300]} for i,line in enumerate(lines,1) if terms.search(line)]
+                  if refs:matches.append({"path":x.filename,"sha256":hashlib.sha256(b).hexdigest(),"references":refs[:120]})
+          report={"release":sel,"minimal_candidates":candidates,"startup_and_compatibility_references":matches,"scope":"release-specific static contract, reuse R599 binary comparison; no installation, firmware override, authentication bypass or instrument changes","installable":False}
+          P("evidence/contract.json").write_text(json.dumps(report,indent=2)+"\n")
+          print("R600_EXACT_RELEASE_CONTRACT",json.dumps({"candidate_count":len(candidates),"contract_files":len(matches),"key_references":[{"path":r["path"],"references":[x for x in r["references"] if re.search(r"MU1005|MU1102|MU1367|btstack|connectionmanager|libbtwcp",x["text"],re.I)][:12]} for r in matches if re.search(r"wireless|install|manifest|readme",r["path"],re.I)][:16]}))
+          assert matches,"no relevant readable package contracts"
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R600-${{ matrix.lane }}-contract-NO-INSTALL
+          path: evidence/
+      - if: always()
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=${{ job.status == 'success' && 'success' || 'failure' }} -f context="r600/$LANE" -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+  au57x-public-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Try published AU57x MU1425 stock archive source, no login or access bypass
+        run: |
+          mkdir evidence
+          python3 - <<'PY'
+          import urllib.request,urllib.error,json,pathlib
+          sources=["https://mibsolution.one/wl/?id=AYWdpd5fxpX7kISuerx3xnIWgZeGBjbg&mode=list&path=MHI2_ER_AU57x_K3663_MU1425+%28A6-A7%29.7z","https://mibvault.com/firmware/MHI2_ER_AU57X_K3663"]
+          results=[]
+          for url in sources:
+              try:
+                  with urllib.request.urlopen(urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0"}),timeout=45) as r:
+                      b=r.read(512*1024)
+                      results.append({"url":url,"status":r.status,"final_url":r.geturl(),"type":r.headers.get("Content-Type"),"seven_zip_header":b.startswith(b"7z\xbc\xaf\x27\x1c"),"download_discovery_only":True})
+              except urllib.error.HTTPError as e:results.append({"url":url,"status":e.code,"error":str(e)})
+              except OSError as e:results.append({"url":url,"error":str(e)})
+          pathlib.Path("evidence/source-access.json").write_text(json.dumps({"sources":results,"archive_acquired":False},indent=2)+"\n")
+          print("R600_AU57X_SOURCE_ACCESS",json.dumps(results))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R600-au57x-source-access-NO-INSTALL
+          path: evidence/
+      - if: always()
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=${{ job.status == 'success' && 'success' || 'failure' }} -f context=r600/au57x-source-access -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
