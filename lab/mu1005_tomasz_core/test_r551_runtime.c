@@ -8,6 +8,13 @@
 #include <sys/socket.h>
 #include <arpa/inet.h>
 #include <string.h>
+/* Same fail-closed host-only capture fixture as test_cloud_pipeline.c.
+ * This regression must not execute any OEM network command. */
+int mhi2q_qnx_capture(const char *path,char *const argv[],char *out,unsigned cap,int *incomplete){
+ (void)path;(void)argv;(void)out;(void)cap;
+ if(incomplete)*incomplete=1;
+ return -1;
+}
 typedef struct {int idle,owner,peer;} F;
 static int idle(void*v){return ((F*)v)->idle;}
 static int owner(void*v,uint32_t e){return ((F*)v)->owner&&e==8;}
