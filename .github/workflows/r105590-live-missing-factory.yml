@@ -1,0 +1,157 @@
+name: R590 four actual SI proxy failures - exact OEM factory resolution (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105590-live-missing-factory.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+jobs:
+  exact-factory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        uuid:
+          - 9d6862d9-2946-4b55-977f-3fd0b12ade37
+          - 17b8d9e8-c125-4a29-9049-8e3cb4bfef59
+          - cc574f3e-189d-5109-b9a6-fe3b6220212d
+          - 374197ca-caef-403f-a993-7e171899db9d
+    env:
+      GH_TOKEN: ${{ github.token }}
+      UUID: ${{ matrix.uuid }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require actual new failure from both retained R589 runs
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          for case in 0 1; do
+            gh run download 46570238082 --repo "$GITHUB_REPOSITORY" --name "R589-joint-si-phone-auth-first-$case-NO-INSTALL" --dir "prior$case"
+          done
+          python3 - <<'PY'
+          import pathlib,os,json
+          uid=os.environ["UUID"]
+          name="lib_"+uid+".so"
+          result={}
+          for case in (0,1):
+              p=pathlib.Path("prior"+str(case))
+              log=next(p.rglob("r577-runtime.log")).read_text(errors="replace")
+              assert "R589_SI_STATUS_AFTER_PHONE_EXIT" in log
+              assert "R462_QNX_DUAL_PROCESS_INTEROP_PASS_TEST_ONLY" in log
+              found=[l.strip() for l in log.splitlines() if "can't load and resolve /eso/lib/factories/"+name in l]
+              staged=json.loads(next(p.rglob("r580-factory-match.json")).read_text())
+              result[str(case)]={"runtime_failure_observed":bool(found),"previously_staged":name in staged["matched"],"example":found[:1]}
+          assert any(x["runtime_failure_observed"] for x in result.values())
+          pathlib.Path("evidence/runtime-origin.json").write_text(json.dumps(result,indent=2)+"\n")
+          print(json.dumps(result))
+          PY
+      - uses: actions/cache/restore@v4
+        id: start-inputs
+        with:
+          path: |
+            ${{ runner.temp }}/si-start/startup-tree/filesystems
+            ${{ runner.temp }}/si-start/startup-tree/metadata
+            ${{ runner.temp }}/si-start/app-tree/filesystems
+            ${{ runner.temp }}/si-start/app-tree/metadata
+          key: mu1005-native-startup-source-6946216d1f87f073-r582-v1
+      - name: Resolve requested exact UUID and classify its genuine dependencies
+        run: |
+          set -euo pipefail
+          test "${{ steps.start-inputs.outputs.cache-hit }}" = true
+          python3 - <<'PY'
+          import os,json,hashlib,subprocess,re,posixpath
+          from pathlib import Path
+          from collections import defaultdict
+          from functools import lru_cache
+          uid=os.environ["UUID"]; target="lib_"+uid+".so"
+          base=Path(os.environ["RUNNER_TEMP"])/"si-start"
+          app=base/"app-tree/filesystems/MMX2/app/70/default/app.img"
+          appmeta=base/"app-tree/metadata/mmx2-app-70.json"
+          stage=base/"startup-tree/filesystems"
+          assert app.is_dir() and appmeta.is_file() and stage.is_dir()
+          entries=json.loads(appmeta.read_text())["entries"]
+          links={row["path"]:row["target"] for row in entries if row.get("type")=="symlink"}
+          def resolve(name):
+              seen=set()
+              for _ in range(40):
+                  if name in seen or name.startswith("/") or ".." in name.split("/"):return None
+                  seen.add(name);parts=name.split("/")
+                  for i in range(1,len(parts)+1):
+                      key="/".join(parts[:i])
+                      if key not in links:continue
+                      t=links[key]
+                      if t.startswith("/mnt/app/"):basepath=t[len("/mnt/app/"):]
+                      elif t.startswith("/"):return None
+                      else:basepath=posixpath.join(posixpath.dirname(key),t)
+                      name=posixpath.normpath(posixpath.join(basepath,*parts[i:]))
+                      break
+                  else:
+                      p=app/name
+                      return p if p.is_file() and not p.is_symlink() else None
+              return None
+          @lru_cache(None)
+          def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
+          @lru_cache(None)
+          def dyn(p):
+              r=subprocess.run(["readelf","-dW",str(p)],capture_output=True,text=True,timeout=20)
+              return re.findall(r"\(NEEDED\).*?\[([^\]]+)\]",r.stdout),re.findall(r"\(SONAME\).*?\[([^\]]+)\]",r.stdout)
+          index=defaultdict(set)
+          def elf(p):
+              try:
+                  with p.open("rb") as f:return f.read(4)==b"\x7fELF"
+              except OSError:return False
+          for root in (app,stage):
+              for p in root.rglob("*"):
+                  if ".so" not in p.name or p.is_symlink() or not p.is_file() or not elf(p):continue
+                  index[p.name].add(p)
+                  for n in dyn(p)[1]:index[n].add(p)
+          aliases=[]
+          for n,t in links.items():
+              name=Path(n).name
+              if ".so" not in name:continue
+              p=resolve(n)
+              if p is not None and elf(p):index[name].add(p)
+              if uid in n.lower() or uid in t.lower():
+                  aliases.append({"link":n,"target":t,"resolved":str(p.relative_to(app)) if p else None,"sha256":sha(p) if p and elf(p) else None})
+          import sys
+          sys.path.insert(0,"tools")
+          from mu1005_oem_inventory import metadata_aliases
+          metas=[(stage/"stage2",base/"startup-tree/metadata/stage2.json")]
+          metas += [(p.parent,p) for p in stage.rglob("_image_metadata.json")]
+          for tree,meta in metas:
+              if not tree.is_dir() or not meta.is_file():continue
+              for alias,p in metadata_aliases(tree,meta).items():
+                  if elf(p):index[alias.name].add(p)
+          def candidates(name):return {sha(p):p for p in index.get(name,set())}
+          matches=candidates(target)
+          result={"requested":target,"aliases":aliases,"matches":sorted(matches),"direct_needed":[],"dependencies":{},"missing":{},"ambiguous":{},"installable":False}
+          if len(matches)==1:
+              p=next(iter(matches.values()))
+              result["direct_needed"]=dyn(p)[0]
+              todo=[(n,[target,n]) for n in dyn(p)[0]];seen=set()
+              while todo:
+                  n,chain=todo.pop()
+                  if n in seen:continue
+                  seen.add(n);m=candidates(n)
+                  if not m:result["missing"][n]=chain;continue
+                  if len(m)!=1:result["ambiguous"][n]=sorted(m);continue
+                  q=next(iter(m.values()));result["dependencies"][n]=sha(q)
+                  todo.extend((x,chain+[x]) for x in dyn(q)[0])
+              result["status"]="EXACT_FACTORY_FOUND_REVIEW_CLOSURE" if not result["missing"] and not result["ambiguous"] else "EXACT_FACTORY_FOUND_DEPENDENCY_GAPS"
+          else:result["status"]="MISSING_EXACT_FACTORY" if not matches else "AMBIGUOUS_EXACT_FACTORY"
+          Path("evidence/factory-resolution.json").write_text(json.dumps(result,indent=2)+"\n")
+          print(json.dumps(result,indent=2))
+          print("R590_EXACT_FACTORY_DIAGNOSTIC_COMPLETE")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R590-factory-${{ matrix.uuid }}-NO-INSTALL
+          path: evidence/
+      - if: always()
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=${{ job.status == 'success' && 'success' || 'failure' }} -f context="r590/$UUID" -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
