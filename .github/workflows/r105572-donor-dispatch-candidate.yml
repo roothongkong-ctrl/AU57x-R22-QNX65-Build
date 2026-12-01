@@ -1,0 +1,152 @@
+name: R572 reuse LuKa exact dispatcher graft on MU1005 review candidate
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105572-donor-dispatch-candidate.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-oem-elf
+        id: oem
+        with:
+          require-cache: 'true'
+          github-token: ${{ github.token }}
+      - name: Reuse pinned donor dispatcher trampoline; build private candidate and verify target branch paths
+        env:
+          OEM: ${{ steps.oem.outputs.root }}
+        run: |
+          set -euo pipefail
+          git init donor
+          git -C donor remote add origin https://github.com/luka-dev/mib2q-carplay-rgi.git
+          git -C donor fetch --depth 1 origin 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          git -C donor checkout --detach FETCH_HEAD
+          test "$(git -C donor rev-parse HEAD)" = 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          python3 -m venv /tmp/r572
+          /tmp/r572/bin/pip install -q capstone==5.0.3 pyelftools==0.31 unicorn==2.1.2
+          mkdir -p evidence
+          /tmp/r572/bin/python - "$OEM" <<'PY'
+          import hashlib,importlib.util,io,json,struct,sys
+          from pathlib import Path
+          from elftools.elf.elffile import ELFFile
+          from capstone import Cs,CS_ARCH_ARM,CS_MODE_ARM
+          from unicorn import Uc,UC_ARCH_ARM,UC_MODE_ARM,UC_HOOK_CODE
+          from unicorn.arm_const import *
+          sys.path.insert(0,"lab/mu1005_first_link_matrix")
+          from probe import Binary,load,prel_branch
+          raw=load(Path(sys.argv[1]).resolve(),"smartphone_integrator")
+          b=Binary(raw);e=b.e
+          spec=importlib.util.spec_from_file_location("donor_graft","donor/wireless/si/build_candidate.py")
+          donor=importlib.util.module_from_spec(spec);spec.loader.exec_module(donor)
+          entry=0x129234; alloc=0x1299d8; enqueue=0x1417cc
+          def off(v,n):
+              return next(o+v-a for o,a,s in b.loads if a<=v and v+n<=a+s)
+          pro=raw[off(entry,12):off(entry,12)+12]
+          assert pro==donor.EXPECTED_PROLOGUES[0x128dbc],pro.hex()
+          assert prel_branch(b.word(0x12a2e4),0x12a2e4)==alloc
+          assert b.word(0x12a304)&0xff000000==0xea000000
+          def branch(w,va):
+              d=(w&0xffffff)<<2
+              if d&0x2000000:d-=0x4000000
+              return (va+8+d)&0xffffffff
+          assert branch(b.word(0x12a304),0x12a304)==enqueue
+          # No original branch may enter the middle of the displaced prologue.
+          for i in range(0,len(b.code)-3,4):
+              w=struct.unpack_from("<I",b.code,i)[0]
+              if w&0x0e000000==0x0a000000 and w>>28!=15:
+                  assert branch(w,b.va+i) not in (entry+4,entry+8)
+          phoff=int(e["e_phoff"]);ents=int(e["e_phentsize"]);num=int(e["e_phnum"])
+          assert ents==32
+          ph=[struct.unpack_from("<8I",raw,phoff+i*ents) for i in range(num)]
+          loads=[(i,p) for i,p in enumerate(ph) if p[0]==1]
+          rw=[(i,p) for i,p in loads if p[6]&2]
+          assert len(rw)==1
+          rid,r=rw[0]; end=r[2]+r[5]
+          assert end==max(p[2]+p[5] for _,p in loads)
+          page=4096
+          align=lambda x:(x+page-1)&~(page-1)
+          root=align(end)
+          cave=align(root+4)
+          hook=cave+64
+          donor.ROOT_VA=root
+          code=donor.build_hook_job(donor.SLOT_JOB,entry,hook,pro)
+          assert len(code)<page-64
+          # Target ARM execution: exact original prologue and donor trampoline.
+          # Only fixture callback and continuation are simulated. Test stock
+          # pass-through, null slot and consumed result without installing.
+          job=0x600000; stack=0x700000; table=0x610000; handler=0x620000; ret=0x630000
+          regs=[UC_ARM_REG_R0,UC_ARM_REG_R1,UC_ARM_REG_R2,UC_ARM_REG_R3,UC_ARM_REG_R4,UC_ARM_REG_R5,UC_ARM_REG_R12,UC_ARM_REG_LR,UC_ARM_REG_SP]
+          initial=[job,0x1122,0x3344,0x5566,0x7788,0x99aa,0xbbcc,ret,stack+0x800]
+          def trial(mode):
+              u=Uc(UC_ARCH_ARM,UC_MODE_ARM)
+              for a in sorted({entry&~4095,root&~4095,cave,job,stack,table,handler,ret}):u.mem_map(a,4096)
+              u.mem_write(entry,donor.words(donor.enc_b(entry,hook))+pro[4:])
+              u.mem_write(hook,code)
+              u.mem_write(job+8,donor.words(1))
+              if mode!="root_zero":u.mem_write(root,donor.words(table))
+              if mode in ("pass","consume"):u.mem_write(table+donor.SLOT_JOB,donor.words(handler))
+              for reg,v in zip(regs,initial):u.reg_write(reg,v)
+              reached=[]
+              def tick(uc,addr,size,user):
+                  if addr==handler:
+                      assert uc.reg_read(UC_ARM_REG_R0)==job
+                      for reg in [UC_ARM_REG_R1,UC_ARM_REG_R2,UC_ARM_REG_R3,UC_ARM_REG_R12]:uc.reg_write(reg,0xdead)
+                      uc.reg_write(UC_ARM_REG_R0,int(mode=="consume"))
+                      uc.reg_write(UC_ARM_REG_PC,uc.reg_read(UC_ARM_REG_LR))
+                  elif addr in (entry+12,ret):
+                      reached.append(addr);uc.emu_stop()
+              u.hook_add(UC_HOOK_CODE,tick)
+              u.emu_start(entry,ret+4,count=100)
+              assert reached==[ret if mode=="consume" else entry+12],(mode,reached)
+              out=[u.reg_read(reg) for reg in regs]
+              expected=initial.copy()
+              if mode=="consume":expected[0]=0
+              else:
+                  expected[0]=1;expected[4]=job;expected[8]-=8
+              assert out==expected,(mode,out,expected)
+          for mode in ("root_zero","slot_zero","pass","consume"):trial(mode)
+          print("R572_DONOR_DISPATCH_TARGET_ARM_PASS 4/4")
+          # Candidate is private runner scratch, never uploaded or deployed.
+          # Reuse donor's in-place PHDR approach only on matching header
+          # topology; otherwise report loader-layout blocker.
+          report={"input_sha256":hashlib.sha256(raw).hexdigest(),"donor_commit":"20c94f51c0f0ae88b154c12e4f604643ba23022c","entry":hex(entry),"prologue":pro.hex(),"allocator":hex(alloc),"enqueue":hex(enqueue),"root":hex(root),"cave":hex(cave),"phdrs":[list(x) for x in ph],"arm_fixture":"4/4","candidate_built":False,"actual_dispatch_registered":False,"installable":False}
+          # Only an unused PT_NULL header is accepted for this review
+          # candidate: preserve ARM unwind and all other original segments.
+          unused=[i for i,p in enumerate(ph) if p[0]==0]
+          if unused and unused[0]<next(i for i,p in enumerate(ph) if p[0]==2):
+              idx=unused[0];fileoff=align(len(raw))
+              out=bytearray(raw)
+              out[off(entry,4):off(entry,4)+4]=donor.words(donor.enc_b(entry,hook))
+              struct.pack_into("<8I",out,phoff+idx*32,1,fileoff,cave,cave,page,page,5,page)
+              struct.pack_into("<I",out,phoff+rid*32+20,root+4-r[2])
+              out+=bytes(fileoff-len(out));pagebytes=bytearray(page);pagebytes[64:64+len(code)]=code;out+=pagebytes
+              candidate=ELFFile(io.BytesIO(out))
+              newloads=[s for s in candidate.iter_segments() if s["p_type"]=="PT_LOAD"]
+              assert any(int(s["p_vaddr"])==cave and int(s["p_flags"])==5 for s in newloads)
+              allowed=set(range(off(entry,4),off(entry,4)+4))|set(range(phoff+idx*32,phoff+idx*32+32))|set(range(phoff+rid*32+20,phoff+rid*32+24))
+              assert all(a==z or i in allowed for i,(a,z) in enumerate(zip(raw,out)))
+              report.update(candidate_built=True,candidate_sha256=hashlib.sha256(out).hexdigest(),candidate_bytes=len(out),layout="preserved original unwind and segment addresses")
+              Path("/tmp/r572-private-candidate.elf").write_bytes(out)
+          else:
+              report["layout_blocker"]="No suitable PT_NULL before DYNAMIC; do not overwrite original unwind header automatically."
+          # Only metadata and source-independent test results leave runner.
+          Path("evidence/dispatch-review.json").write_text(json.dumps(report,indent=2)+"\n")
+          print("R572_RESULT",json.dumps(report))
+          md=Cs(CS_ARCH_ARM,CS_MODE_ARM)
+          print("R572_ENQUEUE_BODY",json.dumps([{"va":hex(i.address),"op":i.mnemonic,"args":i.op_str} for i in md.disasm(b.code[enqueue-b.va:enqueue-b.va+0x220],enqueue)]))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R572-dispatch-review-NO-INSTALL
+          path: evidence/
+      - if: always()
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=${{ job.status == 'success' && 'success' || 'failure' }} -f context=r572/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
