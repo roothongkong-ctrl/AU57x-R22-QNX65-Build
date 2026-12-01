@@ -64,7 +64,7 @@ jobs:
           curl -fL --retry 3 'https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.1.4_build/ghidra_12.1.4_PUBLIC_20260921.zip' -o "$RUNNER_TEMP/ghidra.zip"
           echo "ddac49f903da9d5bac833e5cc79395098b9c33cfd3279be5f31bd00387d2d4db  $RUNNER_TEMP/ghidra.zip" | sha256sum -c -
           unzip -q "$RUNNER_TEMP/ghidra.zip" -d "$RUNNER_TEMP/ghidra"
-      - name: Trace confirmed percent setter and its owning service (20 workers max)
+      - name: Resolve service vtable and unclassified SetProgress handler (16 workers max)
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/ghidra-project" "$RUNNER_TEMP/ghidra-scripts"
@@ -98,6 +98,38 @@ jobs:
                     try{out.append("NEARBY_WORD ").append(loc).append(" ").append(Integer.toUnsignedString(mem.getInt(loc),16)).append("\n");}catch(Exception e){}
                   }
                 }
+              }
+              // Resolve the previously unclassified SetProgress handler using its
+              // actual instruction neighborhood and service vtable entries.
+              for(String k:new String[]{"001ce880","001ce848","001cce0c"}){
+                Address table=toAddr(k);
+                out.append("VTABLE ").append(table).append("\n");
+                for(int i=0;i<36;i++){
+                  Address slot=table.add(i*4);
+                  try{
+                    long v=Integer.toUnsignedLong(mem.getInt(slot));
+                    Address a=toAddr(v&~1L);
+                    Function fn=fm.getFunctionAt(a);
+                    out.append("VTABLE_ENTRY ").append(slot).append(" ").append(a).append(" ").append(fn==null?"UNCLASSIFIED":fn.getName(true)).append("\n");
+                    if(fn==null && v!=0 && mem.contains(a) && mem.getBlock(a).isExecute() && a.getOffset()>=0x164600 && a.getOffset()<0x16479cL){
+                      disassemble(a);
+                      fn=createFunction(a,null);
+                    }
+                    if(fn!=null && a.getOffset()>=0x163000 && a.getOffset()<0x166000){
+                      targets.put(fn.getEntryPoint(),fn);
+                    }
+                  }catch(Exception e){out.append("TABLE_READ_ERROR ").append(slot).append(" ").append(e.toString()).append("\n");}
+                }
+              }
+              for(long v=0x164700;v<=0x164860;v+=4){
+                Address a=toAddr(v);
+                Instruction ins=currentProgram.getListing().getInstructionAt(a);
+                if(ins==null) {
+                  try{disassemble(a);ins=currentProgram.getListing().getInstructionAt(a);}catch(Exception e){}
+                }
+                out.append("HANDLER_INSTRUCTION ").append(a).append(" ").append(ins==null?"UNDEFINED":ins.toString()).append("\n");
+                Function fn=fm.getFunctionContaining(a);
+                if(fn!=null)targets.put(fn.getEntryPoint(),fn);
               }
               // Identify table slots referencing the actual 0..100 setter.
               // A candidate is not treated as a proven object or a callable ABI.
@@ -168,14 +200,107 @@ jobs:
           readelf -Ws "$bin" | c++filt > evidence/swdlclient-symbols.txt
           readelf -rW "$bin" > evidence/swdlclient-relocations.txt
           sha256sum "$bin" > evidence/swdlclient.sha256
-          "$tool" "$RUNNER_TEMP/ghidra-project" swdl -import "$bin" -scriptPath "$RUNNER_TEMP/ghidra-scripts" -postScript ProgressCallTrace.java "$PWD/evidence/progress-call-trace.txt" -analysisTimeoutPerFile 240 -max-cpu 20 -deleteProject 2>&1 | tee evidence/ghidra.log
+          "$tool" "$RUNNER_TEMP/ghidra-project" swdl -import "$bin" -scriptPath "$RUNNER_TEMP/ghidra-scripts" -postScript ProgressCallTrace.java "$PWD/evidence/progress-call-trace.txt" -analysisTimeoutPerFile 240 -max-cpu 16 -deleteProject 2>&1 | tee evidence/ghidra.log
           test -s evidence/progress-call-trace.txt
-          grep -E '^(ADDRESS|SETTER_POINTER|TABLE_XREF|SERVICE_SYMBOL|SUMMARY)' evidence/progress-call-trace.txt | head -100 || true
+          grep -E '^(VTABLE_ENTRY|HANDLER_INSTRUCTION|ADDRESS|SETTER_POINTER|SUMMARY)' evidence/progress-call-trace.txt | head -100 || true
           printf '%s\n' 'Only static references confirmed; native IPC acceptance and real HMI progress not verified.' > evidence/scope.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: mu1005-swdl-percent-call-trace-evidence
+          name: mu1005-swdl-service-entry-evidence
           path: evidence/
           retention-days: 14
           if-no-files-found: error
+
+  qnx-progress-fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build independent progress contract fixture (no OEM connection)
+        run: |
+          set -euo pipefail
+          mkdir -p progress-fixture
+          cat > progress-fixture/progress.c <<'C'
+          #include <stdint.h>
+          #include <stdio.h>
+          #include <stdlib.h>
+          struct progress { uint64_t done, total; int shown, failed, verified; };
+          static int update(struct progress *p, uint64_t done, int verified, int failed) {
+            if (p->failed || failed) { p->failed=1; return -1; }
+            if (p->total==0 || p->total>UINT64_MAX/100 || done>p->total || done<p->done) return -1;
+            if (verified && done!=p->total) return -1;
+            p->done=done;
+            p->verified=verified;
+            int next=(int)(done*100/p->total);
+            if (!verified && next==100) next=99;
+            if (next<p->shown) return -1;
+            p->shown=next;
+            return next;
+          }
+          int main(void) {
+            unsigned passed=0;
+            for (unsigned i=1;i<=20;i++){
+              uint64_t total=(uint64_t)i*1000+17;
+              struct progress p={0,total,0,0,0};
+              if(update(&p,0,0,0)!=0)return 1;
+              for(unsigned j=1;j<=100;j++){
+                uint64_t n=total*j/100;
+                int prior=p.shown;
+                int expected=j==100?99:(int)(n*100/total);
+                int x=update(&p,n,0,0);
+                if(x!=expected||x<prior||x>99)return 2;
+              }
+              if(update(&p,total,1,0)!=100)return 3;
+              struct progress f={0,total,0,0,0};
+              if(update(&f,total/2,0,0)<0)return 4;
+              if(update(&f,total,0,1)!=-1||update(&f,total,1,0)!=-1||f.shown==100)return 5;
+              struct progress bad={0,total,0,0,0};
+              if(update(&bad,total+1,0,0)!=-1||update(&bad,total/2,1,0)!=-1)return 6;
+              passed++;
+              printf("CASE_%02u_PASS\n",i);
+            }
+            printf("PROGRESS_FIXTURE_PASS cases=%u NO_OEM_IPC\n",passed);
+            return passed==20?0:1;
+          }
+          C
+          cc -std=c99 -Wall -Wextra -Werror -O2 progress-fixture/progress.c -o progress-fixture/host-probe
+          progress-fixture/host-probe | tee progress-fixture/host.log
+          grep -F 'PROGRESS_FIXTURE_PASS cases=20 NO_OEM_IPC' progress-fixture/host.log
+      - name: Reuse pinned QNX 6.5 runtime and compiler recipe
+        run: |
+          set -euo pipefail
+          git init toolchain
+          git -C toolchain remote add origin https://github.com/luka-dev/qnx65-armv7-toolchain.git
+          git -C toolchain fetch --depth 1 origin baa45224f18ae6b13c2e9c77c6663bb8181eb6a1
+          git -C toolchain checkout --detach FETCH_HEAD
+          test "$(git -C toolchain rev-parse HEAD)" = baa45224f18ae6b13c2e9c77c6663bb8181eb6a1
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-arm
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/au57x-gnu
+          key: mu1005-gnu-gcc850-d308841a-binutils238-e316477a-v1
+      - uses: docker/setup-buildx-action@v3
+        with:
+          buildkitd-config-inline: |
+            [worker.oci]
+              max-parallelism = 4
+      - name: Compile fixture in existing QNX toolchain
+        run: |
+          set -euo pipefail
+          bash tools/ci/mu1005_gnu_mirrors.sh "$HOME/.cache/au57x-gnu" toolchain | tee progress-fixture/gnu.log
+          docker buildx build --load --platform linux/amd64 --target base-env --build-arg BASE=base-8.5 --cache-from type=gha,scope=mu1005-qnx65-baa45224-gcc85-v1 -t qnx65-armv7-toolchain:8.5 toolchain 2>&1 | tee progress-fixture/compiler.log
+          docker run --rm --platform linux/amd64 -v "$PWD":/src -w /src qnx65-armv7-toolchain:8.5 arm-unknown-nto-qnx6.5.0eabi-gcc -std=c99 -Wall -Wextra -Werror -O2 progress-fixture/progress.c -o progress-fixture/qnx-progress-probe
+      - name: Execute model in existing QNX 6.5 guest (not factory HMI)
+        run: |
+          set -euo pipefail
+          QEMU_KEEP_LOG="$PWD/progress-fixture/serial.log" QEMU_TIMEOUT=65 QEMU_RUN_SECS=20 sh toolchain/tests/qemu-run.sh "$PWD/progress-fixture/qnx-progress-probe" 8.5 2>&1 | tee progress-fixture/runtime.log
+          grep -F 'PROGRESS_FIXTURE_PASS cases=20 NO_OEM_IPC' progress-fixture/runtime.log
+          grep -E 'Process [0-9]+ \(qnx-progress-probe\) exited status=0' progress-fixture/serial.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mu1005-qnx-progress-fixture-NO-OEM
+          path: progress-fixture/
+          retention-days: 14
