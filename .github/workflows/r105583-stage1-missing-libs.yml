@@ -1,0 +1,106 @@
+name: R583 locate four unresolved OEM libraries in retained Stage1 (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105583-stage1-missing-libs.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+jobs:
+  locate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract exact stage1 from original archive (read only, no app extraction)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/factory" evidence
+          work="$RUNNER_TEMP/factory"
+          archive="$work/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z"
+          ok=0
+          for pair in '46358199533 Audi-K1006-2-original' '45923122041 mu1005-nas-firmware-archive'; do
+            read -r run name <<< "$pair"
+            rm -f "$archive"
+            if timeout 240 gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "$name" --dir "$work" &&
+              echo "6946216d1f87f073aefc873a4252b9b952d261e3b9fd2fedf403d26ea2f2db94  $archive" | sha256sum -c -; then ok=1; break; fi
+          done
+          test "$ok" = 1
+          git init -q "$work/extractor"
+          git -C "$work/extractor" remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C "$work/extractor" fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C "$work/extractor" checkout --detach FETCH_HEAD
+          python3 - "$archive" "$work" <<'PY'
+          import sys,subprocess
+          from pathlib import Path,PurePosixPath
+          archive,work=map(Path,sys.argv[1:])
+          sys.path.insert(0,str(work/"extractor/tools"))
+          from android_image import decompress_module
+          from imagefs import materialize_imagefs
+          listing=subprocess.check_output(["7z","l","-slt",str(archive)],text=True)
+          members=[]
+          for line in listing.splitlines():
+              if not line.startswith("Path = "):continue
+              member=line[7:]
+              p=PurePosixPath(member.replace("\\","/"))
+              if not p.is_absolute() and ".." not in p.parts and p.parts[-5:]==("MMX2","mifs-stage1","70","default","mifs-stage1.img"):members.append(member)
+          assert len(members)==1,members
+          with (work/"stage1.img").open("xb") as f:
+              subprocess.run(["7z","x","-so","-spd",str(archive),"--",members[0]],stdout=f,check=True,timeout=600)
+          decompress_module(work/"stage1.img",work/"kernel.bin",work/"stage1.imagefs")
+          result=materialize_imagefs(work/"stage1.imagefs",work/"tree",work/"imagefs.json")
+          print("R532_STAGE1_MATERIALIZED",result["file_count"])
+          PY
+      - name: Locate exact original libraries and aliases; no QNX tests
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP/factory" "$RUNNER_TEMP/mu1005-stage1-extra-r583" <<'PY'
+          import hashlib,json,re,shutil,subprocess,sys
+          from pathlib import Path
+          sys.path.insert(0,"tools")
+          from mu1005_oem_inventory import metadata_aliases
+          work,cache=map(Path,sys.argv[1:]);tree=work/"tree";cache.mkdir()
+          requested={"libnvdc.so","libnvos.so","libnvrm.so","libnvrm_graphics.so","slogger","sloginfo","sleep"}
+          hits={n:[] for n in requested}
+          def inspect(name,p):
+              if name not in requested:return
+              with p.open("rb") as f:
+                  head=f.read(20)
+              if len(head)!=20 or head[:6]!=b"\x7fELF\x01\x01" or head[18:20]!=b"\x28\x00":return
+              digest=hashlib.sha256(p.read_bytes()).hexdigest()
+              hits[name].append((digest,p))
+          for p in tree.rglob("*"):
+              if not p.is_file() or p.is_symlink():continue
+              inspect(p.name,p)
+              if ".so" in p.name:
+                  d=subprocess.run(["readelf","-dW",str(p)],capture_output=True,text=True,timeout=20)
+                  for n in re.findall(r"\(SONAME\).*?\[([^\]]+)\]",d.stdout):inspect(n,p)
+          for alias,p in metadata_aliases(tree,work/"imagefs.json").items():inspect(alias.name,p)
+          result={}
+          for n,ps in sorted(hits.items()):
+              unique={h:p for h,p in ps}
+              row={"matches":[{"sha256":h,"source":str(p.relative_to(tree))} for h,p in sorted(unique.items())],"cached":False}
+              if len(unique)==1:
+                  h,p=next(iter(unique.items()));shutil.copyfile(p,cache/n);row["cached"]=True
+              result[n]=row
+          report={"source":"pinned original Stage1 variant70","results":result,"installable":False}
+          (cache/"manifest.json").write_text(json.dumps(report,indent=2)+"\n")
+          Path("evidence/r583-stage1-missing.json").write_text(json.dumps(report,indent=2)+"\n")
+          print("R583_EXACT_SOURCE_SEARCH",json.dumps(report))
+          PY
+      - uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/mu1005-stage1-extra-r583
+          key: mu1005-stage1-extra-6946216d1f87f073-r583-v1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R583-stage1-original-library-inventory
+          path: evidence/
+      - if: always()
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=${{ job.status == 'success' && 'success' || 'failure' }} -f context=r583/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
