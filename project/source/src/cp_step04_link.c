@@ -24,7 +24,11 @@ void cp_lk_revoke(struct cp_step04_link *l){
  if(!l)return;
  l->phase=CP_LK_DEAD;l->outbound_pending=0;l->count=l->head=l->tail=0;
  l->rx_used=0;l->outbound_len=0;l->outbound_token=0;
+ /* Clear the queued and received frames too: Wi-Fi credentials and MFi
+  * responses must not remain in a retired session's ring buffers. */
  memset(l->outbound_data,0,sizeof l->outbound_data);
+ memset(l->rx,0,sizeof l->rx);
+ memset(l->output,0,sizeof l->output);
 }
 static int live(struct cp_step04_link *l){
  if(!l||l->phase==CP_LK_DEAD||l->phase==CP_LK_IDLE)return 0;
@@ -91,6 +95,7 @@ static int process(struct cp_step04_link *l,const uint8_t*h,const uint8_t*pl,
   if(l->phase==CP_LK_NORMAL&&l->outbound_pending&&ack==l->outbound_seq){
    uint32_t token=l->outbound_token;
    l->outbound_pending=0;l->outbound_token=0;l->outbound_len=0;
+   memset(l->outbound_data,0,sizeof l->outbound_data);
    if(l->owner.acked(l->owner.opaque,token)!=0){cp_lk_revoke(l);return CP_LK_OWNER;}
   }
  }
@@ -208,6 +213,7 @@ int cp_lk_consume(struct cp_step04_link *l,const uint8_t *data,size_t n){
  if(!live(l))return CP_LK_OWNER;
  const struct cp_lk_wire *w=&l->output[l->head];
  if(!n||w->size!=n||memcmp(w->data,data,n)!=0)return CP_LK_BAD;
+ memset(&l->output[l->head],0,sizeof l->output[l->head]);
  l->head=(l->head+1u)%CP_LK_OUTPUT_SLOTS;--l->count;
  return CP_LK_OK;
 }

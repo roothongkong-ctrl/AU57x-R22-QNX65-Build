@@ -1,0 +1,57 @@
+name: R608 parallel link retirement, MFi boundary and SD staging guards (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105608-boundaries.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  statuses: write
+jobs:
+  boundary:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        case: [link-retire, link-consume, mfi-zero-buffer, ancestor-escape, legitimate]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test newly changed boundary only
+        env:
+          CASE: ${{ matrix.case }}
+        run: |
+          set -euxo pipefail
+          case "$CASE" in
+            ancestor-escape|legitimate) bash tests/test_r608_sd.sh "$CASE" ;;
+            *)
+              s=project/source/src
+              b=project/source/legacy_mu1005/bluetooth
+              gcc -std=c99 -Wall -Wextra -Werror -fsanitize=undefined -I"$s" -I"$b" "$s/cp_step04_link.c" "$s/cp_step04_stock_mfi.c" "$b/mu1005_rf_ingress.c" tests/test_r608_boundary.c -ldl -o /tmp/r608
+              /tmp/r608 "$CASE" ;;
+          esac
+      - if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=${{ job.status == 'success' && 'success' || 'failure' }} -f context=r608/${{ matrix.case }} -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+  arm-link:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - name: Verify changed link and original MFi adapter build for ARM QNX
+        run: |
+          set -euxo pipefail
+          docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 bash -ec '
+            C=arm-unknown-nto-qnx6.5.0eabi-gcc
+            s=project/source/src
+            b=project/source/legacy_mu1005/bluetooth
+            "$C" -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -fPIC -shared -Wl,--no-undefined -I"$s" -I"$b" "$s/cp_step04_link.c" "$s/cp_step04_stock_mfi.c" "$b/mu1005_rf_ingress.c" -lc -o /tmp/r608.so
+            arm-unknown-nto-qnx6.5.0eabi-readelf -h /tmp/r608.so | grep -E "Machine:.*ARM"
+          '
+      - if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=${{ job.status == 'success' && 'success' || 'failure' }} -f context=r608/arm-link -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"

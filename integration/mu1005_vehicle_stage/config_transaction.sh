@@ -33,6 +33,15 @@ hash(){
 [ ! -e "$dest" ] && [ ! -L "$dest" ] || fail "stage already exists"
 parent=$(dirname "$dest")
 [ -d "$parent" ] && [ ! -L "$parent" ] || fail "stage parent unavailable"
+# Reject ancestor symlink escapes before creating private staging files.
+resolved_parent=$(CDPATH= cd "$parent" && pwd -P) || fail "cannot resolve stage parent"
+case "$mode" in
+ vehicle)
+   case "$resolved_parent/" in /fs/sda0/*|/fs/sdb0/*) ;; *) fail "resolved stage outside SD";; esac;;
+ host-fixture)
+   resolved_root=$(CDPATH= cd "$root" && pwd -P) || fail "cannot resolve fixture root"
+   case "$resolved_parent/" in "$resolved_root/"*) ;; *) fail "resolved stage outside fixture";; esac;;
+esac
 work="$parent/.mu1005-config-$$"
 mkdir "$work" || fail "cannot create private stage"
 cleanup(){ for f in original.json candidate.json reverse.json SHA256.tsv COMPLETE; do rm -f "$work/$f"; done; rmdir "$work" 2>/dev/null || :; }
