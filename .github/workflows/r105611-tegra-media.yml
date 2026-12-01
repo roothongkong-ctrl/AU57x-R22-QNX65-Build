@@ -1,0 +1,97 @@
+name: R611 actual MU1005 emulator media and native engine build (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105611-tegra-media.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  target-media:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Recover original target archive and unchanged upstream boot assets
+        run: |
+          set -euo pipefail
+          mkdir -p evidence firmware bootstrap prior
+          gh run download 46586868112 --repo "$GITHUB_REPOSITORY" --name R610-target-radio-NO-INSTALL --dir prior
+          python3 -c 'import json,pathlib; assert json.loads(next(pathlib.Path("prior").rglob("target-radio.json")).read_text())["explicit_8787_marker"]'
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          archive="$PWD/firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z"
+          echo "6946216d1f87f073aefc873a4252b9b952d261e3b9fd2fedf403d26ea2f2db94  $archive" | sha256sum -c -
+          gh release download mhi2-bootstrap-v1 -R iscle/qemu-mhi2 --pattern mhi2-bootstrap-v1.tar.zst --dir bootstrap
+          echo '4c4e8eaa5a693dcfe9ece461bca302549f6f66fc1de191ccc36af11a67e4186e  bootstrap/mhi2-bootstrap-v1.tar.zst' | sha256sum -c -
+          tar --zstd -xf bootstrap/mhi2-bootstrap-v1.tar.zst -C bootstrap
+          git init emulator
+          git -C emulator remote add origin https://github.com/iscle/qemu-mhi2.git
+          git -C emulator fetch --depth 1 origin 78b8cb2d34d7c08f34fc33c0cab1ab960edfc000
+          git -C emulator checkout --detach FETCH_HEAD
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq p7zip-full python3-cryptography
+          7z x -y "$archive" "-o$RUNNER_TEMP/mu1005-extracted" 'metainfo2.txt' 'MMX2/qb-primary/50/default/qb_primary.img' 'MMX2/qb-recovery/50/default/qb_recovery.img' 'MMX2/mifs-stage1/70/default/mifs-stage1.img' 'MMX2/eifs/50/default/eifs.img' 'MMX2/mifs-stage2/70/default/mifs-stage2.img' 'MMX2/efs-sys/70/default/efs-system.img' 'MMX2/efs-pers/70/default/efs-persist.img' 'MMX2/app/70/default/app.img'
+      - name: Assemble actual target media using unchanged upstream preparer
+        run: |
+          set -euo pipefail
+          # Exact target archive, never rename a foreign train to pass profile checks.
+          python3 - <<'PY'
+          import sys,os,pathlib,json
+          sys.path.insert(0,"emulator/tools/mhi2")
+          from firmware_profile import common_metadata
+          p=pathlib.Path(os.environ["RUNNER_TEMP"])/"mu1005-extracted/metainfo2.txt"
+          md=common_metadata(p)
+          assert md.get("release","").upper()=="MHI2_CN_AU57X_K1006_2",md.get("release")
+          pathlib.Path("evidence/target.json").write_text(json.dumps({"release":md.get("release"),"mu":md.get("MUVersion"),"scope":"disposable VM only"},indent=2))
+          PY
+          base=bootstrap/bootstrap-v1
+          test -f "$base/bootstrap.json"
+          /usr/bin/python3 emulator/tools/mhi2/prepare.py --extracted "$RUNNER_TEMP/mu1005-extracted" --base-nor "$base/nor.bin" --base-iram "$base/iram.bin" --base-emmc "$base/emmc-template.raw" --output "$RUNNER_TEMP/mu1005-media" 2>&1 | tee evidence/prepare.log
+          cp "$RUNNER_TEMP/mu1005-media/manifest.json" evidence/media-manifest.json
+          echo R611_TARGET_MEDIA_ASSEMBLED_NOT_BOOTED
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R611-MU1005-media-report-NO-INSTALL
+          path: evidence/
+  engine-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build existing emulator for our Linux runner, no upstream regression reruns
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          git init emulator
+          git -C emulator remote add origin https://github.com/iscle/qemu-mhi2.git
+          git -C emulator fetch --depth 1 origin 78b8cb2d34d7c08f34fc33c0cab1ab960edfc000
+          git -C emulator checkout --detach FETCH_HEAD
+          sudo apt-get update -qq
+          sudo apt-get install -y ninja-build pkg-config libglib2.0-dev libpixman-1-dev libusb-1.0-0-dev libslirp-dev python3-venv
+          cd emulator
+          python3 - <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0,'tools/mhi2')
+          from build_audi import build_dependencies
+          build_dependencies(Path('../dependencies'))
+          PY
+          mkdir build
+          cd build
+          ../configure --target-list=arm-softmmu --disable-docs --disable-sdl --disable-gtk --disable-fuse --disable-rust --disable-werror --enable-libusb --enable-slirp
+          ninja -j 4 qemu-system-arm
+          ./qemu-system-arm -machine help | tee ../../evidence/machines.txt
+          grep -F mhi2 ../../evidence/machines.txt
+          sha256sum qemu-system-arm > ../../evidence/engine-sha256.txt
+          echo R611_ENGINE_BUILT_NO_TARGET_BOOT
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R611-emulator-engine-NO-INSTALL
+          path: |
+            evidence/
+            emulator/build/qemu-system-arm
