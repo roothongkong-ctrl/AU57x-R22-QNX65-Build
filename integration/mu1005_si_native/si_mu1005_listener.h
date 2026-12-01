@@ -9,4 +9,11 @@
 #define MU_SI_LISTENER_ARRAY 0x1c4be8u
 #define MU_SI_LISTENER_GETTER 0x129ea0u
 int mu_si_listener_snapshot(const struct mu_si_reader *,uint32_t,uint32_t *);
+/* R564: exact original activation call 0x183ce4 loads s_pInstance
+ * via GOT slot 0x1c3f3c, whose symbol is at 0x1c68a0.
+ * R563: controller constructor registers its +0xd8 listener. */
+#define MU_SI_CONTROLLER_PTR 0x1c68a0u
+#define MU_SI_CONTROLLER_LISTENER_OFF 0xd8u
+/* Cross-check original singleton and listener; no lifetime or readiness claim. */
+int mu_si_controller_snapshot(const struct mu_si_reader *,uint32_t *);
 #endif
