@@ -1,0 +1,65 @@
+name: R566 link controller discovery into original SI route (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105566-discovered-stock-route.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  statuses: write
+jobs:
+  qnx-stock-route:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mu1005-qnx-image
+        with:
+          require-cache: 'true'
+      - run: |
+          set -eux
+          git init donor
+          git -C donor remote add origin https://github.com/luka-dev/mib2q-carplay-rgi.git
+          git -C donor fetch --depth 1 origin 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          git -C donor checkout --detach FETCH_HEAD
+          test "$(git -C donor rev-parse HEAD)" = 20c94f51c0f0ae88b154c12e4f604643ba23022c
+          python3 lab/mu1005_siw2_activate/adapt_controller.py donor/wireless/si
+          mkdir output
+          docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src qnx65-armv7-toolchain:8.5 bash -ec '
+            d=donor/wireless/si
+            m=integration/mu1005_si_native
+            r=lab/mu1005_siw2_native_records
+            o=lab/mu1005_siw2_objects
+            b=lab/mu1005_siw2_stock_bind
+            a=lab/mu1005_siw2_activate
+            s=lab/mu1005_siw2_socket
+            w=lab/mu1005_siw2_bridge
+            l=lab/mu1005_auto_routes
+            q=lab/mu1005_multiroute
+            p=lab/mu1005_siw2_publish
+            c=lab/mu1005_siw2_cancel
+            t=lab/mu1005_siw2_stock_route
+            arm-unknown-nto-qnx6.5.0eabi-gcc -std=gnu99 -D_QNX_SOURCE -Wall -Wextra -Werror -O2 -fPIC -shared -Wl,--no-undefined -Wl,--hash-style=sysv -I"$d" -I"$m" -I"$r" -I"$o" -I"$b" -I"$a" -I"$s" -I"$w" -I"$l" -I"$q" -I"$p" -I"$c" -I"$t" "$d"/{si_wire,si_controller}.c "$m"/si_mu1005_{activation,snapshot,layout,registration,listener,discovered_route}.c "$r"/native_records.c "$o"/objects.c "$b"/stock_bind.c "$a"/activation.c "$s"/siw2_socket.c "$w"/siw2_bridge.c "$l"/auto_routes.c "$q"/route_select.c "$p"/publish.c "$c"/cancel.c "$t"/stock_route.c -lsocket -lc -o output/libmu1005_stock_route_review.so
+            arm-unknown-nto-qnx6.5.0eabi-readelf -h -sW output/libmu1005_stock_route_review.so > output/elf.txt
+            grep -E "Machine:.*ARM" output/elf.txt
+            for sym in mu_discovered_stock_init mu_discovered_stock_provider mu_si_controller_snapshot mu_stock_route_provider mu_si_cancel_route_stop mu_si_notice_record mu_auto_tick mu_siw2_socket_tick mu_siw2_activation_begin mu_siw2_native_upsert; do grep -F "$sym" output/elf.txt; done
+          '
+          cp lab/mu1005_siw2_stock_route/STATUS_CN.md output/
+          cp donor/LICENSE output/
+          tar -czf output/combined-source.tar.gz donor/wireless/si integration/mu1005_si_native/si_mu1005_*.{c,h} lab/mu1005_siw2_{native_records,objects,stock_bind,activate,socket,bridge} lab/mu1005_auto_routes lab/mu1005_multiroute lab/mu1005_siw2_{publish,cancel,stock_route}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R566-discovered-stock-route-ARM-NO-INSTALL
+          path: output/
+
+  finish:
+    if: always()
+    needs: [qnx-stock-route]
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          state=failure
+          if test "${{ needs.qnx-stock-route.result }}" = success; then state=success; fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state="$state" -f context=r566/run -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
