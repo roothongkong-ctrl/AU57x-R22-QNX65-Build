@@ -50,6 +50,12 @@ jobs:
           python3 -m venv /tmp/swdl-venv
           /tmp/swdl-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
           7z l -slt "$ARCHIVE" | grep '^Path = ' > evidence/archive-paths.txt
+      - name: Read previous RCC extraction failure before retrying
+        run: |
+          set -euo pipefail
+          mkdir -p previous-evidence
+          gh run download 46550749774 --repo "$GITHUB_REPOSITORY" --name mu1005-rcc-swdl-detail-evidence --dir previous-evidence
+          cat previous-evidence/rcc-extract.log
       - name: Extract only RCC update controller images using pinned tools
         run: |
           set -euo pipefail
@@ -60,7 +66,7 @@ jobs:
           git -C dumpifs remote add origin https://github.com/lclevy/dumpifs.git
           git -C dumpifs fetch --depth 1 origin bb77c71bae3ebb54b8b7469ac810c890530f3213
           git -C dumpifs checkout --detach FETCH_HEAD
-          /tmp/swdl-venv/bin/python extractor/tools/extract_firmware.py --source "$ARCHIVE" --output "$RUNNER_TEMP/rcc-tree" --component rcc --variant 70 --qnxmount-root "$PWD/qnxmount" --dumpifs-dir "$PWD/dumpifs" > evidence/rcc-extract.log 2>&1
+          /tmp/swdl-venv/bin/python extractor/tools/extract_firmware.py --source "$ARCHIVE" --output "$RUNNER_TEMP/rcc-tree" --component rcc --variant 70 --qnxmount-root "$PWD/qnxmount" --dumpifs-dir "$PWD/dumpifs" 2>&1 | tee evidence/rcc-extract.log
       - name: Locate FinalScript owner and progress transport in RCC (20 workers maximum)
         if: always()
         run: |
