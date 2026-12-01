@@ -1,0 +1,99 @@
+name: R602 parallel released profile compatibility and shared runtime evidence (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105602-dual-profile.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+jobs:
+  profile:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        lane: [omonob-v32, mu1367]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      LANE: ${{ matrix.lane }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reuse existing real execution evidence and exact releases
+        run: |
+          set -euo pipefail
+          mkdir -p evidence old448 old601
+          gh run download 46437399411 --repo "$GITHUB_REPOSITORY" --name R105448-RAM-PATH-EVIDENCE-NO-INSTALL --dir old448
+          for variant in stock released-donor; do
+            gh run download 46576066540 --repo "$GITHUB_REPOSITORY" --name "R601-connectionmanager-$variant-NO-INSTALL" --dir "old601/$variant"
+          done
+          gh run download 46575606451 --repo "$GITHUB_REPOSITORY" --name "R600-$LANE-contract-NO-INSTALL" --dir prior
+          python3 - <<'PY'
+          import pathlib,json,re,os
+          P=pathlib.Path
+          old=next(P("old448").rglob("runtime.log")).read_text(errors="replace")
+          assert "R448_RAM_RECEIVER_ALIVE_NO_PHONE_NO_MFI" in old and "R448_RAM_CHILD_REAPED" in old
+          results={}
+          for v in ("stock","released-donor"):
+              log=next((P("old601")/v).rglob("r577-qnx.log")).read_text(errors="replace")
+              results[v]={"pid_seen":bool(re.search(r"R601_SPAWN_PID [0-9]+",log)),"alive_15s":"R601_CHILD_ALIVE_AFTER_15S" in log,"ended":"R601_EXEC_DIAGNOSTIC_END" in log,"guest_end":"@@QNXRUN-END@@" in log,"natural_signal":"R601_NATURAL_SIGNAL" in log}
+              assert all(results[v][x] for x in ("pid_seen","alive_15s","ended")) and not results[v]["natural_signal"],results
+          P("evidence/shared-runtime.json").write_text(json.dumps({"connectionmanager":results,"R448_receiver_listened":True,"wireless_auth_verified":False,"scope":"prior runtime evidence; R601 CI remained failed"},indent=2))
+          print("R602_REUSED_NATIVE_EXECUTION",json.dumps(results))
+          PY
+      - name: Verify unique release launcher coupling and reusable binary contracts
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import pathlib,json,os,re
+          P=pathlib.Path
+          d=json.loads(next(P("prior").rglob("contract.json")).read_text())
+          sel=d["release"]
+          P("evidence/selection.json").write_text(json.dumps(sel))
+          lane=os.environ["LANE"]
+          repo="omonob/VW-MHI2-Wireless-Carplay-Maps" if lane=="omonob-v32" else "tomasz-twardzicki/MHI2-Carplay-Maps"
+          P("evidence/repo.txt").write_text(repo)
+          PY
+          mkdir assets
+          tag=$(python3 -c 'import json;print(json.load(open("evidence/selection.json"))["tag"])')
+          asset=$(python3 -c 'import json;print(json.load(open("evidence/selection.json"))["asset"])')
+          gh release download "$tag" -R "$(cat evidence/repo.txt)" --pattern "$asset" --dir assets
+          python3 - <<'PY'
+          import pathlib,json,hashlib,zipfile,re,os,subprocess
+          P=pathlib.Path
+          sel=json.loads(P("evidence/selection.json").read_text())
+          z=P("assets")/sel["asset"]
+          assert "sha256:"+hashlib.sha256(z.read_bytes()).hexdigest()==sel["digest"]
+          expected={"libbtwcp.so":{"95a75391792c7266eb8c759c20f3b35745d2cd890b74fad45e2c36a5406e9d4e"},"wcp_receiver":{"396c73bcd7674483245776d0493552832f7ebbcefed399d7b9dd1182a5336c90","f195665b0e9fb8a592618e64b7201ddfc536a9b082c6dd35db214b99d5e01de1"}}
+          records=[];found={}
+          with zipfile.ZipFile(z) as f:
+              for e in f.infolist():
+                  name=P(e.filename).name
+                  if name not in ("libbtwcp.so","wcp_receiver","wireless-receiver-exec","wireless-entry"):continue
+                  b=f.read(e);h=hashlib.sha256(b).hexdigest()
+                  if name in expected:
+                      assert h in expected[name],(e.filename,h)
+                      found.setdefault(name,set()).add(h)
+                  assert b.startswith(b"\x7fELF")
+                  # Inventory only: paths and environment names that must be
+                  # resolved before attempting the release-specific launcher.
+                  vals=[m.group().decode("ascii") for m in re.finditer(rb"[\x20-\x7e]{4,220}",b)]
+                  paths=sorted(set(v for v in vals if re.match(r"^/(mnt|eso|ramdisk|dev|etc|tmp)/",v)))[:60]
+                  env=sorted(set(v for v in vals if re.fullmatch(r"(?:WCP|IPL|CARPLAY|LD)_[A-Z0-9_]+",v)))[:60]
+                  records.append({"name":name,"path":e.filename,"sha256":h,"embedded_paths":paths,"environment_names":env})
+          assert set(found)==set(expected),found
+          assert any(x["name"]=="wireless-receiver-exec" for x in records)
+          # Keep instrument payload out of the intended MU1005 transplant.
+          report={"lane":os.environ["LANE"],"records":records,"shared_receiver_and_bt_library_identity":True,"direct_install_approved":False,"remaining":"real MU1005 Bluetooth owner and same-session MFi; target-specific launcher configuration","scope":"actual released bytes, shared runtime evidence, profile-specific paths and configuration; no authentication bypass, no head unit writes"}
+          P("evidence/profile.json").write_text(json.dumps(report,indent=2))
+          print("R602_PROFILE_CONTRACT",json.dumps(report))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R602-${{ matrix.lane }}-profile-NO-INSTALL
+          path: evidence/
+      - if: always()
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=${{ job.status == 'success' && 'success' || 'failure' }} -f context="r602/$LANE" -f "target_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
