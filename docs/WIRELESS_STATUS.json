@@ -48,9 +48,13 @@
         46437399411,
         46446236477,
         46464248618,
-        46496993317
+        46496993317,
+        46561072456,
+        46566233594,
+        46569546483,
+        46569912286
       ],
-      "latest_change": "R496 ARM logged control library compiled; host queued port/key and ACK checked. Actual runtime entry still missing."
+      "latest_change": "Original SI service, native NOOP task retirement and cross-process read-only status confirmed in QNX. Coexistence with independently simulated phone/control pair pending R589; these are not live wireless session admission."
     }
   ],
   "routes": [
@@ -60,8 +64,8 @@
   ],
   "first_connection": "manual",
   "history_preserved": true,
-  "latest_review": "R495 11/11 and R496 3/3 pass. ARM receiver control contains first-connect logging. Queued 4301 port/key and ACK proven only in host fixture. R497 diagnostic parser/package submitted, not yet verified.",
-  "next_action": "Bind genuine original runtime caller, MFi and receiver session when real evidence/compatible implementation available. No repeat prior passed tests or physical-chip-free guest. SD trial not yet runnable.",
+  "latest_review": "R585/R586 native SI read-only owner queue and cross-process status passed; R587 cases 1 and 3 CI passed, case 2 logged all three native retirements, correct client sequence and monitor exit 0 but CI failed and R588 retained evidence lacks final guest end marker. R589 two independent phone/SI coexistence jobs submitted; results pending. No actual OEM Bluetooth or physical MFi binding claim.",
+  "next_action": "Check R589 actual outcomes; reuse already verified SI and phone components. No further repeated queue-only or physical-chip-free authentication trials. Bind genuine original Bluetooth lifecycle and MFi session only with compatible component or new target evidence; integrate safe SD trial and rollback.",
   "upstream_review": {
     "omonob": "aec37f5b1c87a0d961d16fe4328ac3638d0a833e",
     "luka": "20c94f51c0f0ae88b154c12e4f604643ba23022c",
@@ -587,5 +591,38 @@
       "Integrate existing receiver/start/media/reconnect/teardown",
       "First-connect SD test and rollback packages"
     ]
+  },
+  "native_si_recent": {
+    "r585": {
+      "run": 46561072456,
+      "status": "PASS",
+      "scope": "native NOOP enqueue, dispatch and delete in isolated QNX"
+    },
+    "r586": {
+      "run": 46566233594,
+      "status": "PASS",
+      "scope": "cross-process read-only status and deny unknown"
+    },
+    "r587": {
+      "run": 46569546483,
+      "cases": {
+        "1": "PASS",
+        "2": "CORE_RUNTIME_MARKERS_PASS_CI_FAILED_FINAL_EVIDENCE_INCOMPLETE",
+        "3": "PASS"
+      },
+      "case2_job": 142376960081,
+      "case2_artifact": 15450180685
+    },
+    "r588": {
+      "run": 46569912286,
+      "status": "FAIL_MISSING_GUEST_END_MARKER",
+      "reran_vm": false
+    },
+    "r589": {
+      "commit": "211f261dbe8cb75cf79039fc8eacdd34e0da885e",
+      "status": "SUBMITTED_RESULTS_PENDING",
+      "parallel_jobs": 2,
+      "scope": "independent synthetic phone and original SI read-only status co-execution; no OEM hardware authorization"
+    }
   }
 }
