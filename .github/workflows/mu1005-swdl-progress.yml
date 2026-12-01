@@ -50,96 +50,113 @@ jobs:
           python3 -m venv /tmp/swdl-venv
           /tmp/swdl-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
           7z l -slt "$ARCHIVE" | grep '^Path = ' > evidence/archive-paths.txt
-      - name: Extract remaining original SWDL partitions independently
+      - name: Extract exact original MIBEmergency only
         run: |
           set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y binutils-arm-linux-gnueabi
-          PYTHONPATH="$PWD/qnxmount:$PWD/extractor/tools" /tmp/swdl-venv/bin/python - <<'PY' 2>&1 | tee evidence/remaining-extract.log
-          import os, pathlib, subprocess, json, concurrent.futures
-          from extract_firmware import list_members, extract_rcc_efs
-          from android_image import decompress_module
+          PYTHONPATH="$PWD/extractor/tools" /tmp/swdl-venv/bin/python - <<'PY'
+          import os, pathlib, subprocess, hashlib
+          from extract_firmware import list_members
           from qnx_ifs import decompress_ucl_ifs
           from imagefs import materialize_imagefs
           archive=pathlib.Path(os.environ['ARCHIVE']).resolve()
-          base=pathlib.Path(os.environ['RUNNER_TEMP'])/'rcc-tree'
-          base.mkdir()
-          members=list_members(pathlib.Path('/usr/bin/7z'),archive)
-          targets={
-            'rcc-efs':'RCC/efs-system/31/default/efs-system.efs',
-            'rcc-emergency':'RCC/ifs-emg/31/default/ifs-emergency.ifs',
-            'mmx-stage1':'MMX2/mifs-stage1/70/default/mifs-stage1.img',
-          }
-          def extract(item):
-              label,suffix=item
-              root=base/label
-              for sub in ('raw','metadata','decoded','filesystems'): (root/sub).mkdir(parents=True,exist_ok=True)
-              try:
-                  matches=[m for m in members if m['path']==suffix or m['path'].endswith('/'+suffix)]
-                  if len(matches)!=1: raise ValueError('not unique: '+suffix)
-                  m=matches[0]; dest=root/'raw'/pathlib.Path(suffix).name
-                  with dest.open('xb') as out:
-                      subprocess.run(['7z','x','-so','-spd',str(archive),'--',m['path']],stdout=out,check=True,timeout=900)
-                  if dest.stat().st_size!=m['size']: raise ValueError('size mismatch')
-                  if label=='rcc-efs':
-                      report=extract_rcc_efs(dest,root)
-                  else:
-                      decoded=root/'decoded'/'inner.imagefs'
-                      if label=='mmx-stage1': decompress_module(dest,root/'decoded'/'kernel.bin',decoded)
-                      else: decompress_ucl_ifs(dest,decoded)
-                      report=materialize_imagefs(decoded,root/'filesystems'/'imagefs',root/'metadata'/'imagefs.json')
-                  return {'partition':label,'ok':True,'report':report}
-              except Exception as e: return {'partition':label,'ok':False,'error':repr(e)}
-          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool: reports=list(pool.map(extract,targets.items()))
-          pathlib.Path('evidence/remaining-partitions.json').write_text(json.dumps(reports,indent=2))
-          for r in reports: print('PARTITION_RESULT',r['partition'],r['ok'],r.get('error',''))
-          if not all(r['ok'] for r in reports): raise SystemExit('PARTITION_EXTRACTION_PARTIAL_OR_FAILED')
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])/'emergency'
+          root.mkdir()
+          suffix='RCC/ifs-emg/31/default/ifs-emergency.ifs'
+          matches=[m for m in list_members(pathlib.Path('/usr/bin/7z'),archive) if m['path']==suffix or m['path'].endswith('/'+suffix)]
+          assert len(matches)==1
+          m=matches[0]; src=root/'emergency.ifs'
+          with src.open('xb') as f: subprocess.run(['7z','x','-so','-spd',str(archive),'--',m['path']],stdout=f,check=True,timeout=900)
+          assert src.stat().st_size==m['size']
+          decoded=root/'inner.imagefs'
+          decompress_ucl_ifs(src,decoded)
+          materialize_imagefs(decoded,root/'tree',root/'metadata.json')
+          target=root/'tree'/'sbin'/'MIBEmergency'
+          assert target.is_file() and target.read_bytes()[:4]==b'\x7fELF'
+          print('MIBEMERGENCY_SHA256',hashlib.sha256(target.read_bytes()).hexdigest())
           PY
-      - name: Locate FinalScript owner and progress transport in RCC (20 workers maximum)
-        if: always()
+      - name: Install pinned native analysis toolkit
         run: |
-          mkdir -p evidence
-          python3 - <<'PY'
-          import concurrent.futures as cf, pathlib, subprocess, os, re, json
-          root=pathlib.Path(os.environ['RUNNER_TEMP'])/'rcc-tree'
-          files=[p for p in root.glob('*/filesystems/**/*') if p.is_file() and not p.is_symlink()]
-          focus=re.compile(r'SWDLScript|FinalScript|SetProgress|SwdlProgress|DeviceOverviewProgress|Progress_Status|Swdl2App|ScriptLauncher|/tmp/[^ ]*(?:swdl|progress)|progress.*(?:percent|script)|(?:percent|script).*progress',re.I)
-          named=re.compile(r'swdl|software.?download|update.?manager|finalscript',re.I)
-          def scan(p):
-              proc=subprocess.run(['strings','-a','-t','x','-n','4',str(p)],capture_output=True,text=True,errors='replace',timeout=120)
-              lines=proc.stdout.splitlines()
-              hits=[l for l in lines if focus.search(l)]
-              if not hits and not named.search(p.name): return None
-              row={'path':str(p.relative_to(root)),'strings':hits,'strings_rc':proc.returncode}
-              with p.open('rb') as f: elf=f.read(4)==b'\x7fELF'
-              if elf:
-                  r=subprocess.run(['readelf','-Ws',str(p)],capture_output=True,text=True,errors='replace',timeout=120)
-                  d=subprocess.run(['c++filt'],input=r.stdout,capture_output=True,text=True,errors='replace',timeout=120)
-                  row['symbols']=[l for l in d.stdout.splitlines() if focus.search(l)]
-                  row['readelf_rc']=r.returncode
-                  if any(re.search(r'SWDLScript|FinalScript|ScriptLauncher',l,re.I) for l in hits+row['symbols']):
-                      dis=subprocess.run(['arm-linux-gnueabi-objdump','-d','-C',str(p)],capture_output=True,text=True,errors='replace',timeout=120)
-                      dlines=dis.stdout.splitlines()
-                      indexes=[i for i,l in enumerate(dlines) if focus.search(l)]
-                      chosen=sorted({j for i in indexes for j in range(max(0,i-8),min(len(dlines),i+12))})
-                      row['disassembly_context']=[dlines[i] for i in chosen[:2500]]
-                      row['objdump_rc']=dis.returncode
-              return row
-          with cf.ThreadPoolExecutor(max_workers=20) as pool:
-              rows=[r for r in pool.map(scan,files) if r is not None]
-          report={'files_scanned':len(files),'candidates':rows,'runtime_verified':False,'scope':'RCC EFS/emergency and MMX stage1 only; no execution of OEM binaries'}
-          pathlib.Path('evidence/rcc-swdl-detail.json').write_text(json.dumps(report,indent=2))
-          print('RCC_SCANNED',len(files),'CANDIDATES',len(rows))
-          for r in rows:
-              print('RCC_TARGET',r['path'])
-              for k in ('strings','symbols','disassembly_context'):
-                  for l in r.get(k,[])[:90]: print(k,l[:800])
-          if not files: raise SystemExit('RCC_EXTRACTION_NOT_AVAILABLE')
-          PY
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y openjdk-21-jdk-headless unzip
+          curl -fL --retry 3 'https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.1.4_build/ghidra_12.1.4_PUBLIC_20260921.zip' -o "$RUNNER_TEMP/ghidra.zip"
+          echo "ddac49f903da9d5bac833e5cc79395098b9c33cfd3279be5f31bd00387d2d4db  $RUNNER_TEMP/ghidra.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/ghidra.zip" -d "$RUNNER_TEMP/ghidra"
+      - name: Resolve exact script-manager and progress-function references
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ghidra-project" "$RUNNER_TEMP/ghidra-scripts"
+          cat > "$RUNNER_TEMP/ghidra-scripts/SwdlEvidence.java" <<'JAVA'
+          import ghidra.app.script.GhidraScript;
+          import ghidra.app.decompiler.*;
+          import ghidra.program.model.address.*;
+          import ghidra.program.model.listing.*;
+          import ghidra.program.model.symbol.*;
+          import java.util.*;
+          import java.nio.file.*;
+          import java.nio.charset.StandardCharsets;
+          public class SwdlEvidence extends GhidraScript {
+            public void run() throws Exception {
+              String[] needles={"/dev/shmem/SwdlScript_","/tmp/SWDLScript.Result","CGSwdlProgressBase::progress","CGSwdlProgressBase::finish","CASWDLScriptManager.cpp","/tmp/SWDLscript","SWDLScriptMgr"};
+              Listing listing=currentProgram.getListing();
+              FunctionManager fm=currentProgram.getFunctionManager();
+              TreeMap<Address,Function> targets=new TreeMap<>();
+              StringBuilder evidence=new StringBuilder();
+              int matches=0, refs=0;
+              for(Data d:listing.getDefinedData(true)) {
+                if(monitor.isCancelled()) break;
+                Object value=d.getValue();
+                if(!(value instanceof String)) continue;
+                String val=(String)value;
+                boolean match=false;
+                for(String needle:needles) if(val.contains(needle)) match=true;
+                if(!match) continue;
+                matches++;
+                evidence.append("STRING ").append(d.getAddress()).append(" ").append(val).append("\n");
+                ReferenceIterator it=currentProgram.getReferenceManager().getReferencesTo(d.getAddress());
+                while(it.hasNext()){
+                  Reference ref=it.next(); refs++;
+                  Function fn=fm.getFunctionContaining(ref.getFromAddress());
+                  evidence.append("XREF ").append(ref.getFromAddress()).append(" ").append(fn==null?"NO_FUNCTION":fn.getEntryPoint()).append("\n");
+                  if(fn!=null) targets.put(fn.getEntryPoint(),fn);
+                }
+              }
+              DecompInterface di=new DecompInterface();
+              di.openProgram(currentProgram);
+              int count=0;
+              for(Function fn:new ArrayList<Function>(targets.values())){
+                if(count++>=20) break;
+                evidence.append("\nFUNCTION ").append(fn.getEntryPoint()).append(" ").append(fn.getName()).append("\n");
+                evidence.append("CALLERS ");
+                for(Function caller:fn.getCallingFunctions(monitor)) evidence.append(caller.getEntryPoint()).append(" ");
+                evidence.append("\nCALLEES ");
+                for(Function callee:fn.getCalledFunctions(monitor)) evidence.append(callee.getEntryPoint()).append(":").append(callee.getName()).append(" ");
+                evidence.append("\n");
+                DecompileResults result=di.decompileFunction(fn,60,monitor);
+                if(result.decompileCompleted() && result.getDecompiledFunction()!=null) {
+                  String c=result.getDecompiledFunction().getC();
+                  evidence.append(c.substring(0,Math.min(c.length(),18000))).append("\n");
+                } else evidence.append("DECOMPILE_INCOMPLETE ").append(result.getErrorMessage()).append("\n");
+              }
+              di.dispose();
+              Files.write(Paths.get(getScriptArgs()[0]),evidence.toString().getBytes(StandardCharsets.UTF_8));
+              println("SWDL_XREF_SUMMARY strings="+matches+" refs="+refs+" functions="+targets.size());
+              if(refs==0) throw new RuntimeException("NO_CONFIRMED_STRING_REFERENCES");
+            }
+          }
+          JAVA
+          tool=$(find "$RUNNER_TEMP/ghidra" -path '*/support/analyzeHeadless' -type f -print -quit)
+          test -n "$tool"
+          export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
+          "$tool" "$RUNNER_TEMP/ghidra-project" swdl -import "$RUNNER_TEMP/emergency/tree/sbin/MIBEmergency" -scriptPath "$RUNNER_TEMP/ghidra-scripts" -postScript SwdlEvidence.java "$PWD/evidence/swdl-xrefs.txt" -analysisTimeoutPerFile 240 -max-cpu 20 -deleteProject 2>&1 | tee evidence/ghidra.log
+          test -s evidence/swdl-xrefs.txt
+          grep -E '^STRING |^XREF |^FUNCTION ' evidence/swdl-xrefs.txt | head -100
+          grep -q '^FUNCTION ' evidence/swdl-xrefs.txt
+          printf '%s\n' 'Static native reference evidence only; not a runtime or vehicle success.' > evidence/scope.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: mu1005-swdl-remaining-partitions-evidence
+          name: mu1005-swdl-native-xrefs-evidence
           path: evidence/
           retention-days: 14
           if-no-files-found: error
