@@ -28,24 +28,31 @@ static int digest_stock(const char *p){
  static const char hex[]="0123456789abcdef";
  unsigned char buf[8192],hash[32];char got[65];sha256_ctx h;
  struct stat a,b;int fd=open(p,O_RDONLY|O_NONBLOCK);
- if(fd<0)return 0;
+ if(fd<0){printf("BT_IDENTITY_FILE_OPEN_ERROR=%d\n",errno);return 0;}
  int ok=0;ssize_t n;size_t total=0;
- if(fstat(fd,&a)||!S_ISREG(a.st_mode)||a.st_size<=0||a.st_size>16000000)goto done;
+ if(fstat(fd,&a)||!S_ISREG(a.st_mode)||a.st_size<=0||a.st_size>16000000){puts("BT_IDENTITY_FILE_METADATA_REJECT");goto done;}
  sha256_init(&h);
  while((n=read(fd,buf,sizeof buf))>0){total+=(size_t)n;if(total>(size_t)a.st_size)goto done;sha256_update(&h,buf,(size_t)n);}
  if(n!=0||total!=(size_t)a.st_size||fstat(fd,&b)||a.st_size!=b.st_size||a.st_ino!=b.st_ino||a.st_dev!=b.st_dev||a.st_mtime!=b.st_mtime||a.st_ctime!=b.st_ctime)goto done;
  sha256_final(&h,hash);for(unsigned i=0;i<32;i++){got[2*i]=hex[hash[i]>>4];got[2*i+1]=hex[hash[i]&15];}got[64]=0;ok=!strcmp(got,want);
-done: close(fd);return ok;
+done: printf("BT_IDENTITY_FILE_HASH_MATCH=%d\n",ok);close(fd);return ok;
 }
 static int executable_path(int fd,char *p,size_t cap){
  union {procfs_debuginfo info;unsigned char storage[sizeof(procfs_debuginfo)+1024];} d;
  memset(&d,0,sizeof d);
- if(devctl(fd,DCMD_PROC_MAPDEBUG_BASE,&d,sizeof d,NULL)!=EOK)return 0;
+ int rc=devctl(fd,DCMD_PROC_MAPDEBUG_BASE,&d,sizeof d,NULL);
+ if(rc!=EOK){printf("BT_IDENTITY_MAPDEBUG_ERROR=%d\n",rc);return 0;}
  size_t off=(size_t)((char*)d.info.path-(char*)&d);
  if(off>=sizeof d)return 0;
  const char *s=(char*)&d+off;
  const char *end=memchr(s,0,sizeof d-off);
- if(!end||(size_t)(end-s)>=cap||!stock_path(s))return 0;
+ if(!end||(size_t)(end-s)>=cap){puts("BT_IDENTITY_MAP_PATH_INVALID");return 0;}
+ if(!stock_path(s)){
+  const char *tail=strrchr(s,'/');tail=tail?tail+1:s;
+  printf("BT_IDENTITY_MAP_PATH_REJECT basename_matches=%d absolute=%d\n",!strcmp(tail,"btstack"),s[0]=='/');
+  return 0;
+ }
+ puts("BT_IDENTITY_MAP_PATH_OK");
  memcpy(p,s,(size_t)(end-s)+1);return 1;
 }
 static int readable(Reader*r,uint32_t a,size_t n){
@@ -88,7 +95,7 @@ int main(int argc,char**argv){
    }
   }
  }
- if(!executable_path(r->fd,again,sizeof again)||!identity||strcmp(exe,again))identity=anchors=started=libs=ao=stable=0;
+ if(identity&&(!executable_path(r->fd,again,sizeof again)||strcmp(exe,again))){puts("BT_IDENTITY_PATH_CHANGED");identity=anchors=started=libs=ao=stable=0;}
  printf("BTSTACK_EXACT_STOCK=%d\nBTSTACK_LIFECYCLE_ANCHORS=%d\nBTSTACK_SERVICE_STARTED=%d\nBTSTACK_LIBRARY_ANCHORS=%d\nBTSTACK_AO_IDENTIFIED=%d\nBTSTACK_SNAPSHOT_STABLE=%d\n",identity,anchors,started,libs,ao,stable);
  puts("OBSERVATION_ONLY_NO_OWNER_LEASE_NO_INSTALL");close(r->fd);free(r);return identity?0:2;
 }
