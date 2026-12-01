@@ -1,0 +1,130 @@
+name: R617 native owner observation with NOR-only diagnostic resource (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/r105617-nor-observer-autostart.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native-boot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reuse R611 engine and media preparation, no engine rebuild
+        run: |
+          set -euo pipefail
+          mkdir -p evidence prior engine firmware bootstrap
+          gh run download 46588607632 --repo "$GITHUB_REPOSITORY" --name R611-emulator-engine-NO-INSTALL --dir engine
+          gh run download 46588607632 --repo "$GITHUB_REPOSITORY" --name R611-MU1005-media-report-NO-INSTALL --dir prior
+          binary=$(find engine -type f -name qemu-system-arm -print -quit)
+          sum=$(find engine -type f -name engine-sha256.txt -print -quit)
+          test -n "$binary" && test -n "$sum"
+          echo "$(awk '{print $1}' "$sum")  $binary" | sha256sum -c -
+          chmod +x "$binary"
+          echo "QEMU_SYSTEM_ARM=$PWD/$binary" >> "$GITHUB_ENV"
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          archive="$PWD/firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z"
+          echo "6946216d1f87f073aefc873a4252b9b952d261e3b9fd2fedf403d26ea2f2db94  $archive" | sha256sum -c -
+          gh release download mhi2-bootstrap-v1 -R iscle/qemu-mhi2 --pattern mhi2-bootstrap-v1.tar.zst --dir bootstrap
+          echo '4c4e8eaa5a693dcfe9ece461bca302549f6f66fc1de191ccc36af11a67e4186e  bootstrap/mhi2-bootstrap-v1.tar.zst' | sha256sum -c -
+          tar --zstd -xf bootstrap/mhi2-bootstrap-v1.tar.zst -C bootstrap
+          git init emulator
+          git -C emulator remote add origin https://github.com/iscle/qemu-mhi2.git
+          git -C emulator fetch --depth 1 origin 78b8cb2d34d7c08f34fc33c0cab1ab960edfc000
+          git -C emulator checkout --detach FETCH_HEAD
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq p7zip-full python3-cryptography libslirp0 libusb-1.0-0 libpixman-1-0 libglib2.0-0t64
+          7z x -y "$archive" "-o$RUNNER_TEMP/mu1005-extracted" 'metainfo2.txt' 'MMX2/qb-primary/50/default/qb_primary.img' 'MMX2/qb-recovery/50/default/qb_recovery.img' 'MMX2/mifs-stage1/70/default/mifs-stage1.img' 'MMX2/eifs/50/default/eifs.img' 'MMX2/mifs-stage2/70/default/mifs-stage2.img' 'MMX2/efs-sys/70/default/efs-system.img' 'MMX2/efs-pers/70/default/efs-persist.img' 'MMX2/app/70/default/app.img'
+          base=bootstrap/bootstrap-v1
+          /usr/bin/python3 emulator/tools/mhi2/prepare.py --extracted "$RUNNER_TEMP/mu1005-extracted" --base-nor "$base/nor.bin" --base-iram "$base/iram.bin" --base-emmc "$base/emmc-template.raw" --output "$RUNNER_TEMP/mu1005-media"
+          python3 - <<'PY'
+          import pathlib,os,json
+          P=pathlib.Path
+          old=json.loads(next(P("prior").rglob("media-manifest.json")).read_text())
+          new=json.loads((P(os.environ["RUNNER_TEMP"])/"mu1005-media/manifest.json").read_text())
+          assert old==new,"media recipe changed from R611"
+          PY
+      - name: Reuse existing R466 observer, no rebuild
+        run: |
+          set -euo pipefail
+          gh run download 46468089147 --repo "$GITHUB_REPOSITORY" --name R466-SD-READONLY-NOT-INSTALL --dir observer
+          unzip -q observer/R466-readonly.zip -d observer
+          (cd observer/mod/r466 && sha256sum -c SHA256SUMS)
+          readelf -h observer/mod/r466/bt-live-observe | grep -E 'Machine:.*ARM'
+      - name: Stage existing observer in disposable VM IFS and automatic diagnostic startup
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y -qq liblzo2-2
+          /usr/bin/python3 emulator/tools/mhi2/extract_main_ifs.py "$RUNNER_TEMP/mu1005-extracted/MMX2/mifs-stage2/70/default/mifs-stage2.img" "$RUNNER_TEMP/r617-ifs"
+          /usr/bin/python3 - <<'PY'
+          import struct,zlib,pathlib,os,sys
+          P=pathlib.Path
+          sys.path.insert(0,"emulator/tools/mhi2")
+          from prepare_ui import entries,pack_lzo
+          from ifs_resource import add_file
+          media=P(os.environ["RUNNER_TEMP"])/"mu1005-media"
+          nor=bytearray((media/"nor.bin").read_bytes())
+          kernel=nor[0x760000:0xa60000]
+          raw=bytearray(zlib.decompress(kernel[0x800:]))
+          base=8+struct.unpack_from("<I",raw,40)[0]
+          found=[(off,size) for name,off,size in entries(raw,base) if name=="usr/sbin/startup.sh"]
+          assert len(found)==1,found
+          off,size=found[0]
+          lines=[line.strip() for line in raw[off:off+size].splitlines() if line.strip() and not line.strip().startswith(b"#")]
+          command=b"""(sleep 100; echo R617_OBSERVE_BEGIN; set -- $(pidin -p btstack ar 2>/dev/null | awk '$1 ~ /^[0-9]+$/ {if(!seen[$1]++)print $1}'); if [ "$#" -eq 1 ]; then /sbin/r617-observe "$1"; else echo BTSTACK_PID_NOT_UNIQUE; fi; echo R617_OBSERVE_DONE)&"""
+          script=b"#!/bin/ksh\n"+command+b"\n"+b"\n".join(lines)+b"\n"
+          assert len(script)<=size,("startup capacity",len(script),size)
+          raw[off:off+size]=script.ljust(size,b" ")
+          packed=zlib.compress(raw,9)
+          header=kernel[:0x800]
+          header[:8]=b"ANDROID!"
+          struct.pack_into("<I",header,8,len(packed))
+          struct.pack_into("<I",header,0x264,zlib.crc32(packed))
+          struct.pack_into("<I",header,0x7fc,zlib.crc32(header[:0x7fc]))
+          assert len(header)+len(packed)<=0x300000
+          nor[0x760000:0xa60000]=(header+packed).ljust(0x300000,b"\xff")
+          main=(P(os.environ["RUNNER_TEMP"])/"r617-ifs/imagefs.bin").read_bytes()
+          observer=P("observer/mod/r466/bt-live-observe").read_bytes()
+          main=add_file(main,"sbin/r617-observe",observer)
+          compressed=pack_lzo(main)
+          assert len(compressed)<=0x2a00000,("NOR capacity",len(compressed))
+          nor[0xa60000:0x3460000]=compressed.ljust(0x2a00000,b"\xff")
+          # R616 failed at the original restore inode capacity, before runtime.
+          # Retain the original disk byte-for-byte. Native R612 boot read NOR.
+          # If the OEM chooses its original restore copy, observation is absent,
+          # and this run reports that rather than modifying recovery geometry.
+          print("R617_NOR_DIAGNOSTIC_BYTES",len(compressed))
+          (media/"nor.bin").write_bytes(nor)
+          print("R617_OBSERVER_STAGED_IN_VM_ONLY_ORIGINAL_DISK_UNCHANGED")
+          PY
+      - name: Collect only original live object observation; no serial input or repeated phone test
+        run: |
+          set -euo pipefail
+          export MHI2_CONSOLE="file:$PWD/evidence/uart.log"
+          set +e
+          timeout --signal=TERM --kill-after=10s 220s bash emulator/tools/mhi2/run.sh "$RUNNER_TEMP/mu1005-media" -nic user,model=mv8787-sdio,id=wifi >evidence/host.log 2>&1
+          code=$?
+          set -e
+          python3 - <<'PY'
+          import pathlib,re,json
+          P=pathlib.Path
+          txt=P("evidence/uart.log").read_text(errors="replace")
+          findings={k:int(v) for k,v in re.findall(r"(?m)^(BTSTACK_[A-Z_]+)=([01])\s*$",txt)}
+          report={"observations":findings,"begin":"R617_OBSERVE_BEGIN" in txt,"end":"R617_OBSERVE_DONE" in txt,"scope":"existing read-only observer inside exact disposable original MU1005 VM; no live owner authority, no wireless auth, no vehicle install","installable":False}
+          P("evidence/owner-report.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          print("\n".join(x for x in txt.splitlines() if "R617_" in x or "BTSTACK_" in x or "r617-observe" in x)[-4000:])
+          assert report["begin"] and report["end"],"automatic observer not executed"
+          assert findings.get("BTSTACK_EXACT_STOCK")==1,"stock identity unconfirmed"
+          assert findings.get("BTSTACK_SNAPSHOT_STABLE")==1,"stable original runtime object not confirmed"
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R617-original-owner-observation-NO-INSTALL
+          path: evidence/
