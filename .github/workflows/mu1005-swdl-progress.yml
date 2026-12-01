@@ -50,98 +50,62 @@ jobs:
           python3 -m venv /tmp/swdl-venv
           /tmp/swdl-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
           7z l -slt "$ARCHIVE" | grep '^Path = ' > evidence/archive-paths.txt
-      - name: Extract original app70 and stage2 independently
+      - name: Extract only RCC update controller images using pinned tools
         run: |
-          set -uo pipefail
-          (
-            set -e
-            python3 tools/mu1005_extract_app70.py "$ARCHIVE" "$RUNNER_TEMP/app70/app.img"
-            /tmp/swdl-venv/bin/python extractor/tools/extract_firmware.py --source "$RUNNER_TEMP/app70/app.img" --output "$RUNNER_TEMP/app70-tree" --variant 70 --qnxmount-root "$PWD/qnxmount" > evidence/app70-extract.json
-          ) > evidence/app70.log 2>&1 &
-          app=$!
-          (
-            set -e
-            /tmp/swdl-venv/bin/python tools/mu1005_extract_stage2.py "$ARCHIVE" "$RUNNER_TEMP/stage2-tree" --toolkit extractor --qnxmount qnxmount --report evidence/stage2-extract.json
-          ) > evidence/stage2.log 2>&1 &
-          stage=$!
-          wait "$app"; a=$?
-          wait "$stage"; b=$?
-          printf 'app70=%s stage2=%s\n' "$a" "$b" | tee evidence/extract-status.txt
-          test "$a" = 0 || test "$b" = 0
-      - name: Targeted SWDL API and parameter evidence (20 workers maximum)
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y liblzo2-dev python3-dev binutils-arm-linux-gnueabi
+          /tmp/swdl-venv/bin/pip install python-lzo==1.15
+          git init dumpifs
+          git -C dumpifs remote add origin https://github.com/lclevy/dumpifs.git
+          git -C dumpifs fetch --depth 1 origin bb77c71bae3ebb54b8b7469ac810c890530f3213
+          git -C dumpifs checkout --detach FETCH_HEAD
+          /tmp/swdl-venv/bin/python extractor/tools/extract_firmware.py --source "$ARCHIVE" --output "$RUNNER_TEMP/rcc-tree" --component rcc --variant 70 --qnxmount-root "$PWD/qnxmount" --dumpifs-dir "$PWD/dumpifs" > evidence/rcc-extract.log 2>&1
+      - name: Locate FinalScript owner and progress transport in RCC (20 workers maximum)
         if: always()
         run: |
           mkdir -p evidence
           python3 - <<'PY'
-          import concurrent.futures as cf, pathlib, subprocess, os, re, json, zipfile, collections
-          temp=pathlib.Path(os.environ['RUNNER_TEMP'])
-          roots=[temp/'app70-tree'/'filesystems',temp/'stage2-tree'/'filesystems']
-          named=re.compile(r'^(?:swdlclient|lib.*swdl.*\.so(?:\..*)?|lsd\.jxe|ems_tables\.zip|DSITracer\.jar|pfal\.so|navigation|tracing\.swdl\.json|swdl_hmi\.json|swdlclient\.json)$',re.I)
-          pat=re.compile(r'SWDLScript|FinalScript|SetProgress|SwdlProgress|GeneralProgress|DeviceOverviewProgress|DeviceProgress|Progress_Status|progress.*(?:percent|valid|device)|(?:percent|valid|device).*progress|Swdl2App|SwdlManagerFBlock',re.I)
-          focus=re.compile(r'SWDLScript|FinalScript|SetProgress|GeneralProgress|DeviceOverviewProgress|DeviceProgress|Progress_Status|(?:percent|valid).*progress|progress.*(?:percent|valid)',re.I)
-          files=[]
-          for root in roots:
-              if root.is_dir():
-                  for folder,dirs,names in os.walk(root,followlinks=False):
-                      for name in names:
-                          p=pathlib.Path(folder)/name
-                          if named.fullmatch(name) and p.is_file() and not p.is_symlink(): files.append(p)
-          def cmd(args,data=None):
-              p=subprocess.run(args,input=data,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,errors='replace',timeout=100)
-              return p.stdout,p.returncode,p.stderr[:300]
+          import concurrent.futures as cf, pathlib, subprocess, os, re, json
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])/'rcc-tree'/'filesystems'
+          files=[p for p in root.rglob('*') if p.is_file() and not p.is_symlink()]
+          focus=re.compile(r'SWDLScript|FinalScript|SetProgress|SwdlProgress|DeviceOverviewProgress|Progress_Status|Swdl2App|ScriptLauncher|/tmp/[^ ]*(?:swdl|progress)|progress.*(?:percent|script)|(?:percent|script).*progress',re.I)
+          named=re.compile(r'swdl|software.?download|update.?manager|finalscript',re.I)
           def scan(p):
-              row={'path':str(p.relative_to(temp)),'matches':{},'errors':[]}
-              try:
-                  if zipfile.is_zipfile(p):
-                      with zipfile.ZipFile(p) as z:
-                          if p.name=='DSITracer.jar':
-                              for n in z.namelist():
-                                  if 'swdlprogress' in n.lower() and n.endswith('.class'):
-                                      out,rc,err=cmd(['javap','-p','-s','-c','-classpath',str(p),n[:-6].replace('/','.')])
-                                      row['matches'][n]=out.splitlines()[:1600]
-                                      if rc: row['errors'].append(err)
-                          else:
-                              for i in z.infolist():
-                                  if i.file_size>30000000 or i.is_dir(): continue
-                                  data=z.read(i).decode('utf-8','replace')
-                                  lines=data.splitlines()
-                                  ids=[k for k,l in enumerate(lines) if focus.search(l)]
-                                  if ids:
-                                      loc=sorted({j for k in ids for j in range(max(0,k-5),min(len(lines),k+6))})
-                                      row['matches'][i.filename]=[str(j+1)+': '+lines[j][:1500] for j in loc[:3000]]
-                  else:
-                      out,rc,err=cmd(['strings','-a','-t','x','-n','4',str(p)])
-                      hits=[l for l in out.splitlines() if pat.search(l)]
-                      row['matches']['strings']=hits
-                      if rc: row['errors'].append(err)
-                      with p.open('rb') as f: elf=f.read(4)==b'\x7fELF'
-                      if elf:
-                          out,rc,err=cmd(['readelf','-Ws',str(p)])
-                          demangled,_,_=cmd(['c++filt'],out)
-                          row['matches']['elf_symbols']=[l for l in demangled.splitlines() if pat.search(l)]
-                          if rc: row['errors'].append(err)
-                          out,rc,err=cmd(['readelf','-d',str(p)])
-                          row['matches']['elf_dependencies']=[l for l in out.splitlines() if 'NEEDED' in l]
-              except Exception as e: row['errors'].append(str(e))
+              proc=subprocess.run(['strings','-a','-t','x','-n','4',str(p)],capture_output=True,text=True,errors='replace',timeout=120)
+              lines=proc.stdout.splitlines()
+              hits=[l for l in lines if focus.search(l)]
+              if not hits and not named.search(p.name): return None
+              row={'path':str(p.relative_to(root)),'strings':hits,'strings_rc':proc.returncode}
+              with p.open('rb') as f: elf=f.read(4)==b'\x7fELF'
+              if elf:
+                  r=subprocess.run(['readelf','-Ws',str(p)],capture_output=True,text=True,errors='replace',timeout=120)
+                  d=subprocess.run(['c++filt'],input=r.stdout,capture_output=True,text=True,errors='replace',timeout=120)
+                  row['symbols']=[l for l in d.stdout.splitlines() if focus.search(l)]
+                  row['readelf_rc']=r.returncode
+                  if any(re.search(r'SWDLScript|FinalScript|ScriptLauncher',l,re.I) for l in hits+row['symbols']):
+                      dis=subprocess.run(['arm-linux-gnueabi-objdump','-d','-C',str(p)],capture_output=True,text=True,errors='replace',timeout=120)
+                      dlines=dis.stdout.splitlines()
+                      indexes=[i for i,l in enumerate(dlines) if focus.search(l)]
+                      chosen=sorted({j for i in indexes for j in range(max(0,i-8),min(len(dlines),i+12))})
+                      row['disassembly_context']=[dlines[i] for i in chosen[:2500]]
+                      row['objdump_rc']=dis.returncode
               return row
-          with cf.ThreadPoolExecutor(max_workers=20) as pool: rows=list(pool.map(scan,files))
-          report={'scope':'targeted static evidence only; no vehicle writes','files_analyzed':len(rows),'runtime_verified':False,'results':rows}
-          pathlib.Path('evidence/swdl-api-detail.json').write_text(json.dumps(report,indent=2))
-          print('TARGET_FILES',len(rows))
+          with cf.ThreadPoolExecutor(max_workers=20) as pool:
+              rows=[r for r in pool.map(scan,files) if r is not None]
+          report={'files_scanned':len(files),'candidates':rows,'runtime_verified':False,'scope':'RCC only; no execution of OEM binaries'}
+          pathlib.Path('evidence/rcc-swdl-detail.json').write_text(json.dumps(report,indent=2))
+          print('RCC_SCANNED',len(files),'CANDIDATES',len(rows))
           for r in rows:
-              print('TARGET',r['path'],{k:len(v) for k,v in r['matches'].items()},r['errors'])
-              for k,v in r['matches'].items():
-                  selected=[x for x in v if focus.search(x)]
-                  for x in selected[:90]: print(k,x[:800])
-          print('RCC_ARCHIVE_MEMBERS')
-          for l in pathlib.Path('evidence/archive-paths.txt').read_text().splitlines():
-              if re.search(r'RCC|swdl',l,re.I) and re.search(r'\.img|\.ifs|swdl',l,re.I): print(l)
-          if not rows: raise SystemExit('NO_TARGETS')
+              print('RCC_TARGET',r['path'])
+              for k in ('strings','symbols','disassembly_context'):
+                  for l in r.get(k,[])[:90]: print(k,l[:800])
+          if not files: raise SystemExit('RCC_EXTRACTION_NOT_AVAILABLE')
           PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: mu1005-swdl-api-detail-evidence
+          name: mu1005-rcc-swdl-detail-evidence
           path: evidence/
           retention-days: 14
           if-no-files-found: error
