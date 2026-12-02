@@ -1,0 +1,61 @@
+name: K1006 parallel updater scan
+on:
+  push:
+    paths:
+      - '.github/workflows/k1006-parallel-scan.yml'
+permissions:
+  actions: read
+  contents: read
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          set -eu
+          gh run download  -R "${{ github.repository }}" --help >/dev/null
+          gh api "repos/${{ github.repository }}/actions/artifacts/15349102190" --jq '.workflow_run.id' > runid
+          gh run download "$(cat runid)" -R "${{ github.repository }}" -n Audi-K1006-2-original -D original
+          archive=$(find original -name '*.7z' -print -quit)
+          7z x "$archive" -oimages 'MMX2/*.img' 'RCC/*.ifs' 'RCC/tools/*' -r -y
+          find images -type f | sort
+      - uses: actions/upload-artifact@v4
+        with:
+          name: updater-images
+          path: images
+          retention-days: 1
+          compression-level: 0
+  scan:
+    needs: extract
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        part: [app, efs-pers, efs-sys, eifs, mifs-stage1, mifs-stage2, qb-primary, qb-recovery, RCC]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: updater-images
+          path: images
+      - name: Read-only strings scan
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          set -eu
+          mkdir -p report
+          if [ "$PART" = RCC ]; then dir=images/RCC; else dir=images/MMX2/$PART; fi
+          test -d "$dir"
+          find "$dir" -type f -print0 | while IFS= read -r -d '' f; do
+            echo "=== $f ==="
+            file "$f"
+            for enc in s l; do
+              strings -a -e "$enc" -t x "$f" | grep -iE 'swdlautorun|userSwdl|finalScript|metainfo2|SWDLScript.Result|automatic.{0,20}update' | head -n 150 || true
+            done
+          done | tee "report/$PART.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scan-${{ matrix.part }}
+          path: report
+          retention-days: 30
