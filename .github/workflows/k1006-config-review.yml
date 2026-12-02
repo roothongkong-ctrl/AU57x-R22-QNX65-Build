@@ -1,0 +1,33 @@
+name: K1006 cached final script review (READ ONLY)
+on:
+  push:
+    paths:
+      - '.github/workflows/k1006-config-review.yml'
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/cache/restore@v4
+        id: cache
+        with:
+          path: inventory
+          key: k1006-config-v1-15349102190
+      - name: Recover small inventory if cache unavailable
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 46831858243 -R "${{ github.repository }}" -n K1006-config-inventory -D inventory
+      - name: Inspect original configuration without execution
+        run: |
+          set -euo pipefail
+          head -n 25 inventory/config/metainfo2.txt
+          for f in inventory/config/common/tools/0/default/finalScript*.sh; do
+            echo "=== $f ==="
+            sha1sum "$f"
+            cat "$f"
+          done
+          grep -iE '^Path = .*([Aa]utorun|[Ss]cript|[Ss]wdl)' inventory/archive-list.txt || true
