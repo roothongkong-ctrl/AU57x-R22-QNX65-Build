@@ -1,0 +1,23 @@
+name: K1006 updater inventory
+on:
+  push:
+    paths:
+      - '.github/workflows/k1006-updater-inventory.yml'
+permissions:
+  actions: read
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/cache/restore@v4
+        with:
+          path: inventory
+          key: k1006-config-v1-15349102190
+          fail-on-cache-miss: true
+      - name: Locate updater and filesystem images
+        run: |
+          set -eu
+          grep -iE '^Path = .*([Uu]pdate|[Ss]wdl|[Aa]utorun|[Aa]pp\.img|[Ii]fs|[Qq]nx|\.ifs|\.img|\.tar|\.bin)' inventory/archive-list.txt | head -n 250 || true
+          grep -iE '^Path = .*common/tools' inventory/archive-list.txt || true
+          grep -inE 'autorun|UserSwdl|customer|automatic' inventory/config/metainfo2.txt || true
