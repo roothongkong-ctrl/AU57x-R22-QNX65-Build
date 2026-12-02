@@ -1,0 +1,50 @@
+name: K1006 configuration cache (READ ONLY)
+on:
+  push:
+    paths:
+      - '.github/workflows/k1006-config-cache.yml'
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Find retained original
+        id: source
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GH_REPO/actions/artifacts?per_page=100" | jq -cs '[.[].artifacts[] | select(.expired == false and .name == "Audi-K1006-2-original")] | sort_by(.expires_at) | last' > /tmp/source.json
+          jq -e '.id' /tmp/source.json
+          echo "id=$(jq -r .id /tmp/source.json)" >> "$GITHUB_OUTPUT"
+          echo "run=$(jq -r .workflow_run.id /tmp/source.json)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: inventory
+          key: k1006-config-v1-${{ steps.source.outputs.id }}
+      - name: Extract configuration only
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p inventory original
+          gh run download "${{ steps.source.outputs.run }}" -n Audi-K1006-2-original -D original
+          archive=$(find original -name 'MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z' -print -quit)
+          test -n "$archive"
+          7z l -slt "$archive" > inventory/archive-list.txt
+          7z x "$archive" -oinventory/config -r 'metainfo2.txt' 'Swdlautorun.txt' '_Swdlautorun.txt' 'finalScript*.sh' 'update_run.sh' -y
+          sha256sum "$archive" > inventory/archive-sha256.txt
+      - name: Report configuration paths
+        run: |
+          find inventory -type f -printf '%P %s bytes\n'
+          find inventory/config -iname metainfo2.txt -exec grep -inE 'script|autorun|train|variant|region|signature' {} \; || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: K1006-config-inventory
+          path: inventory
+          retention-days: 30
