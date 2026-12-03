@@ -1,0 +1,85 @@
+name: LIVI protocol ARMv7 object for QNX lab (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/livi-qnx-link-lab.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cross-object:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Build isolated ARMv7 protocol-only test object
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/livi-qnx"
+          mkdir -p "$work/src" report
+          pin=58af32ab0fd3da5868bdea3bee126abb10ff6e67
+          git init -q "$work/upstream"
+          git -C "$work/upstream" config core.sparseCheckout true
+          printf '/native/crates/iap2-link/\n/LICENSE\n/NOTICE\n' > "$work/upstream/.git/info/sparse-checkout"
+          git -C "$work/upstream" fetch --depth 1 --filter=blob:none https://github.com/f-io/LIVI.git "$pin"
+          git -C "$work/upstream" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$work/upstream" rev-parse HEAD)" = "$pin"
+          cp "$work/upstream/native/crates/iap2-link/src/"*.rs "$work/src/"
+          cp "$work/upstream/"{LICENSE,NOTICE} report/
+          python3 - "$work/src" <<'PY'
+          import sys
+          from pathlib import Path
+          d=Path(sys.argv[1])
+          p=d/"lib.rs";s=p.read_text()
+          for a,b in (("use std::collections::VecDeque;","use alloc::collections::VecDeque;\nuse alloc::{vec, vec::Vec};"),
+                      ("use std::fmt;","use core::fmt;"),("std::mem::take","core::mem::take")):
+              assert s.count(a)==1,a
+              s=s.replace(a,b)
+          p.write_text("#![no_std]\nextern crate alloc;\n"+s)
+          p=d/"frame.rs";p.write_text("use alloc::vec::Vec;\n"+p.read_text())
+          PY
+          cat >> "$work/src/lib.rs" <<'RS'
+          /* QNX lab harness. No network, device, authentication or app code. */
+          use core::alloc::{GlobalAlloc, Layout};
+          unsafe extern "C" {
+              fn lab_alloc(size: usize, alignment: usize) -> *mut u8;
+              fn lab_free(ptr: *mut u8);
+              fn lab_abort() -> !;
+          }
+          struct LabAllocator;
+          unsafe impl GlobalAlloc for LabAllocator {
+              unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+                  unsafe { lab_alloc(l.size(),l.align()) }
+              }
+              unsafe fn dealloc(&self, p: *mut u8, _: Layout) {
+                  unsafe { lab_free(p) }
+              }
+          }
+          #[global_allocator]
+          static ALLOC: LabAllocator = LabAllocator;
+          #[panic_handler]
+          fn panic(_: &core::panic::PanicInfo<'_>) -> ! { unsafe { lab_abort() } }
+          #[unsafe(no_mangle)]
+          pub extern "C" fn livi_link_lab_roundtrip() -> i32 {
+              let link=LinkEngine::new(LinkConfig::default());
+              let wire=link.local_params().to_bytes();
+              if wire.is_empty() || SyncParams::parse(&wire).as_ref()!=Some(link.local_params()) {
+                  return 1;
+              }
+              0
+          }
+          RS
+          rustup target add armv7a-none-eabi
+          rustc --edition=2024 --crate-name livi_link_lab --crate-type staticlib \
+            --target armv7a-none-eabi -C panic=abort -C opt-level=2 "$work/src/lib.rs" -o report/liblivi_link_lab.a
+          cp -r "$work/src" report/
+          rustc --version > report/rust-version.txt
+          printf '%s\n' "$pin" 'GPL-3.0-or-later, see NOTICE' 'ARMv7 object only; not a QNX execution, not usable in a vehicle.' > report/SCOPE.txt
+          (cd report && sha256sum liblivi_link_lab.a src/*.rs > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: livi-link-armv7-object-for-qnx-NO-INSTALL
+          path: report/
+          if-no-files-found: error
+          retention-days: 14
