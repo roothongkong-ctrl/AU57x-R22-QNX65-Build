@@ -1,0 +1,92 @@
+name: MU1005 first connection native service preflight (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/mu1005-first-connection-stock-preflight.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  preflight:
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        task: [launch-provenance, dependency-closure]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      TASK: ${{ matrix.task }}
+    steps:
+      - uses: actions/cache/restore@v4
+        id: stock
+        with:
+          path: |
+            ${{ runner.temp }}/si-start/startup-tree/filesystems
+            ${{ runner.temp }}/si-start/startup-tree/metadata
+            ${{ runner.temp }}/si-start/app-tree/filesystems
+            ${{ runner.temp }}/si-start/app-tree/metadata
+          key: mu1005-native-startup-source-6946216d1f87f073-r582-v1
+      - name: Check new integration prerequisites without another VM boot
+        run: |
+          set -euo pipefail
+          test "${{ steps.stock.outputs.cache-hit }}" = true
+          mkdir -p evidence
+          python3 - <<'PY'
+          import os,pathlib,json,hashlib,re,subprocess,collections
+          from concurrent.futures import ThreadPoolExecutor
+          P=pathlib.Path
+          root=P(os.environ["RUNNER_TEMP"])/"si-start"
+          stage=root/"startup-tree/filesystems/stage2"
+          app=root/"app-tree/filesystems/MMX2/app/70/default/app.img"
+          provider=app/"eso/bin/apps/persistenceTNG_mibhigh"
+          assert hashlib.sha256(provider.read_bytes()).hexdigest()=="706561a8b005a2896ef7e1c99ccc69643de16f1ad3f119213f325edf604adfb7"
+          assert hashlib.sha256((stage/"eso/lib/libcomm.so").read_bytes()).hexdigest()=="4b2247438d50e34e34f62054f1fe94ff7d1e72b8194ca94a07dfd074cc7faa3f"
+          assert hashlib.sha256((stage/"eso/lib/libservmngt.so").read_bytes()).hexdigest()=="82ad4ab2e0393f208ef9b5bfc3058f06a4e04dfd18f45af7aefbcd56291c33b3"
+          bases=[root/"startup-tree/filesystems",app]
+          paths=[p for b in bases for p in b.rglob("*") if p.is_file() and not p.is_symlink()]
+          if os.environ["TASK"]=="launch-provenance":
+              # Exact newly located service executable references only.
+              # No numeric vehicle attributes, authorization values or raw command export.
+              configs=[p for p in paths if p.suffix.lower() in (".json",".xml",".cfg",".conf",".ini",".txt",".sh",".lua",".properties") and p.stat().st_size<=8*1024*1024]
+              def inspect(p):
+                  b=p.read_bytes()
+                  if b"\0" in b[:4096]:return None
+                  hits=[i for i,s in enumerate(b.splitlines(),1) if b"persistenceTNG_mibhigh" in s]
+                  return {"path":str(p.relative_to(root)),"lines":hits[:50],"count":len(hits),"sha256":hashlib.sha256(b).hexdigest()} if hits else None
+              with ThreadPoolExecutor(max_workers=10) as pool:
+                  found=[r for r in pool.map(inspect,configs) if r]
+              report={"scope":"exact executable reference provenance, not actual launch or configuration values","configs_examined":len(configs),"launch_reference_candidates":found}
+          else:
+              byname=collections.defaultdict(list)
+              for p in paths:byname[p.name].append(p)
+              def dynamic(p):
+                  s=subprocess.run(["readelf","-dW",str(p)],capture_output=True,text=True,timeout=20,check=True).stdout
+                  return re.findall(r"\(NEEDED\).*?\[([^\]]+)\]",s),re.findall(r"\(SONAME\).*?\[([^\]]+)\]",s)
+              needed,_=dynamic(provider)
+              def inspect(n):
+                  matches={}
+                  files=[p for name,ps in byname.items() if name==n or name.startswith(n+".") for p in ps]
+                  for p in files:
+                      b=p.read_bytes()
+                      if not b.startswith(b"\x7fELF"):continue
+                      h=hashlib.sha256(b).hexdigest()
+                      if h in matches:
+                          matches[h]["paths"].append(str(p.relative_to(root)));continue
+                      deps,soname=dynamic(p)
+                      if p.name!=n and soname!=[n]:continue
+                      matches[h]={"paths":[str(p.relative_to(root))],"soname":soname,"needed":deps}
+                  return {"dependency":n,"identities":matches,"status":"UNIQUE_STATIC_CANDIDATE" if len(matches)==1 else ("NOT_FOUND" if not matches else "AMBIGUOUS")}
+              with ThreadPoolExecutor(max_workers=10) as pool:
+                  rows=list(pool.map(inspect,needed))
+              report={"scope":"direct original provider dependency closure candidates, no runtime loader proof","direct_dependencies":rows,"unique_candidates":sum(r["status"]=="UNIQUE_STATIC_CANDIDATE" for r in rows),"unresolved":[r["dependency"] for r in rows if r["status"]!="UNIQUE_STATIC_CANDIDATE"]}
+          report.update({"prior_evidence":[47229252967,47229556887,47230911400],"production_changes":False,"real_phone":False,"installable":False})
+          P("evidence/preflight.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MU1005-first-connection-${{ matrix.task }}-NO-INSTALL
+          path: evidence/
