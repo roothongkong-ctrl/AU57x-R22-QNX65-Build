@@ -35,7 +35,7 @@ jobs:
           assert all(b.is_dir() for b in bases)
           paths=[p for b in bases for p in b.rglob("*") if not p.is_symlink() and p.is_file()]
           # Different question from prior key/value and RCC searches: exact provider executable location and ELF dependency provenance.
-          targets=[p for p in paths if p.name=="persistence_mibhigh" or p.name.startswith("persistence_mibhigh.")]
+          targets=[p for p in paths if p.name=="persistenceTNG_mibhigh" or p.name.startswith("persistenceTNG_mibhigh.")]
           def inspect(p):
               data=p.read_bytes()
               row={"path":str(p.relative_to(root)),"bytes":len(data),"sha256":hashlib.sha256(data).hexdigest(),"elf":data.startswith(b"\x7fELF")}
@@ -43,6 +43,8 @@ jobs:
                   d=subprocess.run(["readelf","-dW",str(p)],capture_output=True,text=True,timeout=30)
                   row["needed"]=re.findall(r"Shared library: \[([^\]]+)\]",d.stdout)
                   row["dependency_read_ok"]=d.returncode==0
+                  sym=subprocess.run(["readelf","--wide","--dyn-syms",str(p)],capture_output=True,text=True,timeout=30)
+                  row["ordinary_ipc_imports"]=sorted(set(m.group(0) for m in re.finditer(r"\b(?:MsgSend(?:v|nc)?|MsgReceive(?:v)?|MsgReply(?:v)?|name_attach|name_open|dlopen|dlsym|pthread_create|ConnectAttach)\b",sym.stdout)))
               return row
           with ThreadPoolExecutor(max_workers=20) as pool:
               found=list(pool.map(inspect,targets))
@@ -55,8 +57,9 @@ jobs:
                   if not isinstance(e,dict) or e.get("type")!="symlink":continue
                   name=str(e.get("path",""))
                   target=str(e.get("target",""))
-                  if P(name).name=="persistence_mibhigh" or P(target).name=="persistence_mibhigh":
+                  if P(name).name=="persistenceTNG_mibhigh" or P(target).name=="persistenceTNG_mibhigh":
                       links.append({"metadata":str(p.relative_to(root)),"path":name,"target":target})
+          # The service name differs from its executable name in a public MHI2 process listing; verify against this exact stock image.
           report={"scope":"cached MMX exact executable and metadata link lookup; no firmware writes, no recovered values or authorization changes","files_indexed":len(paths),"max_workers":20,"provider_candidates":found,"provider_links":links,"status":"CANDIDATE_FOUND" if found or links else "NOT_FOUND_IN_CACHED_MMX"}
           P("evidence/provider-location.json").write_text(json.dumps(report,indent=2)+"\n")
           print(json.dumps(report,indent=2))
