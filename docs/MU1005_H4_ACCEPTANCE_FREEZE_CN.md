@@ -34,3 +34,11 @@
 - run47163368156 job144456656778 SUCCESS仅代表观测完成：broker attempts=6、registered markers=38、keypanel_registered=false、feature publication markers=0、traceback=0；上游 rcc_peer.py:114-120 在发送注册请求后立即打印 Registered，并不是原厂确认。guest_btstack_observed=true，scan_enable=0，inquiry/create/ACL/RFCOMM均0。无真实iPhone/MFi/owner。冻结该配置的再次启动。
 - 直接读取既存R612 artifact15459582748 (uart.log 2058行)，不是重跑测试：L486 persistence_mibhigh startup timeout；L940 smartphone_integrator startup timeout，L956 traceserver connected；L1178/1181/1184 RCC persistence backend subscription timeout；L1182/1185 手机集成 IPersistenceA.subscribe backend timeout；L1199/1200/1204/1207 connectionmanager IPersistenceA.subscribe backend timeout。L1547/1549/1576/1588 明确原厂进程存在记录。超时证明该模拟环境持久化服务链未正常工作，不证明实车存在该缺陷，也不是唯一无线阻塞原因。
 - 上游固定78b8cb2d34d7c08f34fc33c0cab1ab960edfc000 的 rcc_services.py/ rcc_persistence.py 已有 Attributes subscribe 实现，上一轮RCC已包含；不可再重写。vehicle_profile.json 两个通用诊断属性存在，另外两个连接管理属性仅Porsche分支有初始化；绝不套用异固件值或人为启用FEC。最新RCC原始会话日志未归档，只有计数，无法确认原厂是否实际调用Attributes及收到回复。下一步仅在能新增实际服务应答观测或获得本机合法配置证据时验证该边界；不把补齐配置猜测当认证成功。保留既有有线及仪表，无实车写入，无安装包。
+
+## 47203263238 配置缺口按调用者缩小范围
+- job144600400246 已完成，旧R612 UART实际24个不同namespace/key，通用vehicle_profile.json覆盖8个，16个未定义。这里的覆盖仅是通用fixture存在同名属性，不能证明值适用于MU1005。job144600399534查询时仍在运行，唯一新增整机观测是原厂Attributes代理连接、请求与回复发送，不再启动同类VM。
+- 本轮直接解析既存artifact15459582748/uart.log，把后端超时与随后8行内相同key的IPersistenceA调用者关联；只接受唯一namespace/key候选，未发现无法唯一关联的匹配调用。该关联是日志时序证据，并非传输级身份认证。
+- smartphone_integrator: 28180695:1、28442848:100，通用fixture均已有；bluetoothProc: 上述两项和46924065:400均已有。二者原先仍超时，故优先验证Attributes真实应答，不能把16项缺失直接当作根因。
+- connectionmanager: 28180695:1、28442848:100已有；明确缺0:3221356586、0:3221356610。必须保持本机真实配置及授权，不套用Porsche分支，不自行填启用位。
+- telephoneProc另有10项未覆盖（与connectionmanager共享0:3221356586）；其余涉及media、medialauncher、MMXDiagService、sseProc、EsoPosProviderProcess。不要因24项覆盖表而推断全部是无线CarPlay必需参数。
+- 验收顺序: 先取得正在运行专项的真实Attributes请求/回复计数，若已有项仍无请求则排查broker/代理，不补数据；若原厂请求但无回复则定位协议/发送；若有效回复后才有明确缺项错误，则只核验实际相关属性的合法来源。没有新的明确差异，不启动额外重复CI。无线iAP2和真实MFi仍未验证，NO INSTALL。
