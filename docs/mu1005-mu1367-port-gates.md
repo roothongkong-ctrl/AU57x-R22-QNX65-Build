@@ -12,3 +12,9 @@
 下一关只看新增证据：准确对应 MU1005 的候选接收端/接口，能把真实 iPhone 的无线请求传给正常认证路径。满足后才把现成的交接和恢复代码接起来做增量验证。最终驻车一次验收：无 USB、无盒首连，主屏有画面和车载声音，断开后自动重连，再确认原厂有线和仪表未受影响。
 
 本文件为兼容性记录，不包含上游代码、原厂二进制、实车日志或安装操作。
+
+## 接收端复核
+
+- [MU1367 v1.6.1 验证清单](https://github.com/tomasz-twardzicki/MHI2-Carplay-Maps/blob/main/MU1367/wireless-native/stable/VERIFICATION.json) 单独记录真实车辆运行与 QNX 安装流程测试。后者未执行接收器主程序，也未打开硬件。清单中的独立接收器 SHA-256 为 `f195665b0e9fb8a592618e64b7201ddfc536a9b082c6dd35db214b99d5e01de1`，与本项目已有的 omonob 接收端记录相符。不同发布名称不代表另一套可直接适配的接收器。
+- [MHI2Q 项目](https://github.com/congobg/MHI2Q_WiFi_CarPlay/blob/main/docs/README.md) 补充了 3638/MU0917 在相同 Qualcomm 平台上的初测，以及 5092 的无线画面/控制记录。这是不同平台的借鉴，不是 MU1005 的入口或认证证据。
+- 决策：不再基于同一接收器换发布名重复跑通用模拟。没有适配 MU1005 且保留正常认证的接入证据，保持不安装、不交叉刷写。
