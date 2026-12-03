@@ -43,3 +43,7 @@
 ## 未来一次真机验证的可选取证
 
 [Apple 的诊断目录](https://developer.apple.com/feedback-assistant/profiles-and-logs/?platform=ios) 列有 iOS CarPlay 专项日志与说明。当前未验证其具体日志字段或对这台车的覆盖。它只作补充，不是开启功能的配置，也不是安装前必做项。默认仅用车机最小日志与一次尝试的时间判断；仅在车机看不出请求是否启动时，征得同意再比对同一时段的 iPhone 相关片段。不把缺少手机日志项当成失败，不收集或公开整份手机系统日志，不重复普通蓝牙、Wi-Fi 和有线基线。候选接收端未就绪前，不要求另做一次上车采集。
+
+## Joey MU0678 路线试配前检查
+
+[Joey 的状态文档](https://github.com/joeyQuery/MHI2-wirelessCarPlay/blob/main/STATUS.md) 区分了两条链：MU0678 有原厂蓝牙 iAP 端点的实现证据，而生产 CarPlay 使用的是有线路径；尚未证实两条链可以在真机无 USB 条件下接起来。[MU1005 精确固件清单](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/47076083039) 的 778 个原厂程序/库只发现一个同类服务名称，没有找到同样的设备路径标记。[动态依赖对照](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/47081079036) 也没有识别到对应服务提供者。以上静态证据不排除间接或动态提供，只是不足以据此连接。结论：借鉴他把原厂蓝牙与有线接收链分开验证的方法，不照抄端点或配置，也不将其当成试装包。
