@@ -284,9 +284,8 @@ jobs:
           s=s[:a]+s[b:]
           a=s.index("            elif kind == 4 and flow.get('client') == 'features':")
           b=s.index("            elif kind == 4 and flow.get('active'):",a)
-          s=s[:a]+"""            elif kind == 4 and flow.get('client') == 'features':
-                raise RuntimeError('Feature-state publication disabled in this experiment')
-"""+s[b:]
+          s=s[:a]+("            elif kind == 4 and flow.get('client') == 'features':\n"
+                   "                raise RuntimeError('Feature-state publication disabled in this experiment')\n")+s[b:]
           s=s.replace("        self.feature_states = state_vector()  # Configuration applies at startup.","")
           assert "self.feature_states" not in s
           compile(s,str(p),"exec")
@@ -300,8 +299,8 @@ jobs:
           rccpid=$!
           trap 'kill "$peerpid" "$rccpid" 2>/dev/null || true' EXIT
           sleep 2
-          kill -0 "$rccpid" || { echo "RCC companion exited before boot"; exit 1; }
-                    export MHI2_CONSOLE="file:$RUNNER_TEMP/uart-h4.log"
+          kill -0 "$rccpid" || { echo "RCC companion exited before boot"; tail -12 "$RUNNER_TEMP/rcc-peer.log"; exit 1; }
+          export MHI2_CONSOLE="file:$RUNNER_TEMP/uart-h4.log"
           set +e
           timeout --signal=TERM --kill-after=10s 480s bash emulator/tools/mhi2/run.sh "$RUNNER_TEMP/mu1005-media" -nic user,model=mv8787-sdio,id=wifi -chardev "pipe,id=rcceth,path=$rcc" -chardev socket,id=bt,host=127.0.0.1,port=45551 -global mv8787-sdio.bluetooth-chardev=bt -d guest_errors -D "$RUNNER_TEMP/h4-devices.log" > "$RUNNER_TEMP/h4-host.log" 2>&1
           code=$?
