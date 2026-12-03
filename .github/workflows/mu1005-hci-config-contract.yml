@@ -1,0 +1,120 @@
+name: MU1005 initialization config contract and observed lengths (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/mu1005-hci-config-contract.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  contract:
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        scope: [standard-read-write, audio-parameters, reset-and-forward]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      SCOPE: ${{ matrix.scope }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Execute the actual emulator config dispatcher without another firmware boot
+        run: |
+          python3 - <<'PY'
+          import collections,os,pathlib,textwrap,types
+          p=pathlib.Path(".github/workflows/mu1005-h4-marvell-audio-config.yml")
+          s=p.read_text()
+          a=s.index("                  config={")
+          b=s.index("                  buf=bytearray()",a)
+          responses,forwarded=[],[]
+          ns={"counts":collections.Counter(),"save":lambda:None,
+              "src":types.SimpleNamespace(data_received=forwarded.append),
+              "ctrl":types.SimpleNamespace(host=types.SimpleNamespace(on_packet=responses.append))}
+          exec(compile(textwrap.dedent(s[a:b]),str(p),"exec"),ns)
+          send=ns["dispatch"]
+          def cmd(op,p=b""):
+              return bytes([1,op&255,op>>8,len(p)])+p
+          def check(op,p,body):
+              n=len(responses)
+              send(cmd(op,p))
+              assert len(responses)==n+1,(op,p,responses)
+              assert responses[-1]==bytes([4,14,3+len(body),1,op&255,op>>8])+body,(op,responses[-1])
+          ok=b"\x00"
+          invalid=b"\x12"
+          mode=os.environ["SCOPE"]
+          if mode=="standard-read-write":
+              check(0x0c17,b"",ok+bytes.fromhex("0020"))
+              check(0x0c18,bytes.fromhex("3412"),ok)
+              check(0x0c17,b"",ok+bytes.fromhex("3412"))
+              check(0x0c18,b"\x00\x00",invalid)
+              check(0x0c17,b"",ok+bytes.fromhex("3412"))
+              for i in range(3):
+                  check(0x0c45,bytes([i]),ok)
+                  check(0x0c44,b"",ok+bytes([i]))
+              check(0x0c45,b"\x03",invalid)
+              check(0x0c44,b"",ok+b"\x02")
+              check(0x0c58,b"",ok+b"\x00")
+              check(0x0c58,b"\x00",invalid)
+          elif mode=="audio-parameters":
+              for op,n in ns["audio_lengths"].items():
+                  payload=bytes([1])*n
+                  check(op,payload,ok)
+                  assert ns["audio_settings"][op]==payload
+                  for wrong in [b"",bytes(n+1)]:
+                      check(op,wrong,invalid)
+                      assert ns["audio_settings"][op]==payload
+              check(0xfc1d,b"\x02",invalid)
+          elif mode=="reset-and-forward":
+              check(0x0c18,b"\x01\x00",ok)
+              check(0xfc1d,b"\x01",ok)
+              for op in [0xfc0f,0xfcff,0x0401,0x0405,0x0411,0x0c0b,0x0c0c]:
+                  packet=cmd(op)
+                  send(packet)
+                  assert forwarded[-1]==packet
+              acl=bytes.fromhex("0201000000")
+              send(acl)
+              assert forwarded[-1]==acl
+              packet=cmd(0x0c03)
+              send(packet)
+              assert forwarded[-1]==packet
+              assert not ns["audio_settings"]
+              check(0x0c17,b"",ok+bytes.fromhex("0020"))
+              check(0x0c44,b"",ok+b"\x00")
+          else:
+              raise AssertionError(mode)
+          print("ACTUAL_CONFIG_DISPATCH_CONTRACT_PASS",mode)
+          PY
+  observed-lengths:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compare actual previous native trace lengths to current explicit config model
+        run: |
+          set -euo pipefail
+          mkdir -p prior evidence
+          gh run download 46591566661 --repo "$GITHUB_REPOSITORY" --name R612-MU1005-native-boot-NO-INSTALL --dir prior
+          python3 - <<'PY'
+          import ast,collections,json,pathlib,re
+          P=pathlib.Path
+          s=P(".github/workflows/mu1005-h4-marvell-audio-config.yml").read_text()
+          model=ast.literal_eval(re.search(r"audio_lengths=(\{[^\n]+\})",s).group(1))
+          trace=next(P("prior").rglob("host.log")).read_text(errors="replace")
+          obs=collections.defaultdict(set)
+          for op,n in re.findall(r"mv8787: HCI ([0-9a-fA-F]{4}) plen=(\d+)",trace):
+              obs[int(op,16)].add(int(n))
+          rows=[{"opcode":f"{op:04x}","model_length":n,"observed_lengths":sorted(obs[op]),"matches":obs[op]=={n}} for op,n in model.items()]
+          report={"source_run":46591566661,"rows":rows,"scope":"payload length only, not physical audio behavior or authentication"}
+          P("evidence/length-check.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          assert all(r["matches"] for r in rows),"at least one observed parameter length differs"
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MU1005-HCI-config-length-check-NO-INSTALL
+          path: evidence/
