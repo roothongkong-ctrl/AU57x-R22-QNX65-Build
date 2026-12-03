@@ -1,0 +1,95 @@
+name: MU1005 notification receiver in original system files (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/mu1005-ooc-receiver-map.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@v4
+        id: startup
+        with:
+          path: |
+            ${{ runner.temp }}/si-start/startup-tree/filesystems
+            ${{ runner.temp }}/si-start/startup-tree/metadata
+            ${{ runner.temp }}/si-start/app-tree/filesystems
+          key: mu1005-native-startup-source-6946216d1f87f073-r582-v1
+      - name: If needed recover original files from retained firmware, not the NAS
+        if: steps.startup.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/si-start"
+          mkdir -p "$work" firmware
+          gh run download 46358199533 --repo "$GITHUB_REPOSITORY" --name Audi-K1006-2-original --dir firmware
+          archive="$PWD/firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z"
+          echo "6946216d1f87f073aefc873a4252b9b952d261e3b9fd2fedf403d26ea2f2db94  $archive" | sha256sum -c -
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq p7zip-full liblzo2-2 binutils
+          git init -q "$work/toolkit"
+          git -C "$work/toolkit" fetch --depth 1 https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C "$work/toolkit" checkout -q --detach FETCH_HEAD
+          git init -q "$work/qnxmount"
+          git -C "$work/qnxmount" fetch --depth 1 https://github.com/NetherlandsForensicInstitute/qnxmount.git 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C "$work/qnxmount" checkout -q --detach FETCH_HEAD
+          python3 -m venv "$work/venv"
+          "$work/venv/bin/pip" install kaitaistruct==0.11 crcmod==1.7
+          "$work/venv/bin/python" tools/mu1005_extract_stage2.py "$archive" "$work/startup-tree" --toolkit "$work/toolkit" --qnxmount "$work/qnxmount" --report "$work/startup.json"
+          if ! find "$work/startup-tree/filesystems" -type f -name servicemgrmibhigh -print -quit | grep -q .; then
+            python3 tools/mu1005_extract_app70.py "$archive" "$work/app70/app.img"
+            "$work/venv/bin/python" "$work/toolkit/tools/extract_firmware.py" --source "$work/app70/app.img" --output "$work/app-tree" --variant 70 --qnxmount-root "$work/qnxmount" > "$work/app-extraction.json"
+          fi
+      - name: Fingerprint original receiver and compare local startup identifiers
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP/si-start" <<'PY'
+          from pathlib import Path
+          import hashlib,json,re,subprocess,sys
+          root=Path(sys.argv[1])
+          pinned="c57d3e1ea2032122c9237ab149b4f60f416cdef572e5833c58bee6b6f868d1ea"
+          def role(p):
+              return p.is_file() and not p.is_symlink()
+          resources={}
+          for p in sorted(root.rglob("*")):
+              if "filesystems" not in p.relative_to(root).parts or p.name not in {"libooc_fw.so","servicemgrmibhigh","servicemgr.json","framework.json"} or not role(p):continue
+              name=p.relative_to(root).as_posix()
+              b=p.read_bytes()
+              row={"size":len(b),"sha256":hashlib.sha256(b).hexdigest()}
+              if b.startswith(b"\x7fELF"):
+                  o=subprocess.check_output(["strings","-a",str(p)],text=True,errors="replace",timeout=30)
+                  row["identifiers"]=sorted(set(re.findall(r"[A-Za-z_][A-Za-z_0-9]*(?:StartupMode|StartUpMode|startupMode|STARTUP_MODE)[A-Za-z_0-9]*|(?:StartupMode|StartUpMode|startupMode|STARTUP_MODE)[A-Za-z_0-9]*",o)))[:60]
+                  row["mode_log"]="Startup mode:" in o
+                  row["wait_timeout"]="TIMEOUT ON WAITING FOR OOC STARTUP-MODE" in o
+              else:
+                  t=b.decode(errors="replace")
+                  row["mentions_target"]="smartphone_integrator" in t
+                  row["mentions_ooc"]=bool(re.search(r"\booc\b",t,re.I))
+                  row["startup_section"]=bool(re.search(r'"startup"\s*:',t))
+              resources[name]=row
+          sender=[n for n,v in resources.items() if n.endswith("/libooc_fw.so") and v["sha256"]==pinned]
+          waiter=[n for n,v in resources.items() if n.endswith("/servicemgrmibhigh") and v.get("wait_timeout")]
+          report={"sender_matching_prior_sha":sender,"receiver_with_exact_timeout_marker":waiter,"files":resources,
+                  "runtime_delivery_observed":False,"installable":False}
+          out=Path("report-only");out.mkdir()
+          (out/"ooc-receiver-map.json").write_text(json.dumps(report,indent=2)+"\n")
+          print("OOC_RECEIVER_MAP",json.dumps(report))
+          assert len(sender)==1,"pinned stage2 sender not uniquely located"
+          assert waiter,"consumer log marker is not in the inspected system files"
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MU1005-original-notification-receiver-NO-INSTALL
+          path: report-only/
+          retention-days: 14
+          if-no-files-found: warn
