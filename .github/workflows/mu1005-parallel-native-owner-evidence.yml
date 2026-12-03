@@ -1,0 +1,135 @@
+name: MU1005 parallel native owner evidence (NO REBOOT)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/mu1005-parallel-native-owner-evidence.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  exact-process-evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reuse native boot artifact and distinguish exact process names
+        run: |
+          set -euo pipefail
+          mkdir -p prior evidence
+          gh run download 46591566661 --repo "$GITHUB_REPOSITORY" --name R612-MU1005-native-boot-NO-INSTALL --dir prior
+          python3 - <<'PY'
+          import json,pathlib,re
+          P=pathlib.Path
+          real=(P("docs")/"R105196_R106_LIVE_PATH_CN.md").read_text()
+          names=("btstack","bluetooth","smartphone_integrator","connectivity_launcher","dio_manager","mm-ipod")
+          report={}
+          for f in P("prior").rglob("*"):
+              if not f.is_file() or f.suffix not in (".log",".txt"):continue
+              lines=f.read_text(errors="replace").splitlines()
+              rows={}
+              for name in names:
+                  pat=re.compile(r"(?<![\w-])"+re.escape(name)+r"(?![\w-])",re.I)
+                  hits=[i+1 for i,s in enumerate(lines) if pat.search(s)]
+                  explicit=[i+1 for i,s in enumerate(lines) if pat.search(s) and re.search(r"starting|spawn|launch|/eso/bin/apps/|pidin",s,re.I)]
+                  rows[name]={"mentions":len(hits),"first_line":hits[0] if hits else None,
+                              "startup_context_mentions":len(explicit),"first_startup_context_line":explicit[0] if explicit else None}
+              report[str(f.relative_to("prior"))]={"line_count":len(lines),"process_markers":rows}
+          assert report,"no retained text logs"
+          result={"source_run":46591566661,"r106_reference":"docs/R105196_R106_LIVE_PATH_CN.md",
+                  "r106_documented_names":[n for n in names if n in real],
+                  "retained_boot_logs":report,"scope":"exact names, no proof of alive processes from mentions; no repeated boot"}
+          P("evidence/process-evidence.json").write_text(json.dumps(result,indent=2)+"\n")
+          print(json.dumps(result,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MU1005-retained-exact-process-evidence-NO-INSTALL
+          path: evidence/
+  rcc-service-conflicts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compare companion service registrations with known original-owned services
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          git init -q upstream
+          git -C upstream remote add origin https://github.com/iscle/qemu-mhi2.git
+          git -C upstream fetch --depth 1 origin 78b8cb2d34d7c08f34fc33c0cab1ab960edfc000
+          git -C upstream checkout --detach FETCH_HEAD
+          python3 - <<'PY'
+          import json,pathlib
+          P=pathlib.Path
+          root=P("upstream/tools/mhi2")
+          schema=json.loads((root/"dsi_schema.json").read_text())["services"]
+          code=(root/"rcc_services.py").read_text()
+          peer=(root/"rcc_peer.py").read_text()
+          assert "self.definitions" in code and "def registrations(" in code
+          # Reconstruct the pinned companion registration selection, not guest ownership.
+          advertised=sorted(k for k in schema if (k.startswith("DSI") and k not in ("DSIPersistence","DSIKombiPictureServer")) or k in ("Attributes","FecManager"))
+          advertised+=["VideoConnection","DisplayPower","DisplayLvds"]
+          # Do not offer simulated Bluetooth, SI, FEC or network providers as originals.
+          # The actual R106 native Bluetooth and SI services remain authoritative.
+          excluded=[n for n in advertised if any(t in n.lower() for t in ("bluetooth","smartphone","fec","dataconnection","dataconfiguration","kombi","komo","video","swdl"))]
+          conservative=[n for n in advertised if n in ("Attributes","DisplayPower","DisplayLvds","DSIGeneralVehicleStates","DSICarVehicleStates","DSIPersonalization","DSIKeyPanel")]
+          result={"upstream":"78b8cb2d34d7c08f34fc33c0cab1ab960edfc000","advertised_schema_names":advertised,
+                  "potential_ownership_conflict_candidates":excluded,
+                  "minimal_companion_candidates":conservative,
+                  "direct_bluetooth_or_si_schema":[n for n in advertised if "bluetooth" in n.lower() or "smartphone" in n.lower()],
+                  "feature_publisher_present_in_upstream":"self.feature_states" in peer,
+                  "scope":"static selection for future isolation; candidate list is not verified native UUID ownership; no feature grants, auth, reboot or install"}
+          P("evidence/rcc-ownership.json").write_text(json.dumps(result,indent=2)+"\n")
+          print(json.dumps(result,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MU1005-RCC-registration-boundary-NO-INSTALL
+          path: evidence/
+  original-auth-handoff:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inventory retained original authentication and native owner outputs for integration, not another auth test
+        run: |
+          set -euo pipefail
+          mkdir -p auth owner evidence
+          gh run download 46456037163 --repo "$GITHUB_REPOSITORY" --name R454-stock-auth-caller-review-NO-INSTALL --dir auth
+          gh run download 46561072456 --repo "$GITHUB_REPOSITORY" --name R585-live-owner-queue-evidence-NO-INSTALL --dir owner
+          python3 - <<'PY'
+          import hashlib,json,pathlib
+          P=pathlib.Path
+          rows={}
+          for folder in ("auth","owner"):
+              files=[]
+              for f in sorted(P(folder).rglob("*")):
+                  if not f.is_file():continue
+                  b=f.read_bytes()
+                  row={"path":str(f.relative_to(folder)),"bytes":len(b),"sha256":hashlib.sha256(b).hexdigest()}
+                  if f.suffix==".json":
+                      try:
+                          obj=json.loads(b)
+                          if isinstance(obj,dict):row["top_level_keys"]=sorted(obj)
+                      except (ValueError,UnicodeError):pass
+                  files.append(row)
+              assert files,folder
+              rows[folder]=files
+          result={"retained_runs":{"auth":46456037163,"owner":46561072456},"artifacts":rows,
+                  "scope":"reuse actual retained evidence, no new MFi test or synthetic owner",
+                  "next_gate":"real native Bluetooth owner plus same-session stock MFi access; cannot declare installable from artifacts"}
+          P("evidence/auth-owner-reuse.json").write_text(json.dumps(result,indent=2)+"\n")
+          print(json.dumps(result,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MU1005-auth-owner-retained-handoff-NO-INSTALL
+          path: evidence/
