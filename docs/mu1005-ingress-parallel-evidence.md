@@ -33,3 +33,9 @@
 - [`r103-upstream-iap2-link-bridge`](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/commit/760fdbe7f89db972bf99d5f4c5201dc59383b965)
 - [`mu1005-stock-service-inventory`](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/commit/0d2e9522cadb9a76a06619d558d05040d5807da2)
 - [`mu1005-si-cprx-real-review`](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/commit/cf1509b874611986c01f51935ef7e3812d22ef2f)
+
+## 后续原厂启动记录
+
+- [R612](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46591566661) 已在模拟硬件上启动原厂蓝牙进程并记录控制器初始化。老 R143 缺蓝牙程序的现象不能外推到这个启动环境，但 R143 探针本身并未借此重新验证。
+- [后续原厂启动](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/47049683413) 没有原先的存储订阅超时，车机服务仍等待启动模式通知超时，手机集成进程出现但未报告就绪；记录明确无真实手机和物理认证设备。这个模型不能替代真实无线请求，也没有证明车机硬件不行。
+- 所以不为旧失败重复启动模拟器，也不据此去改实际车机。现阶段可推进的条件仍是同机无线接入证据或可验证的受支持接口。
