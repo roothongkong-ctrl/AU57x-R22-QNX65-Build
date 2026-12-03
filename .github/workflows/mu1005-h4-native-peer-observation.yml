@@ -1,0 +1,198 @@
+name: MU1005 native H4 peer observation (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/mu1005-h4-native-peer-observation.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native-h4-peer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare independent BR/EDR lab peer before restoring firmware
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bluez-test-tools python3-venv
+          command -v btvirt || { echo 'btvirt unavailable; stop before firmware preparation'; exit 1; }
+          python3 -m venv "$RUNNER_TEMP/bt-lab"
+          "$RUNNER_TEMP/bt-lab/bin/pip" install 'git+https://github.com/google/bumble.git@65e018a64812f14647a1bb32970c39032f3436a9'
+          btvirt --help > evidence/btvirt-help.txt 2>&1 || true
+          "$RUNNER_TEMP/bt-lab/bin/python" -c 'from bumble.device import Device; from bumble.rfcomm import Server,make_service_sdp_records; from bumble.transport import open_transport'
+      - name: Reuse R611 engine and media preparation, no engine rebuild
+        run: |
+          set -euo pipefail
+          mkdir -p evidence prior engine firmware bootstrap
+          gh run download 46588607632 --repo "$GITHUB_REPOSITORY" --name R611-emulator-engine-NO-INSTALL --dir engine
+          gh run download 46588607632 --repo "$GITHUB_REPOSITORY" --name R611-MU1005-media-report-NO-INSTALL --dir prior
+          binary=$(find engine -type f -name qemu-system-arm -print -quit)
+          sum=$(find engine -type f -name engine-sha256.txt -print -quit)
+          test -n "$binary" && test -n "$sum"
+          echo "$(awk '{print $1}' "$sum")  $binary" | sha256sum -c -
+          chmod +x "$binary"
+          echo "QEMU_SYSTEM_ARM=$PWD/$binary" >> "$GITHUB_ENV"
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          archive="$PWD/firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z"
+          echo "6946216d1f87f073aefc873a4252b9b952d261e3b9fd2fedf403d26ea2f2db94  $archive" | sha256sum -c -
+          gh release download mhi2-bootstrap-v1 -R iscle/qemu-mhi2 --pattern mhi2-bootstrap-v1.tar.zst --dir bootstrap
+          echo '4c4e8eaa5a693dcfe9ece461bca302549f6f66fc1de191ccc36af11a67e4186e  bootstrap/mhi2-bootstrap-v1.tar.zst' | sha256sum -c -
+          tar --zstd -xf bootstrap/mhi2-bootstrap-v1.tar.zst -C bootstrap
+          git init emulator
+          git -C emulator remote add origin https://github.com/iscle/qemu-mhi2.git
+          git -C emulator fetch --depth 1 origin 78b8cb2d34d7c08f34fc33c0cab1ab960edfc000
+          git -C emulator checkout --detach FETCH_HEAD
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq p7zip-full python3-cryptography libslirp0 libusb-1.0-0 libpixman-1-0 libglib2.0-0t64
+          7z x -y "$archive" "-o$RUNNER_TEMP/mu1005-extracted" 'metainfo2.txt' 'MMX2/qb-primary/50/default/qb_primary.img' 'MMX2/qb-recovery/50/default/qb_recovery.img' 'MMX2/mifs-stage1/70/default/mifs-stage1.img' 'MMX2/eifs/50/default/eifs.img' 'MMX2/mifs-stage2/70/default/mifs-stage2.img' 'MMX2/efs-sys/70/default/efs-system.img' 'MMX2/efs-pers/70/default/efs-persist.img' 'MMX2/app/70/default/app.img'
+          base=bootstrap/bootstrap-v1
+          /usr/bin/python3 emulator/tools/mhi2/prepare.py --extracted "$RUNNER_TEMP/mu1005-extracted" --base-nor "$base/nor.bin" --base-iram "$base/iram.bin" --base-emmc "$base/emmc-template.raw" --output "$RUNNER_TEMP/mu1005-media"
+          python3 - <<'PY'
+          import pathlib,os,json
+          P=pathlib.Path
+          old=json.loads(next(P("prior").rglob("media-manifest.json")).read_text())
+          new=json.loads((P(os.environ["RUNNER_TEMP"])/"mu1005-media/manifest.json").read_text())
+          assert old==new,"media recipe changed from R611"
+          PY
+      - name: Connect a real H4 backend and independent generic RFCOMM peer
+        run: |
+          set -euo pipefail
+          # TEST_ONLY: virtual radio and generic serial service. No iPhone identity,
+          # credentials, MFi stand-in, native pointer calls, pairing injection,
+          # persistent guest changes, or production install.
+          cat > "$RUNNER_TEMP/lab-peer.py" <<'PY'
+          import asyncio, json, sys
+          from bumble.core import UUID
+          from bumble.device import Device
+          from bumble.rfcomm import Server, make_service_sdp_records
+          from bumble.transport import open_transport
+
+          async def main():
+              async with await open_transport("tcp-client:127.0.0.1:45550") as t:
+                  d = Device.from_config_file_with_hci(sys.argv[1], t.source, t.sink)
+                  d.classic_enabled = True
+                  server = Server(d)
+                  def accepted(session):
+                      print("LAB_RFCOMM_ACCEPTED", flush=True)
+                      session.sink = lambda data: print("LAB_RX_BYTES", len(data), flush=True)
+                  ch = server.listen(accepted)
+                  handle = 0x10001
+                  d.sdp_service_records = {handle: make_service_sdp_records(handle, ch, UUID("1101"))}
+                  await d.power_on()
+                  await d.set_discoverable(True)
+                  await d.set_connectable(True)
+                  print("LAB_PEER_READY", ch, flush=True)
+                  await t.source.terminated
+          asyncio.run(main())
+          PY
+          printf '%s\n' '{"name":"MU1005 Lab Peer","class_of_device":7936}' > "$RUNNER_TEMP/peer.json"
+          cat > "$RUNNER_TEMP/h4-count.py" <<'PY'
+          import asyncio, collections, json, os, pathlib, struct
+          path = pathlib.Path("evidence/h4-summary.json")
+          counts = collections.Counter()
+          ops = collections.Counter()
+          events = collections.Counter()
+          def save():
+              tmp = path.with_suffix(".tmp")
+              tmp.write_text(json.dumps({"counts":dict(counts),"guest_command_opcodes":dict(ops),"controller_event_codes":dict(events)},indent=2)+"\n")
+              tmp.replace(path)
+          async def relay(reader, writer, direction):
+              buf = bytearray()
+              while data := await reader.read(65536):
+                  writer.write(data)
+                  await writer.drain()
+                  buf.extend(data)
+                  while buf:
+                      t = buf[0]
+                      header = {1:4,2:5,3:4,4:3,5:5}.get(t)
+                      if header is None:
+                          counts[direction+"_unknown_type"] += 1
+                          buf.clear()
+                          break
+                      if len(buf) < header:
+                          break
+                      n = buf[3] if t in (1,3) else buf[2] if t==4 else int.from_bytes(buf[3:5],"little") & (0x3fff if t==5 else 0xffff)
+                      if len(buf)<header+n:
+                          break
+                      if direction=="guest_to_controller" and t==1:
+                          ops[f"{int.from_bytes(buf[1:3],'little'):04x}"] += 1
+                      if direction=="controller_to_guest" and t==4:
+                          events[f"{buf[1]:02x}"] += 1
+                      counts[f"{direction}_type_{t}"] += 1
+                      del buf[:header+n]
+                  save()
+          async def handle(gr,gw):
+              counts["guest_connections"] += 1
+              save()
+              cr,cw = await asyncio.open_connection("127.0.0.1",45550)
+              tasks = [asyncio.create_task(relay(gr,cw,"guest_to_controller")),asyncio.create_task(relay(cr,gw,"controller_to_guest"))]
+              try:
+                  done,pending=await asyncio.wait(tasks,return_when=asyncio.FIRST_COMPLETED)
+                  for t in done: t.result()
+              finally:
+                  for t in tasks:t.cancel()
+                  cw.close();gw.close();save()
+          async def main():
+              server=await asyncio.start_server(handle,"127.0.0.1",45551)
+              save()
+              async with server:await server.serve_forever()
+          asyncio.run(main())
+          PY
+          btvirt -t45550 > "$RUNNER_TEMP/btvirt.log" 2>&1 &
+          btpid=$!
+          peerpid= proxypid=
+          trap 'for p in "$peerpid" "$proxypid" "$btpid"; do if test -n "$p"; then kill "$p" 2>/dev/null || true; fi; done' EXIT
+          sleep 2
+          kill -0 "$btpid"
+          "$RUNNER_TEMP/bt-lab/bin/python" -u "$RUNNER_TEMP/lab-peer.py" "$RUNNER_TEMP/peer.json" > "$RUNNER_TEMP/peer.log" 2>&1 &
+          peerpid=$!
+          for i in $(seq 1 40); do
+            grep -q '^LAB_PEER_READY ' "$RUNNER_TEMP/peer.log" && break
+            kill -0 "$peerpid" || { tail -30 "$RUNNER_TEMP/peer.log"; exit 1; }
+            sleep 1
+          done
+          grep -q '^LAB_PEER_READY ' "$RUNNER_TEMP/peer.log"
+          python3 -u "$RUNNER_TEMP/h4-count.py" > "$RUNNER_TEMP/proxy.log" 2>&1 &
+          proxypid=$!
+          sleep 1
+          kill -0 "$proxypid"
+          export MHI2_CONSOLE="file:$RUNNER_TEMP/uart-h4.log"
+          set +e
+          timeout --signal=TERM --kill-after=10s 180s bash emulator/tools/mhi2/run.sh "$RUNNER_TEMP/mu1005-media" -nic user,model=mv8787-sdio,id=wifi -chardev socket,id=bt,host=127.0.0.1,port=45551 -global mv8787-sdio.bluetooth-chardev=bt -d guest_errors -D "$RUNNER_TEMP/h4-devices.log" > "$RUNNER_TEMP/h4-host.log" 2>&1
+          code=$?
+          set -e
+          echo "$code" > evidence/guest-exit.txt
+          # Publish counts only. No raw HCI, pairing keys, OEM binary, or device identifiers.
+          python3 - <<'PY'
+          import json,os,pathlib
+          p=pathlib.Path("evidence/h4-summary.json")
+          data=json.loads(p.read_text())
+          peer=(pathlib.Path(os.environ["RUNNER_TEMP"])/"peer.log").read_text(errors="replace")
+          uart=pathlib.Path(os.environ["RUNNER_TEMP"])/"uart-h4.log"
+          native=uart.read_text(errors="replace") if uart.exists() else ""
+          o=data["guest_command_opcodes"]; c=data["counts"]
+          report={"h4_transport_observed":c.get("guest_to_controller_type_1",0)>0 and c.get("controller_to_guest_type_4",0)>0,
+                  "guest_btstack_observed":"/eso/bin/apps/btstack" in native,
+                  "guest_inquiry_command_count":o.get("0401",0),
+                  "guest_create_connection_command_count":o.get("0405",0),
+                  "guest_acl_packet_count":c.get("guest_to_controller_type_2",0),
+                  "generic_peer_ready":"LAB_PEER_READY " in peer,
+                  "generic_rfcomm_accept_count":peer.count("LAB_RFCOMM_ACCEPTED"),
+                  "real_iphone":False,"real_mfi":False,"iap2_owner_proven":False,"installable":False}
+          pathlib.Path("evidence/observation.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          assert report["generic_peer_ready"] and report["h4_transport_observed"],"independent H4 peer transport not established"
+          # Successful workflow means H4 transport observation only; no native outbound
+          # request or RFCOMM session is credited without its own observation.
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MU1005-native-H4-peer-observation-NO-INSTALL
+          path: evidence/
