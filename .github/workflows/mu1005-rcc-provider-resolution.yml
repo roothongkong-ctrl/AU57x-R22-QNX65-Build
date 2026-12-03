@@ -1,0 +1,70 @@
+name: MU1005 RCC original provider resolution (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/mu1005-rcc-provider-resolution.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  rcc-provider-resolution:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Reuse original partition parser and extract only the newly identified RCC system filesystem
+        run: |
+          set -euo pipefail
+          mkdir -p firmware extracted evidence
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          archive="$PWD/firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z"
+          echo "6946216d1f87f073aefc873a4252b9b952d261e3b9fd2fedf403d26ea2f2db94  $archive" | sha256sum -c -
+          7z x -y "$archive" -oextracted 'RCC/efs-system/31/default/efs-system.efs'
+          image="$PWD/extracted/RCC/efs-system/31/default/efs-system.efs"
+          test "$(stat -c %s "$image")" = 25165824
+          git init -q toolkit
+          git -C toolkit remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C toolkit fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C toolkit checkout --detach FETCH_HEAD
+          git init -q qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv "$RUNNER_TEMP/efs-venv"
+          "$RUNNER_TEMP/efs-venv/bin/pip" install kaitaistruct==0.10 crcmod==1.7
+          "$RUNNER_TEMP/efs-venv/bin/python" toolkit/tools/extract_firmware.py --source "$image" --output "$RUNNER_TEMP/rcc-only" --expected-sha256 "$(sha256sum "$image"|cut -d' ' -f1)" --qnxmount-root "$PWD/qnxmount" > "$RUNNER_TEMP/rcc-parser-private.log"
+          python3 - <<'PY'
+          import pathlib,os,json,re,uuid
+          P=pathlib.Path
+          root=next((P(os.environ["RUNNER_TEMP"])/"rcc-only/filesystems").rglob("_image_metadata.json")).parent
+          meta=json.loads((root/"_image_metadata.json").read_text())
+          # Match specific public interface identifiers, not raw values, device identifiers or keys.
+          uid=uuid.UUID("a58995e5-3a88-5f1a-9a3c-1786b9a38589")
+          patterns={"attributes_uuid_text":str(uid).encode(),"attributes_uuid_wire":uid.bytes,
+                    "attributes_uuid_le":uid.bytes_le,"persistence_job":b"AsiPersistenceAttributesJob",
+                    "persistence_interface":b"IPersistenceA","persistence_backend":b"persistence_mibhigh"}
+          groups={"service_config":r"\.(json|xml|cfg|conf|ini|sh)$","provider_filename":r"persist|attribute|broker"}
+          matches=[]; classifications={k:0 for k in groups}
+          scanned=0
+          for entry in meta["entries"]:
+              if entry.get("type")!="file":continue
+              p=root/entry["path"]
+              for k,pat in groups.items():
+                  classifications[k]+=bool(re.search(pat,entry["path"],re.I))
+              if p.stat().st_size>64*1024*1024:continue
+              b=p.read_bytes();scanned+=1
+              found=[k for k,v in patterns.items() if v in b]
+              if found:matches.append({"path":entry["path"],"matched_interfaces":found,"bytes":len(b),"elf":b.startswith(b"\x7fELF")})
+          result={"source":"RCC/efs-system/31/default/efs-system.efs","source_sha256":meta["source_sha256"],
+                  "filesystem_counts":meta["counts"],"scanned_files":scanned,"classification_counts":classifications,
+                  "provider_reference_candidates":matches,"scope":"new RCC filesystem only; exact interface references, not proof of provider ownership or valid vehicle values; no actual firmware writes or auth changes"}
+          P("evidence/rcc-provider.json").write_text(json.dumps(result,indent=2)+"\n")
+          print(json.dumps(result,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MU1005-RCC-provider-resolution-NO-INSTALL
+          path: evidence/
