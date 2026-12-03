@@ -16,7 +16,7 @@ function classify(events, {origin, attempt}) {
   for (const e of trace) {
     if (e.transport !== 'wireless') continue;
     if (phase === 'NO_REQUEST' && e.kind === 'request_received') phase = 'REQUEST_RECEIVED';
-    else if (phase === 'REQUEST_RECEIVED' && e.kind === 'auth_failed') phase = 'AUTH_FAILED';
+    else if (['REQUEST_RECEIVED', 'AUTH_ACCEPTED'].includes(phase) && e.kind === 'auth_failed') phase = 'AUTH_FAILED';
     else if (phase === 'REQUEST_RECEIVED' && e.kind === 'auth_accepted') phase = 'AUTH_ACCEPTED';
     else if (phase === 'AUTH_ACCEPTED' && e.kind === 'session_started') phase = 'SESSION_STARTED';
   }
