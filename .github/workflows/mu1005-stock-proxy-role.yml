@@ -1,0 +1,71 @@
+name: MU1005 stock iAP2 proxy role (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-stock-service-inventory]
+    paths: ['.github/workflows/mu1005-stock-proxy-role.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/mu1005-oem-elf
+        id: exact
+        with:
+          github-token: ${{ github.token }}
+      - name: Audit proxy dependencies and visible client and implementation roles
+        env:
+          OEM_ROOT: ${{ steps.exact.outputs.root }}
+        run: |
+          set -euo pipefail
+          mkdir report
+          python3 - <<'PY'
+          import concurrent.futures,hashlib,json,os,re,subprocess
+          from pathlib import Path
+          root=Path(os.environ["OEM_ROOT"]).resolve(strict=True)
+          files=[p for p in root.rglob("*") if p.is_file() and not p.is_symlink()]
+          name="libasimmxconnectivity_bluetooth_iapproxy.so"
+          sha="44883ed28e44a8f06b5308266510981e17b3ee59d737f73208cd76e11ffc1c80"
+          selected=[p for p in files if p.name==name and hashlib.sha256(p.read_bytes()).hexdigest()==sha]
+          assert selected and len(files)>6
+          p=selected[0]
+          def needed(f):
+              o=subprocess.run(["readelf","-dW",str(f)],capture_output=True,text=True,errors="replace",timeout=15)
+              return re.findall(r"\(NEEDED\).*?\[(.*?)\]",o.stdout)
+          def inspect(f):
+              x=subprocess.run(["readelf","--dyn-syms","--wide","--demangle",str(f)],capture_output=True,text=True,errors="replace",timeout=15).stdout
+              defined=set()
+              imported=set()
+              for l in x.splitlines():
+                  q=l.split(None,7)
+                  if len(q)==8 and re.fullmatch(r"\d+:",q[0]) and q[3] in {"FUNC","OBJECT"} and q[4] in {"GLOBAL","WEAK"}:
+                      (imported if q[6]=="UND" else defined).add(q[7].split("@")[0].strip())
+              return defined, imported
+          role=re.compile(r"(?:iap[ _:]*(?:device|services)|iap.*proxy)",re.I)
+          provider=re.compile(r"IapDevice(?:Services)?(?:Skeleton|Stub|Impl|Provider|Server)|(?:Skeleton|Stub|Impl|Provider|Server).*IapDevice",re.I)
+          driver=re.compile(r"^(?:resmgr_attach|name_attach|iofunc_.*|accept)$")
+          proxy_defined, proxy_imported=inspect(p)
+          found=sorted(x for x in proxy_defined if role.search(x))
+          def summarize(f):
+              deps=needed(f)
+              defined, imported=inspect(f)
+              peer=sorted(x for x in defined if provider.search(x))
+              binding=bool(set(found)&imported)
+              return {"file":f.name,"links_proxy_library":name in deps,"imports_proxy_symbols":binding,"defines_provider_like_symbols":len(peer)} if name in deps or binding or peer else None
+          with concurrent.futures.ThreadPoolExecutor(max_workers=20) as pool:
+              candidates=list(filter(None,pool.map(summarize,files)))
+          o={"scope":"Exact MU1005 app70 ARM ELFs; dynamic linkage only (no runtime IPC or configuration claim).","files_checked":len(files),"proxy_linked_libraries":needed(p),"proxy_defined_role_names":found,"proxy_imported_local_service_primitives":sorted(x for x in proxy_imported if driver.search(x)),"candidates":sorted(candidates,key=lambda row:row["file"]),"runtime_verified":False,"installable":False}
+          Path("report/proxy-role.json").write_text(json.dumps(o,indent=2)+"\n")
+          print("PROXY_ROLE",json.dumps(o))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MU1005-proxy-role-NO-INSTALL
+          path: report/proxy-role.json
+          if-no-files-found: error
+          retention-days: 14
