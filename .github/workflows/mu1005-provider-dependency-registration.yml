@@ -1,0 +1,138 @@
+name: MU1005 dependency lifecycle cross-reference (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/mu1005-provider-dependency-registration.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  dependency-decompile:
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        library: [libcomm.so, libservmngt.so, libirc_mmx_adapter.so]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TARGET_LIBRARY: ${{ matrix.library }}
+    steps:
+      - uses: actions/cache/restore@v4
+        id: stock
+        with:
+          path: |
+            ${{ runner.temp }}/si-start/startup-tree/filesystems
+            ${{ runner.temp }}/si-start/startup-tree/metadata
+            ${{ runner.temp }}/si-start/app-tree/filesystems
+            ${{ runner.temp }}/si-start/app-tree/metadata
+          key: mu1005-native-startup-source-6946216d1f87f073-r582-v1
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Resolve exact DT_NEEDED dependency and analyze distinct library
+        run: |
+          set -euo pipefail
+          test "${{ steps.stock.outputs.cache-hit }}" = true
+          mkdir -p evidence scripts ghidra
+          app="$RUNNER_TEMP/si-start/app-tree/filesystems/MMX2/app/70/default/app.img"
+          provider="$app/eso/bin/apps/persistenceTNG_mibhigh"
+          echo "706561a8b005a2896ef7e1c99ccc69643de16f1ad3f119213f325edf604adfb7  $provider" | sha256sum -c -
+          readelf -dW "$provider" | grep -F "[$TARGET_LIBRARY]"
+          target=$(python3 - <<'PY'
+          import hashlib,os,pathlib
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"si-start/app-tree/filesystems/MMX2/app/70/default/app.img"
+          matches={}
+          for p in root.rglob(os.environ["TARGET_LIBRARY"]):
+              if not p.is_file() or p.is_symlink():continue
+              b=p.read_bytes()
+              if b.startswith(b"\x7fELF"):matches.setdefault(hashlib.sha256(b).hexdigest(),[]).append(p)
+          if len(matches)!=1:raise SystemExit("No unique ELF library identity; stop rather than guess loader selection")
+          print(sorted(next(iter(matches.values())))[0])
+          PY
+          )
+          sha256sum "$target"
+          gh release download Ghidra_11.4.3_build --repo NationalSecurityAgency/ghidra --pattern 'ghidra_11.4.3_PUBLIC_*.zip' --dir ghidra
+          mapfile -t zips < <(find ghidra -maxdepth 1 -name '*.zip')
+          test "${#zips[@]}" = 1
+          echo "b22a8baebb14339f19903c54363ba7e01781930cc43ab430539aabce0d58547a  ${zips[0]}" | sha256sum -c -
+          unzip -q "${zips[0]}" -d ghidra
+          cat > scripts/ProviderBoundary.java <<'JAVA'
+          import ghidra.app.script.GhidraScript;
+          import ghidra.app.decompiler.DecompInterface;
+          import ghidra.app.decompiler.DecompileResults;
+          import ghidra.program.model.listing.*;
+          import ghidra.program.model.symbol.*;
+          import ghidra.program.model.address.Address;
+          import java.util.*;
+          import java.util.regex.Pattern;
+          import java.io.*;
+
+          public class ProviderBoundary extends GhidraScript {
+              public void run() throws Exception {
+                  Pattern wanted=Pattern.compile("(?i)(registerService|unregisterService|serviceDiscover|serviceAvail|serviceConnect|AgentStarter|BundleLoader|dlopen|dlsym)");
+                  Pattern excluded=Pattern.compile("(?i)(auth|sign|cert|license|fec|key|crypto|password|secret|credential)");
+                  Map<Address,Function> targets=new LinkedHashMap<>();
+                  FunctionManager fm=currentProgram.getFunctionManager();
+                  FunctionIterator it=fm.getFunctions(true);
+                  int total=0;
+                  while(it.hasNext()&&!monitor.isCancelled()) {
+                      Function f=it.next();total++;
+                      String name=f.getName(true);
+                      if(wanted.matcher(name).find()&&!excluded.matcher(name).find()) targets.putIfAbsent(f.getEntryPoint(),f);
+                  }
+                  SymbolIterator symbols=currentProgram.getSymbolTable().getAllSymbols(true);
+                  while(symbols.hasNext()&&!monitor.isCancelled()) {
+                      Symbol sym=symbols.next();
+                      String name=sym.getName(true);
+                      if(!wanted.matcher(name).find()||excluded.matcher(name).find())continue;
+                      ReferenceIterator refs=currentProgram.getReferenceManager().getReferencesTo(sym.getAddress());
+                      while(refs.hasNext()) {
+                          Function f=fm.getFunctionContaining(refs.next().getFromAddress());
+                          if(f!=null&&!excluded.matcher(f.getName(true)).find())targets.putIfAbsent(f.getEntryPoint(),f);
+                      }
+                  }
+                  DecompInterface decomp=new DecompInterface();
+                  decomp.openProgram(currentProgram);
+                  int count=0,attempts=0;
+                  try(PrintWriter out=new PrintWriter(getScriptArgs()[0],"UTF-8")) {
+                      out.println("ANALYZED_FUNCTIONS="+total);
+                      out.println("LIFECYCLE_CANDIDATES="+targets.size());
+                      for(Function f:targets.values()) {
+                          if(attempts>=20||monitor.isCancelled())break;
+                          if(f.isExternal()||f.isThunk())continue;
+                          attempts++;
+                          DecompileResults result=decomp.decompileFunction(f,25,monitor);
+                          if(!result.decompileCompleted()||result.getDecompiledFunction()==null)continue;
+                          count++;
+                          String code=result.getDecompiledFunction().getC();
+                          // Keep raw pseudocode local; report structural facts only.
+                          int lines=code.split("\\R").length;
+                          Set<String> calls=new TreeSet<>();
+                          for(Function called:f.getCalledFunctions(monitor)) {
+                              String n=called.getName(true);
+                              if(wanted.matcher(n).find()&&!excluded.matcher(n).find())calls.add(n);
+                          }
+                          out.println("FUNCTION "+f.getName(true)+" address="+f.getEntryPoint()+" pseudo_lines="+lines+" lifecycle_calls="+calls);
+                      }
+                      out.println("DECOMPILE_ATTEMPTS="+attempts);
+                      out.println("DECOMPILED_FUNCTIONS="+count);
+                      out.println("SCOPE=static dependency lifecycle only; no hardware, activation, or successful runtime claims");
+                  } finally {decomp.dispose();}
+                  println("PROVIDER_GHIDRA_DECOMPILED="+count);
+              }
+          }
+          JAVA
+          headless=$(find "$PWD/ghidra" -type f -name analyzeHeadless -print -quit)
+          test -n "$headless"
+          "$headless" "$RUNNER_TEMP" provider-lifecycle -import "$target" -analysisTimeoutPerFile 480 -max-cpu 4 -scriptPath "$PWD/scripts" -postScript ProviderBoundary.java "$PWD/evidence/provider-lifecycle.txt" -deleteProject > "$RUNNER_TEMP/ghidra-private.log" 2>&1 || { tail -40 "$RUNNER_TEMP/ghidra-private.log"; exit 1; }
+          test -s evidence/provider-lifecycle.txt || { tail -40 "$RUNNER_TEMP/ghidra-private.log"; exit 1; }
+          cat evidence/provider-lifecycle.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MU1005-dependency-lifecycle-${{ matrix.library }}-NO-INSTALL
+          path: evidence/
