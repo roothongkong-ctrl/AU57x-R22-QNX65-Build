@@ -1,0 +1,50 @@
+name: LIVI offline transport portability check (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/livi-link-review.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  link-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Build only the pinned, dependency-free link unit suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/livi-link-review"
+          mkdir "$work"
+          git init -q "$work/upstream"
+          git -C "$work/upstream" config core.sparseCheckout true
+          printf '/native/crates/iap2-link/\n/LICENSE\n/NOTICE\n' > "$work/upstream/.git/info/sparse-checkout"
+          git -C "$work/upstream" fetch --depth 1 --filter=blob:none https://github.com/f-io/LIVI.git 58af32ab0fd3da5868bdea3bee126abb10ff6e67
+          git -C "$work/upstream" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$work/upstream" rev-parse HEAD)" = 58af32ab0fd3da5868bdea3bee126abb10ff6e67
+          crate="$work/upstream/native/crates/iap2-link"
+          rustc --version
+          rustc --edition=2024 --crate-name iap2_link --crate-type rlib "$crate/src/lib.rs" -o "$work/libiap2_link.rlib"
+          rustc --edition=2024 --test "$crate/tests/engine.rs" --extern "iap2_link=$work/libiap2_link.rlib" -o "$work/upstream_link_tests"
+      - name: Run upstream link tests without devices or network; inventory QNX target
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/livi-link-review"
+          mkdir report
+          sudo unshare --net --setuid "$(id -u)" --setgid "$(id -g)" \
+            env -i PATH=/usr/bin:/bin "$work/upstream_link_tests" --test-threads=4 | tee report/livi-link-tests.txt
+          grep -Eq 'test result: ok\. [1-9][0-9]* passed; 0 failed' report/livi-link-tests.txt
+          rustc --print target-list | grep -E 'qnx|nto' > report/rust-qnx-targets.txt
+          if grep -Eq '(^arm|^armv7).*qnx65(0|$)' report/rust-qnx-targets.txt; then v=true; else v=false; fi
+          printf '%s\n' "rust_builtin_qnx65_arm32=$v" \
+            "qnx65_port_tested=false" "mfi_tested=false" "iphone_tested=false" \
+            "installable=false" "upstream=58af32ab0fd3da5868bdea3bee126abb10ff6e67" | tee report/scope.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: livi-link-host-review-NO-INSTALL
+          path: report/
+          if-no-files-found: warn
+          retention-days: 14
