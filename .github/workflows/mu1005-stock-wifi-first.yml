@@ -1,0 +1,99 @@
+name: MU1005 Wi-Fi-first original receiver feasibility (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-stock-service-inventory]
+    paths: ['.github/workflows/mu1005-stock-wifi-first.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@v4
+        id: startup
+        with:
+          path: |
+            ${{ runner.temp }}/si-start/startup-tree/filesystems
+            ${{ runner.temp }}/si-start/startup-tree/metadata
+            ${{ runner.temp }}/si-start/app-tree/filesystems
+          key: mu1005-native-startup-source-6946216d1f87f073-r582-v1
+      - name: If needed recover original files from retained firmware, not the NAS
+        if: steps.startup.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/si-start"
+          mkdir -p "$work" firmware
+          gh run download 46358199533 --repo "$GITHUB_REPOSITORY" --name Audi-K1006-2-original --dir firmware
+          archive="$PWD/firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z"
+          echo "6946216d1f87f073aefc873a4252b9b952d261e3b9fd2fedf403d26ea2f2db94  $archive" | sha256sum -c -
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq p7zip-full liblzo2-2 binutils
+          git init -q "$work/toolkit"
+          git -C "$work/toolkit" fetch --depth 1 https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C "$work/toolkit" checkout -q --detach FETCH_HEAD
+          git init -q "$work/qnxmount"
+          git -C "$work/qnxmount" fetch --depth 1 https://github.com/NetherlandsForensicInstitute/qnxmount.git 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C "$work/qnxmount" checkout -q --detach FETCH_HEAD
+          python3 -m venv "$work/venv"
+          "$work/venv/bin/pip" install kaitaistruct==0.11 crcmod==1.7
+          "$work/venv/bin/python" tools/mu1005_extract_stage2.py "$archive" "$work/startup-tree" --toolkit "$work/toolkit" --qnxmount "$work/qnxmount" --report "$work/startup.json"
+            python3 tools/mu1005_extract_app70.py "$archive" "$work/app70/app.img"
+            "$work/venv/bin/python" "$work/toolkit/tools/extract_firmware.py" --source "$work/app70/app.img" --output "$work/app-tree" --variant 70 --qnxmount-root "$work/qnxmount" > "$work/app-extraction.json"
+      - name: Compare Wi-Fi hotspot settings with the active original receiver path
+        run: |
+          set -euo pipefail
+          mkdir report-only
+          python3 - "$RUNNER_TEMP/si-start" <<'PY'
+          import concurrent.futures,hashlib,json,re,sys
+          from pathlib import Path
+          base=Path(sys.argv[1])
+          roots=[base/"app-tree/filesystems",base/"startup-tree/filesystems"]
+          assert all(p.is_dir() and any(p.iterdir()) for p in roots)
+          paths=[p for root in roots for p in root.rglob("*") if not p.is_symlink() and p.is_file() and 0<p.stat().st_size<=4_000_000 and p.name!="_image_metadata.json"]
+          suffixes={".json",".xml",".conf",".cfg",".sh",".ini",".launch",".properties",".lua",".ksh",".rules",".yaml",".yml"}
+          cat={
+            "wlan_or_hotspot":re.compile(r"(?i)\b(?:uap\d+|mlan\d+|wlan\d+|access.?point|hotspot)\b"),
+            "wired_carplay_interface":re.compile(r"(?i)\bcarplay0\b"),
+            "carplay_specific":re.compile(r"(?i)\b(?:carplay|dio_manager|smartphone_integrator)\b"),
+            "wireless_carplay_specific":re.compile(r"(?i)wireless[\s_-]*carplay|carplay[\s_-]*wireless"),
+            "discovery_airplay":re.compile(r"(?i)_airplay\._tcp|(?:mdns|bonjour).{0,55}(?:airplay|carplay)|(?:airplay|carplay).{0,55}(?:mdns|bonjour)")
+          }
+          focus={"dio_manager.json","iap2.cfg","smartphone_integrator.json","connectivity.json","usblauncher_otg.lua"}
+          def read(p):
+              b=p.read_bytes()
+              if b"\x00" in b[:4096] or not (p.name in focus or p.suffix.lower() in suffixes or b.startswith(b"#!")):return None
+              s=b.decode("utf-8","replace")
+              active="\n".join(l for l in s.splitlines() if l.lstrip() and not l.lstrip().startswith(("#",";","//","--")))
+              hits=[k for k,r in cat.items() if r.search(active)]
+              detail={}
+              if p.name in focus:
+                  detail={"name":p.name,"sha256":hashlib.sha256(b).hexdigest(),"markers":hits}
+                  if p.name=="dio_manager.json":
+                      detail["receiver_interface_tokens"]=sorted(set(re.findall(r'"interfaceName"\s*:\s*"(carplay\d+|uap\d+|wlan\d+|mlan\d+)"',active,re.I)))
+                  if p.name=="iap2.cfg":
+                      detail["bluetooth_section_active"]=bool(re.search(r"(?mi)^\s*\[bluetooth\]",active))
+                      detail["wifi_section_active"]=bool(re.search(r"(?mi)^\s*\[(?:wifi|wlan|wi-fi)\]",active))
+                      detail["lightning_mentioned_in_active_config"]="lightning" in active.lower()
+              return (p.name,hits,detail)
+          with concurrent.futures.ThreadPoolExecutor(max_workers=20) as pool:
+              rows=list(filter(None,pool.map(read,paths)))
+          pins=[x[2] for x in rows if x[2]]
+          assert any(x[0]=="dio_manager.json" for x in rows)
+          summary={"scope":"verified MU1005 variant70 app and startup/EFS; static wording ONLY, not activation, live Wi-Fi, iPhone or OEM authentication","files_checked":len(rows),"workers":20,"counts":{k:sum(k in h for _,h,_ in rows) for k in cat},"focused_configs":pins,"wifi_and_carplay_candidates":sorted(set(n for n,h,_ in rows if "wlan_or_hotspot" in h and ("carplay_specific" in h or "discovery_airplay" in h))),"runtime_verified":False,"installable":False}
+          print("WIFI_FIRST",json.dumps(summary))
+          Path("report-only/wifi-first.json").write_text(json.dumps(summary,indent=2)+"\n")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MU1005-stock-wifi-first-NO-INSTALL
+          path: report-only/wifi-first.json
+          if-no-files-found: error
+          retention-days: 14
