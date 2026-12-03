@@ -1,0 +1,336 @@
+name: MU1005 H4 link policy and native page scan probe (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/mu1005-h4-link-policy-peer-probe.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native-page-scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare independent BR/EDR lab peer before restoring firmware
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-venv
+          python3 -m venv "$RUNNER_TEMP/bt-lab"
+          "$RUNNER_TEMP/bt-lab/bin/pip" install 'git+https://github.com/google/bumble.git@65e018a64812f14647a1bb32970c39032f3436a9'
+          "$RUNNER_TEMP/bt-lab/bin/python" -c 'from bumble.device import Device; from bumble.rfcomm import Server,make_service_sdp_records; from bumble.transport import open_transport'
+      - name: Reuse R611 engine and media preparation, no engine rebuild
+        run: |
+          set -euo pipefail
+          mkdir -p evidence prior engine firmware bootstrap
+          gh run download 46588607632 --repo "$GITHUB_REPOSITORY" --name R611-emulator-engine-NO-INSTALL --dir engine
+          gh run download 46588607632 --repo "$GITHUB_REPOSITORY" --name R611-MU1005-media-report-NO-INSTALL --dir prior
+          binary=$(find engine -type f -name qemu-system-arm -print -quit)
+          sum=$(find engine -type f -name engine-sha256.txt -print -quit)
+          test -n "$binary" && test -n "$sum"
+          echo "$(awk '{print $1}' "$sum")  $binary" | sha256sum -c -
+          chmod +x "$binary"
+          echo "QEMU_SYSTEM_ARM=$PWD/$binary" >> "$GITHUB_ENV"
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          archive="$PWD/firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z"
+          echo "6946216d1f87f073aefc873a4252b9b952d261e3b9fd2fedf403d26ea2f2db94  $archive" | sha256sum -c -
+          gh release download mhi2-bootstrap-v1 -R iscle/qemu-mhi2 --pattern mhi2-bootstrap-v1.tar.zst --dir bootstrap
+          echo '4c4e8eaa5a693dcfe9ece461bca302549f6f66fc1de191ccc36af11a67e4186e  bootstrap/mhi2-bootstrap-v1.tar.zst' | sha256sum -c -
+          tar --zstd -xf bootstrap/mhi2-bootstrap-v1.tar.zst -C bootstrap
+          git init emulator
+          git -C emulator remote add origin https://github.com/iscle/qemu-mhi2.git
+          git -C emulator fetch --depth 1 origin 78b8cb2d34d7c08f34fc33c0cab1ab960edfc000
+          git -C emulator checkout --detach FETCH_HEAD
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq p7zip-full python3-cryptography libslirp0 libusb-1.0-0 libpixman-1-0 libglib2.0-0t64
+          7z x -y "$archive" "-o$RUNNER_TEMP/mu1005-extracted" 'metainfo2.txt' 'MMX2/qb-primary/50/default/qb_primary.img' 'MMX2/qb-recovery/50/default/qb_recovery.img' 'MMX2/mifs-stage1/70/default/mifs-stage1.img' 'MMX2/eifs/50/default/eifs.img' 'MMX2/mifs-stage2/70/default/mifs-stage2.img' 'MMX2/efs-sys/70/default/efs-system.img' 'MMX2/efs-pers/70/default/efs-persist.img' 'MMX2/app/70/default/app.img'
+          base=bootstrap/bootstrap-v1
+          /usr/bin/python3 emulator/tools/mhi2/prepare.py --extracted "$RUNNER_TEMP/mu1005-extracted" --base-nor "$base/nor.bin" --base-iram "$base/iram.bin" --base-emmc "$base/emmc-template.raw" --output "$RUNNER_TEMP/mu1005-media"
+          python3 - <<'PY'
+          import pathlib,os,json
+          P=pathlib.Path
+          old=json.loads(next(P("prior").rglob("media-manifest.json")).read_text())
+          new=json.loads((P(os.environ["RUNNER_TEMP"])/"mu1005-media/manifest.json").read_text())
+          assert old==new,"media recipe changed from R611"
+          PY
+      - name: Connect a real H4 backend and independent generic RFCOMM peer
+        run: |
+          set -euo pipefail
+          # TEST_ONLY: virtual radio and generic serial service. No iPhone identity,
+          # credentials, MFi stand-in, native pointer calls, pairing injection,
+          # persistent guest changes, or production install.
+          cat > "$RUNNER_TEMP/bumble-peer-h4.py" <<'PY'
+          import asyncio, collections, json, pathlib
+          from bumble.controller import Controller
+          from bumble.core import UUID, PhysicalTransport
+          from bumble.device import Device
+          from bumble.hci import Address
+          from bumble.host import Host
+          from bumble.link import LocalLink
+          from bumble.rfcomm import Server, make_service_sdp_records
+          from bumble.transport.common import AsyncPipeSink, StreamPacketSource
+
+          path=pathlib.Path("evidence/h4-summary.json")
+          counts,ops,events,statuses=(collections.Counter() for _ in range(4))
+          def save():
+              tmp=path.with_suffix(".tmp")
+              tmp.write_text(json.dumps({"counts":dict(counts),"guest_command_opcodes":dict(ops),
+                  "controller_event_codes":dict(events),"command_complete_status":dict(statuses)},indent=2)+"\n")
+              tmp.replace(path)
+          async def main():
+              link=LocalLink()
+              pc=Controller("generic-peer",link=link,public_address="F1:F2:F3:F4:F5:F6")
+              peer=Device(address=Address("F1:F2:F3:F4:F5:F6"),host=Host(pc,AsyncPipeSink(pc)))
+              peer.classic_enabled=True
+              await peer.power_on()
+              await peer.set_connectable(True)
+              await peer.set_discoverable(True)
+              rf=Server(peer)
+              def accepted(session):
+                  counts["generic_rfcomm_accept"]+=1
+                  save()
+                  def receive(data):
+                      counts["generic_rfcomm_rx_bytes"]+=len(data)
+                      save()
+                  session.sink=receive
+              ch=rf.listen(accepted)
+              peer.sdp_service_records={0x10001:make_service_sdp_records(0x10001,ch,UUID("1101"))}
+              async def handle(reader,writer):
+                  counts["guest_connections"]+=1
+                  if counts["guest_connections"]!=1:
+                      writer.close()
+                      await writer.wait_closed()
+                      return
+                  src=StreamPacketSource()
+                  class Sink:
+                      def on_packet(self,packet):
+                          p=bytes(packet)
+                          if p:
+                              counts[f"controller_to_guest_type_{p[0]}"]+=1
+                              if p[0]==4 and len(p)>=3:
+                                  events[f"{p[1]:02x}"]+=1
+                                  if p[1]==14 and len(p)>=7:
+                                      statuses[f"{int.from_bytes(p[4:6],'little'):04x}:{p[6]:02x}"]+=1
+                          writer.write(p)
+                          save()
+                  ctrl=Controller("guest-controller",src,Sink(),link=link,public_address="F0:F1:F2:F3:F4:F5")
+                  # Standard HCI configuration semantics for missing handlers.
+                  # No authentication, vendor-command success or peer events are synthesized.
+                  config={0x0c17:bytes.fromhex("0020"),0x0c44:b"\x00"}
+                  reads={0x0c17:2,0x0c44:1,0x0c58:1,0x080e:2}
+                  writes={0x0c18:(0x0c17,2),0x0c45:(0x0c44,1),0x080f:(0x080e,2)}
+                  # Laboratory audio-register model only, no physical PCM audio,
+                  # no authentication or pairing success. Command IDs and sizes
+                  # cross-checked against public Marvell Android driver commit
+                  # d99495a1f8ffae051dda62584f7af474345e5fbd and Linux btmrvl.
+                  audio_lengths={0xfc1d:1,0xfc07:1,0xfc28:3,0xfc29:2}
+                  audio_settings={}
+                  # Model the standard default policy register in this disposable
+                  # controller; do not claim actual low-power radio behavior.
+                  # No production patch and no synthetic authentication.
+                  config[0x080e]=bytes(2)
+                  page_scan_ready=asyncio.Event()
+                  pending_scan=None
+                  sink=ctrl.host
+                  def complete(op,body):
+                      sink.on_packet(bytes([4,14,3+len(body),1,op&255,op>>8])+body)
+                  def dispatch(p):
+                      if p[0]!=1:
+                          src.data_received(p);return
+                      op=int.from_bytes(p[1:3],"little")
+                      params=p[4:]
+                      if op in audio_lengths:
+                          valid=len(params)==audio_lengths[op]
+                          if op==0xfc1d:
+                              valid=valid and params[0] in (0,1)
+                          counts[f"marvell_audio_{op:04x}_request"]+=1
+                          if not valid:
+                              counts[f"marvell_audio_{op:04x}_invalid"]+=1
+                              complete(op,b"\x12")
+                          else:
+                              audio_settings[op]=bytes(params)
+                              counts[f"marvell_audio_{op:04x}_stored"]+=1
+                              complete(op,b"\x00")
+                          save()
+                          return
+                      if op in reads:
+                          if params:complete(op,b"\x12");return
+                          complete(op,b"\x00"+config.get(op,bytes(reads[op])))
+                      elif op in writes:
+                          rd,n=writes[op]
+                          valid=len(params)==n and (op!=0x0c45 or params[0]<=2) and (op!=0x0c18 or int.from_bytes(params,"little")!=0)
+                          if not valid:complete(op,b"\x12");return
+                          if op==0x080f and int.from_bytes(params,"little")&~0x000f:
+                              complete(op,b"\x12")
+                              return
+                          config[rd]=params
+                          if op==0x080f:
+                              ctrl.classic_allow_role_switch=bool(params[0]&1)
+                              counts["default_link_policy_write"]+=1
+                          complete(op,b"\x00")
+                      else:
+                          if op==0x0c03:
+                              audio_settings.clear()
+                              config.update({0x0c17:bytes.fromhex("0020"),0x0c44:b"\x00",0x080e:bytes(2)})
+                              ctrl.classic_allow_role_switch=False
+                              page_scan_ready.clear()
+                          if op==0x0c1a and len(params)==1 and params[0]<=3:
+                              counts[f"native_scan_enable_{params[0]}"]+=1
+                              # Observe only; never change the guest's requested scan mode.
+                              if params[0]&2:page_scan_ready.set()
+                              else:page_scan_ready.clear()
+                          src.data_received(p)
+                          return
+                      counts["standard_config_handled"]+=1
+                      save()
+                  async def probe():
+                      try:
+                          await asyncio.wait_for(page_scan_ready.wait(),120)
+                          await asyncio.sleep(5)
+                          if not page_scan_ready.is_set():
+                              counts["page_scan_closed_before_probe"]+=1
+                              return
+                          counts["generic_peer_page_attempt"]+=1
+                          save()
+                          conn=await asyncio.wait_for(peer.connect(Address("F0:F1:F2:F3:F4:F5",Address.PUBLIC_DEVICE_ADDRESS),transport=PhysicalTransport.BR_EDR),20)
+                          counts["generic_peer_acl_connected"]+=1
+                          save()
+                          # Only test normal unauthenticated ACL; no service or
+                          # identity pretending to be an iPhone; no pairing request.
+                          await asyncio.sleep(1)
+                          await conn.disconnect()
+                          counts["generic_peer_acl_disconnected"]+=1
+                      except asyncio.TimeoutError:
+                          counts["generic_peer_page_timeout"]+=1
+                      except Exception as exc:
+                          counts["generic_peer_page_failed"]+=1
+                          print("GENERIC_PAGE_PROBE",type(exc).__name__,flush=True)
+                      finally:
+                          save()
+                  probe_task=asyncio.create_task(probe())
+                  buf=bytearray()
+                  try:
+                      while data:=await reader.read(4096):
+                          buf.extend(data)
+                          while buf:
+                              t=buf[0]
+                              h={1:4,2:5,3:4,4:3,5:5}.get(t)
+                              if h is None:
+                                  counts["unknown_h4_type"]+=1
+                                  save()
+                                  raise ValueError("unknown H4 packet type")
+                              if len(buf)<h:break
+                              n=buf[3] if t in (1,3) else buf[2] if t==4 else int.from_bytes(buf[3:5],"little") & (0x3fff if t==5 else 0xffff)
+                              if len(buf)<h+n:break
+                              p=bytes(buf[:h+n])
+                              del buf[:h+n]
+                              counts[f"guest_to_controller_type_{t}"]+=1
+                              if t==1:ops[f"{int.from_bytes(p[1:3],'little'):04x}"]+=1
+                              dispatch(p)
+                              save()
+                          await writer.drain()
+                  except Exception as exc:
+                      counts["backend_exception"]+=1
+                      save()
+                      print(type(exc).__name__,str(exc),flush=True)
+                      raise
+                  finally:
+                      probe_task.cancel()
+                      await asyncio.gather(probe_task,return_exceptions=True)
+                      writer.close()
+                      await writer.wait_closed()
+                      save()
+              server=await asyncio.start_server(handle,"127.0.0.1",45551)
+              counts["generic_peer_ready"]=1
+              save()
+              print("LAB_PEER_READY",ch,flush=True)
+              async with server:await server.serve_forever()
+          asyncio.run(main())
+          PY
+          "$RUNNER_TEMP/bt-lab/bin/python" -u "$RUNNER_TEMP/bumble-peer-h4.py" > "$RUNNER_TEMP/peer.log" 2>&1 &
+          peerpid=$!
+          trap 'kill "$peerpid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 40); do
+            grep -q '^LAB_PEER_READY ' "$RUNNER_TEMP/peer.log" && break
+            kill -0 "$peerpid" || { tail -30 "$RUNNER_TEMP/peer.log"; exit 1; }
+            sleep 1
+          done
+          grep -q '^LAB_PEER_READY ' "$RUNNER_TEMP/peer.log"
+          export MHI2_CONSOLE="file:$RUNNER_TEMP/uart-h4.log"
+          set +e
+          timeout --signal=TERM --kill-after=10s 210s bash emulator/tools/mhi2/run.sh "$RUNNER_TEMP/mu1005-media" -nic user,model=mv8787-sdio,id=wifi -chardev socket,id=bt,host=127.0.0.1,port=45551 -global mv8787-sdio.bluetooth-chardev=bt -d guest_errors -D "$RUNNER_TEMP/h4-devices.log" > "$RUNNER_TEMP/h4-host.log" 2>&1
+          code=$?
+          set -e
+          echo "$code" > evidence/guest-exit.txt
+          # Publish counts only. No raw HCI, pairing keys, OEM binary, or device identifiers.
+          python3 - <<'PY'
+          import json,os,pathlib
+          p=pathlib.Path("evidence/h4-summary.json")
+          data=json.loads(p.read_text())
+          peer=(pathlib.Path(os.environ["RUNNER_TEMP"])/"peer.log").read_text(errors="replace")
+          uart=pathlib.Path(os.environ["RUNNER_TEMP"])/"uart-h4.log"
+          native=uart.read_text(errors="replace") if uart.exists() else ""
+          o=data["guest_command_opcodes"]; c=data["counts"]
+          report={"h4_transport_observed":c.get("guest_to_controller_type_1",0)>0 and c.get("controller_to_guest_type_4",0)>0,
+                  "guest_btstack_observed":"/eso/bin/apps/btstack" in native,
+                  "guest_inquiry_command_count":o.get("0401",0),
+                  "guest_create_connection_command_count":o.get("0405",0),
+                  "guest_acl_packet_count":c.get("guest_to_controller_type_2",0),
+                  "generic_peer_ready":"LAB_PEER_READY " in peer,
+                  "generic_rfcomm_accept_count":c.get("generic_rfcomm_accept",0),
+                  "backend_exception_count":c.get("backend_exception",0),
+                  "standard_config_handled":c.get("standard_config_handled",0),
+                  "new_link_policy_and_scan_counts":{k:v for k,v in c.items() if k.startswith(("default_link_policy","native_scan_enable","generic_peer_page","generic_peer_acl","page_scan_closed"))},
+                  "marvell_audio_model_counts":{k:v for k,v in c.items() if k.startswith("marvell_audio_")},
+                  "real_iphone":False,"real_mfi":False,"iap2_owner_proven":False,"installable":False}
+          pathlib.Path("evidence/observation.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          assert not report["backend_exception_count"],"H4 backend exception"
+          assert report["generic_peer_ready"] and report["h4_transport_observed"],"independent H4 peer transport not established"
+          # Successful workflow means H4 transport observation only; no native outbound
+          # request or RFCOMM session is credited without its own observation.
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MU1005-H4-link-policy-peer-probe-NO-INSTALL
+          path: evidence/
+  link-policy-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check only the newly implemented standard policy register
+        run: |
+          python3 - <<'PY'
+          import collections,types,textwrap,pathlib,asyncio
+          p=pathlib.Path(".github/workflows/mu1005-h4-link-policy-peer-probe.yml")
+          s=p.read_text()
+          a=s.index("                  config={")
+          b=s.index("                  async def probe():",a)
+          responses,forwarded=[],[]
+          ctrl=types.SimpleNamespace(host=types.SimpleNamespace(on_packet=responses.append))
+          ns={"counts":collections.Counter(),"save":lambda:None,"ctrl":ctrl,"asyncio":asyncio,
+              "src":types.SimpleNamespace(data_received=forwarded.append)}
+          exec(compile(textwrap.dedent(s[a:b]),str(p),"exec"),ns)
+          def check(op,p,body):
+              n=len(responses)
+              ns["dispatch"](bytes([1,op&255,op>>8,len(p)])+p)
+              assert len(responses)==n+1
+              assert responses[-1]==bytes([4,14,3+len(body),1,op&255,op>>8])+body
+          for i in (0,1,5,15):
+              check(0x080f,bytes([i,0]),bytes([0]))
+              assert ctrl.classic_allow_role_switch==bool(i&1)
+              check(0x080e,b"",bytes([0,i,0]))
+          check(0x080f,bytes([16,0]),bytes([18]))
+          check(0x080e,b"",bytes([0,15,0]))
+          ns["dispatch"](bytes.fromhex("01030c00"))
+          check(0x080e,b"",bytes(3))
+          assert not ctrl.classic_allow_role_switch
+          print("NEW_LINK_POLICY_REGISTER_PASS")
+          PY
