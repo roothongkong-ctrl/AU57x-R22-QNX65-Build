@@ -1,0 +1,127 @@
+name: MU1005 RCC companion boot check (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/mu1005-rcc-companion-check.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native-boot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Reuse R611 engine and media preparation, no engine rebuild
+        run: |
+          set -euo pipefail
+          mkdir -p evidence prior engine firmware bootstrap
+          gh run download 46588607632 --repo "$GITHUB_REPOSITORY" --name R611-emulator-engine-NO-INSTALL --dir engine
+          gh run download 46588607632 --repo "$GITHUB_REPOSITORY" --name R611-MU1005-media-report-NO-INSTALL --dir prior
+          binary=$(find engine -type f -name qemu-system-arm -print -quit)
+          sum=$(find engine -type f -name engine-sha256.txt -print -quit)
+          test -n "$binary" && test -n "$sum"
+          echo "$(awk '{print $1}' "$sum")  $binary" | sha256sum -c -
+          chmod +x "$binary"
+          echo "QEMU_SYSTEM_ARM=$PWD/$binary" >> "$GITHUB_ENV"
+          gh run download 46358199533 --repo "$GITHUB_REPOSITORY" --name Audi-K1006-2-original --dir firmware
+          archive="$PWD/firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z"
+          echo "6946216d1f87f073aefc873a4252b9b952d261e3b9fd2fedf403d26ea2f2db94  $archive" | sha256sum -c -
+          gh release download mhi2-bootstrap-v1 -R iscle/qemu-mhi2 --pattern mhi2-bootstrap-v1.tar.zst --dir bootstrap
+          echo '4c4e8eaa5a693dcfe9ece461bca302549f6f66fc1de191ccc36af11a67e4186e  bootstrap/mhi2-bootstrap-v1.tar.zst' | sha256sum -c -
+          tar --zstd -xf bootstrap/mhi2-bootstrap-v1.tar.zst -C bootstrap
+          git init emulator
+          git -C emulator remote add origin https://github.com/iscle/qemu-mhi2.git
+          git -C emulator fetch --depth 1 origin 78b8cb2d34d7c08f34fc33c0cab1ab960edfc000
+          git -C emulator checkout --detach FETCH_HEAD
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq p7zip-full python3-cryptography libslirp0 libusb-1.0-0 libpixman-1-0 libglib2.0-0t64
+          7z x -y "$archive" "-o$RUNNER_TEMP/mu1005-extracted" 'metainfo2.txt' 'MMX2/qb-primary/50/default/qb_primary.img' 'MMX2/qb-recovery/50/default/qb_recovery.img' 'MMX2/mifs-stage1/70/default/mifs-stage1.img' 'MMX2/eifs/50/default/eifs.img' 'MMX2/mifs-stage2/70/default/mifs-stage2.img' 'MMX2/efs-sys/70/default/efs-system.img' 'MMX2/efs-pers/70/default/efs-persist.img' 'MMX2/app/70/default/app.img'
+          base=bootstrap/bootstrap-v1
+          /usr/bin/python3 emulator/tools/mhi2/prepare.py --extracted "$RUNNER_TEMP/mu1005-extracted" --base-nor "$base/nor.bin" --base-iram "$base/iram.bin" --base-emmc "$base/emmc-template.raw" --output "$RUNNER_TEMP/mu1005-media"
+          python3 - <<'PY'
+          import pathlib,os,json
+          P=pathlib.Path
+          old=json.loads(next(P("prior").rglob("media-manifest.json")).read_text())
+          new=json.loads((P(os.environ["RUNNER_TEMP"])/"mu1005-media/manifest.json").read_text())
+          assert old==new,"media recipe changed from R611"
+          PY
+      - name: Boot unmodified guest with local RCC persistence companion
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/rcc-companion"
+          mkdir -p "$work"
+          mkfifo -m 600 "$work/link.in" "$work/link.out"
+          exec 8<>"$work/link.in"
+          exec 9<>"$work/link.out"
+          export PYTHONUNBUFFERED=1
+          cat > "$work/persistence_peer.py" <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0,str(Path("emulator/tools/mhi2").resolve()))
+          import rcc_peer
+          from rcc_services import Services
+          class PersistenceOnly(Services):
+              def __init__(self):
+                  super().__init__()
+                  self.by_uuid = {key: name for key, name in self.by_uuid.items() if name == "Attributes"}
+              def registrations(self):
+                  yield from (row for row in super().registrations() if row[0] == "Attributes")
+              def handle(self, name, method, data):
+                  if name != "Attributes":
+                      return ()
+                  return super().handle(name, method, data)
+          rcc_peer.Services = PersistenceOnly
+          rcc_peer.main()
+          PY
+          python3 "$work/persistence_peer.py" --capture "$work/local.pcap" <&9 >&8 2>"$work/peer.log" &
+          peer_pid=$!
+          trap 'kill "$peer_pid" 2>/dev/null || true; wait "$peer_pid" 2>/dev/null || true' EXIT
+          sleep 1
+          kill -0 "$peer_pid"
+          export MHI2_CONSOLE="file:$work/uart.log"
+          rc=0
+          timeout --signal=TERM --kill-after=10s 180s bash emulator/tools/mhi2/run.sh "$RUNNER_TEMP/mu1005-media" \
+            -nic user,model=mv8787-sdio,id=wifi,restrict=on \
+            -chardev "pipe,id=rcceth,path=$work/link" >"$work/host.log" 2>&1 || rc=$?
+          python3 - "$work" "$rc" <<'PY'
+          import json,re,sys
+          from pathlib import Path
+          root=Path(sys.argv[1])
+          def read(name):
+              p=root/name
+              return p.read_text(errors="replace") if p.is_file() else ""
+          uart,peer,host=map(read,("uart.log","peer.log","host.log"))
+          capture=root/"local.pcap"
+          checks={
+              "boot_seen": "Starting /usr/sbin/startup.sh" in uart,
+              "peer_frames_captured": capture.exists() and capture.stat().st_size>24,
+              "peer_tcp_handshakes":len(re.findall(r"TCP SYN ",peer)),
+              "peer_persistence_mentions":len(re.findall(r"persistence|Attributes",peer,re.I)),
+              "ooc_provider_reported_mode":bool(re.search(r"OOC\.AsiServiceManager.*Startup mode:",uart)),
+              "ooc_consumer_timeout": "TIMEOUT ON WAITING FOR OOC STARTUP-MODE" in uart,
+              "rcc_persistence_subscribe_timeouts":len(re.findall(r"SubscribeJob\(\[\"rcc\"[^\r\n]*TIMEOUT",uart)),
+              "si_process_seen":bool(re.search(r'new Process[^\r\n]+smartphone_integrator',uart)),
+              "si_as_running": "AS_RUNNING reported for smartphone_integrator" in uart,
+              "hci_initialized":bool(re.search(r"mv8787: HCI",host)),
+              "real_phone":False,"physical_mfi":False,"installable":False,
+              "vm_exit":int(sys.argv[2]),
+              "baseline_run":46591566661
+          }
+          p=Path("report-only")
+          p.mkdir()
+          (p/"rcc-companion-boot.json").write_text(json.dumps(checks,indent=2)+"\n")
+          print("RCC_COMPANION_OBSERVATIONS",json.dumps(checks))
+          assert checks["boot_seen"],"guest boot not observed"
+          assert checks["peer_frames_captured"],"local RCC companion received no frames"
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MU1005-RCC-companion-observations-NO-INSTALL
+          path: report-only/
+          if-no-files-found: warn
+          retention-days: 14
