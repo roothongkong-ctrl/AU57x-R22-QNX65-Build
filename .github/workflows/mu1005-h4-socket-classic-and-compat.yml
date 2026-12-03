@@ -1,0 +1,140 @@
+name: MU1005 H4 socket integration and native opcode compatibility (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/mu1005-h4-socket-classic-and-compat.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  socket-classic:
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        read-size: [1, 7, 4096]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      READ_SIZE: ${{ matrix.read-size }}
+    steps:
+      - name: Test combined H4 TCP controller, BR/EDR, SDP and RFCOMM across stream boundaries
+        run: |
+          set -euo pipefail
+          python3 -m venv /tmp/bt
+          /tmp/bt/bin/pip install 'git+https://github.com/google/bumble.git@65e018a64812f14647a1bb32970c39032f3436a9'
+          cat >/tmp/socket-classic.py <<'PY'
+          import asyncio, os
+          from bumble.controller import Controller
+          from bumble.core import PhysicalTransport, UUID
+          from bumble.device import Device
+          from bumble.hci import Address
+          from bumble.host import Host
+          from bumble.link import LocalLink
+          from bumble.rfcomm import Server, Client, make_service_sdp_records, find_rfcomm_channel_with_uuid
+          from bumble.transport import open_transport
+          from bumble.transport.common import AsyncPipeSink, StreamPacketSource
+          async def main():
+              link=LocalLink()
+              a="F0:F1:F2:F3:F4:F5"
+              b="F1:F2:F3:F4:F5:F6"
+              p=Controller("lab-peer",link=link,public_address=b)
+              peer=Device(address=Address(b),host=Host(p,AsyncPipeSink(p)))
+              peer.classic_enabled=True
+              await peer.power_on()
+              await peer.set_connectable(True)
+              await peer.set_discoverable(True)
+              accept=asyncio.get_running_loop().create_future()
+              rf=Server(peer)
+              ch=rf.listen(accept.set_result)
+              uuid=UUID("1101")
+              peer.sdp_service_records={0x10001:make_service_sdp_records(0x10001,ch,uuid)}
+              seen=0
+              async def handle(reader,writer):
+                  nonlocal seen
+                  src=StreamPacketSource()
+                  class Sink:
+                      def on_packet(self,packet):
+                          writer.write(bytes(packet))
+                  ctrl=Controller("guest-controller",src,Sink(),link=link,public_address=a)
+                  try:
+                      while data:=await reader.read(int(os.environ["READ_SIZE"])):
+                          seen+=len(data)
+                          src.data_received(data)
+                          await writer.drain()
+                  finally:
+                      writer.close()
+                      await writer.wait_closed()
+              server=await asyncio.start_server(handle,"127.0.0.1",0)
+              port=server.sockets[0].getsockname()[1]
+              async with server:
+                  async with await open_transport(f"tcp-client:127.0.0.1:{port}") as transport:
+                      client=Device(address=Address(a),host=Host(transport.source,transport.sink))
+                      client.classic_enabled=True
+                      await client.power_on()
+                      conn=await client.connect(Address(b,Address.PUBLIC_DEVICE_ADDRESS),transport=PhysicalTransport.BR_EDR)
+                      actual=await find_rfcomm_channel_with_uuid(conn,uuid)
+                      assert actual==ch,(actual,ch)
+                      mux=await Client(conn).start()
+                      dlc=await mux.open_dlc(actual)
+                      other=await accept
+                      q1,q2=asyncio.Queue(),asyncio.Queue()
+                      dlc.sink=q1.put_nowait
+                      other.sink=q2.put_nowait
+                      async def receive(q,expected):
+                          out=b""
+                          while len(out)<len(expected):
+                              out+=await q.get()
+                          assert out==expected
+                      outbound=bytes(range(256))*4
+                      inbound=bytes(reversed(range(256)))*3
+                      dlc.write(outbound)
+                      await receive(q2,outbound)
+                      other.write(inbound)
+                      await receive(q1,inbound)
+                      await dlc.disconnect()
+                      assert seen>len(outbound)
+                      print("SOCKET_CLASSIC_SDP_RFCOMM_PASS",os.environ["READ_SIZE"],seen,flush=True)
+          asyncio.run(asyncio.wait_for(main(),45))
+          PY
+          /tmp/bt/bin/python /tmp/socket-classic.py
+  native-opcodes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Compare previously observed stock HCI commands with qualified controller handlers
+        run: |
+          set -euo pipefail
+          mkdir -p prior evidence
+          gh run download 46591566661 --repo "$GITHUB_REPOSITORY" --name R612-MU1005-native-boot-NO-INSTALL --dir prior
+          python3 -m venv /tmp/bt
+          /tmp/bt/bin/pip install 'git+https://github.com/google/bumble.git@65e018a64812f14647a1bb32970c39032f3436a9'
+          /tmp/bt/bin/python - <<'PY'
+          import collections,json,pathlib,re
+          from bumble.hci import HCI_Command
+          from bumble.controller import Controller
+          p=next(pathlib.Path("prior").rglob("host.log"))
+          data=p.read_text(errors="replace")
+          ops=collections.Counter(int(s,16) for s in re.findall(r"mv8787: HCI ([0-9a-fA-F]{4})\b",data))
+          assert ops,"prior native HCI trace not found"
+          rows=[]
+          for op,count in sorted(ops.items()):
+              name=HCI_Command.command_name(op)
+              declared=op in HCI_Command.command_classes
+              handler=hasattr(Controller,"on_"+name.lower())
+              rows.append({"opcode":f"{op:04x}","observed_count":count,"name":name,
+                           "declared_parser":declared,"handler_present":handler,
+                           "vendor_specific":op>>10==63})
+          report={"source_run":46591566661,"observed_count":sum(ops.values()),"unique":len(ops),"commands":rows,
+                  "scope":"static controller compatibility; handler presence does not prove successful runtime execution"}
+          pathlib.Path("evidence/hci-compat.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MU1005-native-HCI-opcode-compatibility-NO-INSTALL
+          path: evidence/
