@@ -1,0 +1,96 @@
+name: MU1005 RCC root new interface analysis (20 workers, NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/mu1005-rcc-root-parallel-analysis.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  rcc-root-interfaces:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Extract only previously unexamined RCC root IFS
+        run: |
+          set -euo pipefail
+          mkdir -p firmware extracted evidence
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          archive="$PWD/firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z"
+          echo "6946216d1f87f073aefc873a4252b9b952d261e3b9fd2fedf403d26ea2f2db94  $archive" | sha256sum -c -
+          7z x -y "$archive" -oextracted 'RCC/ifs-root/*/default/ifs-root.ifs'
+          mapfile -t images < <(find extracted/RCC -type f -name ifs-root.ifs)
+          test "${#images[@]}" = 1
+          image="${images[0]}"
+          git init -q toolkit
+          git -C toolkit remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C toolkit fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C toolkit checkout --detach FETCH_HEAD
+          git init -q dumpifs
+          git -C dumpifs remote add origin https://github.com/lclevy/dumpifs.git
+          git -C dumpifs fetch --depth 1 origin bb77c71bae3ebb54b8b7469ac810c890530f3213
+          git -C dumpifs checkout --detach FETCH_HEAD
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq liblzo2-dev python3-dev binutils-multiarch
+          python3 -m venv "$RUNNER_TEMP/ifs-venv"
+          "$RUNNER_TEMP/ifs-venv/bin/pip" install python-lzo==1.15
+          "$RUNNER_TEMP/ifs-venv/bin/python" toolkit/tools/extract_firmware.py --source "$image" --output "$RUNNER_TEMP/rcc-root-only" --expected-sha256 "$(sha256sum "$image"|cut -d' ' -f1)" --dumpifs-dir "$PWD/dumpifs" > "$RUNNER_TEMP/rcc-parser-private.log"
+      - name: Twenty-worker read-only ELF interface triage and targeted disassembly
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from concurrent.futures import ThreadPoolExecutor
+          import hashlib,json,os,pathlib,re,subprocess,uuid
+          P=pathlib.Path
+          root=P(os.environ["RUNNER_TEMP"])/"rcc-root-only/filesystems"
+          assert root.is_dir()
+          paths=[p for p in root.rglob("*") if p.is_file() and not p.is_symlink()]
+          assert paths,"no extracted files"
+          uid=uuid.UUID("a58995e5-3a88-5f1a-9a3c-1786b9a38589")
+          tokens={"attributes_uuid":uid.bytes,"attributes_uuid_le":uid.bytes_le,
+                  "persistence_interface":b"IPersistenceA","persistence_job":b"AsiPersistenceAttributesJob",
+                  "persistence_backend":b"persistence_mibhigh"}
+          # Limit to ordinary service discovery, persistence and lifecycle.
+          # No signing, entitlement modification, raw values or payload export.
+          pat=re.compile(r"(?i)(?:persist|attribute|service.?registr|service.?discover|broker)")
+          def scan(p):
+              if p.stat().st_size>64*1024*1024:return None
+              b=p.read_bytes()
+              found=[k for k,v in tokens.items() if v in b]
+              if not b.startswith(b"\x7fELF"):
+                  return {"path":str(p.relative_to(root)),"exact_markers":found,"elf":False} if found else None
+              raw=subprocess.run(["readelf","--wide","--syms",str(p)],capture_output=True,text=True,timeout=25)
+              if raw.returncode:return {"path":str(p.relative_to(root)),"elf":True,"symbol_read_failed":True}
+              syms=[]
+              for line in raw.stdout.splitlines():
+                  f=line.split()
+                  if len(f)<8 or f[3]!="FUNC" or f[6]=="UND":continue
+                  n=f[7].split("@")[0]
+                  if pat.search(n) and not re.search(r"auth|sign|cert|fec|license|key",n,re.I):
+                      syms.append(n)
+              syms=sorted(set(syms))
+              if not found and not syms:return None
+              # Disassemble exact named functions locally; publish only names and counts.
+              inspected=[]
+              for n in syms[:20]:
+                  r=subprocess.run(["objdump","-d","--disassemble="+n,str(p)],capture_output=True,text=True,timeout=25)
+                  count=sum(bool(re.match(r"^\s*[0-9a-f]+:\s+",s)) for s in r.stdout.splitlines())
+                  inspected.append({"symbol":n,"instruction_lines":count,"success":r.returncode==0 and count>0})
+              return {"path":str(p.relative_to(root)),"sha256":hashlib.sha256(b).hexdigest(),"elf":True,
+                      "exact_markers":found,"candidate_function_count":len(syms),"disassembly":inspected}
+          with ThreadPoolExecutor(max_workers=20) as pool:
+              results=[r for r in pool.map(scan,paths) if r is not None]
+          report={"scope":"new RCC root filesystem only; 20 worker ceiling, not a decompiler, no production writes; symbols and instruction counts only",
+                  "files_examined":len(paths),"max_workers":20,"candidates":results,
+                  "disassembled_functions":sum(x["success"] for r in results for x in r.get("disassembly",[]))}
+          P("evidence/rcc-root-analysis.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MU1005-RCC-root-interface-analysis-NO-INSTALL
+          path: evidence/
