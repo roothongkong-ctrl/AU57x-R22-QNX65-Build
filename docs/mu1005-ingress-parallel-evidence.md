@@ -1,0 +1,35 @@
+# MU1005 无线接入：并行复核记录
+
+本轮是读取既有 GitHub 记录，不是新开二十个 Actions，也不是上车测试。20 个分支头同时复核，下列关键结论以运行步骤及日志为准，而非仅看绿灯。
+
+| 检查 | 已证实 | 没有证实 |
+| --- | --- | --- |
+| 接收后转发 | [QNX ARM 回调回归](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/45390505274) 用模拟回调验证转发、失效会话拒绝、断开后重连 | 不含原厂蓝牙进程、真实无线硬件或 iPhone |
+| 原厂交接边界 | [R98 回环](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/45102141940) 和 [R103](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/45121132179) 已覆盖本地传输 | 不是手机通过原厂蓝牙送到同一会话 |
+| 旧 R143 红灯 | [日志](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/45629972898) 显示编译通过；QNX 在启动探针前找不到所需的蓝牙可执行文件 | 没有进入手机接入或认证，不是车机拒绝 iPhone |
+| 外版比较 | [三组件对照](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/46098309814) 已分别跑蓝牙、连接和接收端的离线对照 | 对照任务通过，不代表外版能直接装 |
+
+决策：保留已跑通的转发，停止重复回环和泛用模拟。进入下一关需要确切的 MU1005 支持接口或同机证据：无 USB、无盒时，能把真实手机请求交给接收程序，且不影响原厂有线或蓝牙。没有这个证据时不发布试装包。
+
+## 同时复核的 20 个分支版本
+
+- [`mu1005-owner-ingress-native`](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/commit/cad53f1684c12e61e06449e4ec0088622692e1b8)
+- [`r88-mu1005-stock-rfcomm-ingress`](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/commit/79e5fbf1ebd77332c5e809a0fc7cd1711eef3493)
+- [`r89-stock-btstack-rfcomm-owner-bridge`](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/commit/30a89aa116a51195f28cf95ef413579243bbb269)
+- [`r98-stock-iap2-owner-transport`](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/commit/0694e5641b3a87a836744ac642434fdd3bad540f)
+- [`mu1005-congo-bluetooth-only-runtime`](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/commit/609e697d9bafe08f16273f18b53daf3fd8cd9db3)
+- [`mu1005-congo-pairing-helper-review`](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/commit/70ece858dfb9aaefef3a78a4fafb463e28e82f4a)
+- [`mu1005-congo-pairing-native`](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/commit/a016134019b051b3f985d8d03a6180409b0819f1)
+- [`mu1005-direct-upstream-bridge`](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/commit/6982eeaf613055f5602c42627adbdabe3d3046f5)
+- [`mu1005-full-upstream-graft-port`](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/commit/c99d9a357672e55cbbeacf7aaeffbe85140392d4)
+- [`mu1005-native-observer-review`](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/commit/a238f876d2c9f65a930c822c72c92ae1465c27df)
+- [`mu1005-stock210-source-port`](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/commit/c3f1155a807a41310f3f63312f33759a1b4fe48b)
+- [`mu1005-cloud-isolated-runtime-review`](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/commit/b917261402ce405ab5d3ab67bc3d5d35b0bdde80)
+- [`mu1005-vw-tegra-receiver-route`](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/commit/d4b69e738356c000f649f16a014a3083be3f7534)
+- [`mu1005-r143-combined-owner-observer`](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/commit/315203b67823c57ae7c9d7867bbb83c3ffd5881a)
+- [`r97-stock-thread-origin-handoff`](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/commit/b882789235334b9706718fdd0562eb90f21e1249)
+- [`r633-wireless-stage-gates`](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/commit/d6208705aa550c783aaf6a4ba52885f197baafcb)
+- [`r99-stock-iap2-two-config-fallback`](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/commit/905b7d64e369038ec2f3ca7c466d91ae07221126)
+- [`r103-upstream-iap2-link-bridge`](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/commit/760fdbe7f89db972bf99d5f4c5201dc59383b965)
+- [`mu1005-stock-service-inventory`](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/commit/0d2e9522cadb9a76a06619d558d05040d5807da2)
+- [`mu1005-si-cprx-real-review`](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/commit/cf1509b874611986c01f51935ef7e3812d22ef2f)
