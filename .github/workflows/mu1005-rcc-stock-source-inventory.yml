@@ -1,0 +1,46 @@
+name: MU1005 RCC original provider source inventory (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/mu1005-rcc-stock-source-inventory.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  rcc-partition-inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Identify distinct RCC partitions in exact original archive, no VM boot
+        run: |
+          set -euo pipefail
+          mkdir -p firmware evidence
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          archive="$PWD/firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z"
+          echo "6946216d1f87f073aefc873a4252b9b952d261e3b9fd2fedf403d26ea2f2db94  $archive" | sha256sum -c -
+          7z l -slt "$archive" > "$RUNNER_TEMP/archive-members.txt"
+          python3 - <<'PY'
+          import json,pathlib,os,re
+          P=pathlib.Path
+          text=(P(os.environ["RUNNER_TEMP"])/"archive-members.txt").read_text(errors="replace")
+          members=[]
+          for block in re.split(r"\r?\n\r?\n",text):
+              row=dict(line.split(" = ",1) for line in block.splitlines() if " = " in line)
+              path=row.get("Path","").replace("\\","/")
+              if not re.search(r"(?:^|/)RCC/",path,re.I):continue
+              if row.get("Folder")=="+" or not row.get("Size","").isdigit():continue
+              if not path.lower().endswith((".efs",".ifs",".img",".bin")):continue
+              members.append({"path":path,"bytes":int(row["Size"])})
+          candidates=[x for x in members if x["path"].lower().endswith(".efs")]
+          report={"rcc_image_count":len(members),"rcc_efs_count":len(candidates),"rcc_efs_candidates":candidates,"scope":"distinct RCC partition inventory, not MMX persistence; no keys, values, credentials, image payload or modified firmware published"}
+          P("evidence/rcc-source.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MU1005-RCC-stock-source-inventory-NO-INSTALL
+          path: evidence/
