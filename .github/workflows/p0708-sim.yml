@@ -1,0 +1,27 @@
+name: P0708 R5 isolated host verification (not QNX)
+on:
+  push:
+    branches: [p0708-r5-lab]
+    paths: ['p0708-lab/**', '.github/workflows/p0708-sim.yml']
+permissions:
+  contents: read
+jobs:
+  host-sim:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify exact R5 source
+        working-directory: p0708-lab
+        run: |
+          sha256sum -c <<'EOF'
+          11b31f12f07ae8f069341c0e4ea2b9d2e27966cd9835e678b2f0f03b9dbd9a16  install.sh
+          f2db6db40521f3dfd7934f3a33b07f2cd8ef6ce3d0bbaa74ace68c8793cda9bc  restore.sh
+          0ca4a2da65a02d96e20019c44d375c9190f83f35405bd5c031fed240f4e805b2  test.py
+          EOF
+      - run: python3 p0708-lab/test.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p0708-host-sim-results
+          path: p0708-lab/results.json
