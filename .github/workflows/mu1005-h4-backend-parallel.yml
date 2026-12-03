@@ -1,0 +1,158 @@
+name: MU1005 H4 independent backend qualification (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/mu1005-h4-backend-parallel.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bluez:
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        mode: [normal, elevated]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      MODE: ${{ matrix.mode }}
+    steps:
+      - name: Diagnose controller process and verify real H4 reset
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bluez-test-tools
+          command -v btvirt
+          btvirt --help || true
+          if test "$MODE" = elevated; then
+            sudo btvirt -t45550 > /tmp/btvirt.log 2>&1 &
+          else
+            btvirt -t45550 > /tmp/btvirt.log 2>&1 &
+          fi
+          pid=$!
+          trap 'cat /tmp/btvirt.log; kill "$pid" 2>/dev/null || true' EXIT
+          sleep 2
+          kill -0 "$pid"
+          python3 - <<'PY'
+          import socket
+          def exact(s,n):
+              b=b""
+              while len(b)<n:
+                  d=s.recv(n-len(b))
+                  if not d:raise EOFError("controller disconnected")
+                  b+=d
+              return b
+          with socket.create_connection(("127.0.0.1",45550),timeout=5) as s:
+              s.sendall(bytes.fromhex("01030c00"))
+              for _ in range(20):
+                  h=exact(s,3)
+                  assert h[0]==4,h.hex()
+                  p=exact(s,h[2])
+                  if h[1]==14 and p[1:3]==bytes.fromhex("030c"):
+                      assert p[3]==0,p.hex()
+                      print("BLUEZ_REAL_H4_RESET_PASS")
+                      break
+              else:raise AssertionError("no matching reset complete")
+          PY
+  bumble-h4:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Verify standalone H4 socket backend without firmware
+        run: |
+          set -euo pipefail
+          python3 -m venv /tmp/bt
+          /tmp/bt/bin/pip install 'git+https://github.com/google/bumble.git@65e018a64812f14647a1bb32970c39032f3436a9'
+          cat > /tmp/h4.py <<'PY'
+          import asyncio
+          from bumble.controller import Controller
+          from bumble.link import LocalLink
+          from bumble.transport.common import StreamPacketSource
+          async def handle(reader,writer):
+              class Sink:
+                  def on_packet(self,p):writer.write(bytes(p))
+              src=StreamPacketSource()
+              ctrl=Controller("guest-controller",src,Sink(),link=LocalLink(),public_address="F0:F1:F2:F3:F4:F5")
+              try:
+                  while data:=await reader.read(4096):
+                      src.data_received(data)
+                      await writer.drain()
+              finally:
+                  writer.close()
+                  await writer.wait_closed()
+          async def main():
+              server=await asyncio.start_server(handle,"127.0.0.1",45551)
+              async with server:
+                  reader,writer=await asyncio.open_connection("127.0.0.1",45551)
+                  for cmd in ("01030c00","01011000","01091000"):
+                      writer.write(bytes.fromhex(cmd))
+                      await writer.drain()
+                      while True:
+                          h=await reader.readexactly(3)
+                          assert h[0]==4
+                          p=await reader.readexactly(h[2])
+                          if h[1]==14 and p[1:3]==bytes.fromhex(cmd)[1:3]:
+                              assert p[3]==0
+                              break
+                      if cmd=="01091000":assert p[4:]==bytes.fromhex("f5f4f3f2f1f0")
+                  writer.close()
+                  await writer.wait_closed()
+                  print("BUMBLE_SOCKET_H4_THREE_COMMANDS_PASS")
+          asyncio.run(asyncio.wait_for(main(),15))
+          PY
+          /tmp/bt/bin/python /tmp/h4.py
+  bumble-classic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Test actual classic Bluetooth discovery and bidirectional RFCOMM with a generic service
+        run: |
+          set -euo pipefail
+          python3 -m venv /tmp/bt
+          /tmp/bt/bin/pip install 'git+https://github.com/google/bumble.git@65e018a64812f14647a1bb32970c39032f3436a9'
+          cat > /tmp/classic.py <<'PY'
+          import asyncio
+          from bumble.controller import Controller
+          from bumble.core import PhysicalTransport, UUID
+          from bumble.device import Device
+          from bumble.hci import Address
+          from bumble.host import Host
+          from bumble.link import LocalLink
+          from bumble.rfcomm import Server, Client, make_service_sdp_records, find_rfcomm_channel_with_uuid
+          from bumble.transport.common import AsyncPipeSink
+          async def main():
+              link=LocalLink()
+              addresses=["F0:F1:F2:F3:F4:F5","F1:F2:F3:F4:F5:F6"]
+              ctrls=[Controller("lab"+str(i),link=link,public_address=a) for i,a in enumerate(addresses)]
+              devices=[Device(address=Address(a),host=Host(c,AsyncPipeSink(c))) for a,c in zip(addresses,ctrls)]
+              for d in devices:
+                  d.classic_enabled=True
+                  await d.power_on()
+                  await d.set_connectable(True)
+                  await d.set_discoverable(True)
+              f=asyncio.get_running_loop().create_future()
+              server=Server(devices[1])
+              ch=server.listen(f.set_result)
+              uuid=UUID("1101")
+              devices[1].sdp_service_records={0x10001:make_service_sdp_records(0x10001,ch,uuid)}
+              conn=await devices[0].connect(Address(addresses[1],Address.PUBLIC_DEVICE_ADDRESS),transport=PhysicalTransport.BR_EDR)
+              print("LAB_CLASSIC_ACL_PASS",flush=True)
+              actual=await find_rfcomm_channel_with_uuid(conn,uuid)
+              assert actual==ch,(actual,ch)
+              print("LAB_SDP_DISCOVERY_PASS",flush=True)
+              mux=await Client(conn).start()
+              client=await mux.open_dlc(actual)
+              peer=await f
+              a,b=asyncio.Queue(),asyncio.Queue()
+              client.sink=a.put_nowait
+              peer.sink=b.put_nowait
+              client.write(b"lab-out")
+              assert await b.get()==b"lab-out"
+              peer.write(b"lab-back")
+              assert await a.get()==b"lab-back"
+              await client.disconnect()
+              print("LAB_GENERIC_RFCOMM_DUPLEX_PASS",flush=True)
+          asyncio.run(asyncio.wait_for(main(),30))
+          PY
+          /tmp/bt/bin/python /tmp/classic.py
