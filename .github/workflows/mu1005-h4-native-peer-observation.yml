@@ -1,4 +1,4 @@
-name: MU1005 native H4 peer observation (NO INSTALL)
+name: MU1005 native H4 with qualified Bumble peer (NO INSTALL)
 on:
   push:
     branches: [mu1005-si-cprx-real-review]
@@ -20,11 +20,9 @@ jobs:
           set -euo pipefail
           mkdir -p evidence
           sudo apt-get update -qq
-          sudo apt-get install -y -qq bluez-test-tools python3-venv
-          command -v btvirt || { echo 'btvirt unavailable; stop before firmware preparation'; exit 1; }
+          sudo apt-get install -y -qq python3-venv
           python3 -m venv "$RUNNER_TEMP/bt-lab"
           "$RUNNER_TEMP/bt-lab/bin/pip" install 'git+https://github.com/google/bumble.git@65e018a64812f14647a1bb32970c39032f3436a9'
-          btvirt --help > evidence/btvirt-help.txt 2>&1 || true
           "$RUNNER_TEMP/bt-lab/bin/python" -c 'from bumble.device import Device; from bumble.rfcomm import Server,make_service_sdp_records; from bumble.transport import open_transport'
       - name: Reuse R611 engine and media preparation, no engine rebuild
         run: |
@@ -66,102 +64,107 @@ jobs:
           # TEST_ONLY: virtual radio and generic serial service. No iPhone identity,
           # credentials, MFi stand-in, native pointer calls, pairing injection,
           # persistent guest changes, or production install.
-          cat > "$RUNNER_TEMP/lab-peer.py" <<'PY'
-          import asyncio, json, sys
+          cat > "$RUNNER_TEMP/bumble-peer-h4.py" <<'PY'
+          import asyncio, collections, json, pathlib
+          from bumble.controller import Controller
           from bumble.core import UUID
           from bumble.device import Device
+          from bumble.hci import Address
+          from bumble.host import Host
+          from bumble.link import LocalLink
           from bumble.rfcomm import Server, make_service_sdp_records
-          from bumble.transport import open_transport
+          from bumble.transport.common import AsyncPipeSink, StreamPacketSource
 
-          async def main():
-              async with await open_transport("tcp-client:127.0.0.1:45550") as t:
-                  d = Device.from_config_file_with_hci(sys.argv[1], t.source, t.sink)
-                  d.classic_enabled = True
-                  server = Server(d)
-                  def accepted(session):
-                      print("LAB_RFCOMM_ACCEPTED", flush=True)
-                      session.sink = lambda data: print("LAB_RX_BYTES", len(data), flush=True)
-                  ch = server.listen(accepted)
-                  handle = 0x10001
-                  d.sdp_service_records = {handle: make_service_sdp_records(handle, ch, UUID("1101"))}
-                  await d.power_on()
-                  await d.set_discoverable(True)
-                  await d.set_connectable(True)
-                  print("LAB_PEER_READY", ch, flush=True)
-                  await t.source.terminated
-          asyncio.run(main())
-          PY
-          printf '%s\n' '{"name":"MU1005 Lab Peer","class_of_device":7936}' > "$RUNNER_TEMP/peer.json"
-          cat > "$RUNNER_TEMP/h4-count.py" <<'PY'
-          import asyncio, collections, json, os, pathlib, struct
-          path = pathlib.Path("evidence/h4-summary.json")
-          counts = collections.Counter()
-          ops = collections.Counter()
-          events = collections.Counter()
+          path=pathlib.Path("evidence/h4-summary.json")
+          counts,ops,events,statuses=(collections.Counter() for _ in range(4))
           def save():
-              tmp = path.with_suffix(".tmp")
-              tmp.write_text(json.dumps({"counts":dict(counts),"guest_command_opcodes":dict(ops),"controller_event_codes":dict(events)},indent=2)+"\n")
+              tmp=path.with_suffix(".tmp")
+              tmp.write_text(json.dumps({"counts":dict(counts),"guest_command_opcodes":dict(ops),
+                  "controller_event_codes":dict(events),"command_complete_status":dict(statuses)},indent=2)+"\n")
               tmp.replace(path)
-          async def relay(reader, writer, direction):
-              buf = bytearray()
-              while data := await reader.read(65536):
-                  writer.write(data)
-                  await writer.drain()
-                  buf.extend(data)
-                  while buf:
-                      t = buf[0]
-                      header = {1:4,2:5,3:4,4:3,5:5}.get(t)
-                      if header is None:
-                          counts[direction+"_unknown_type"] += 1
-                          buf.clear()
-                          break
-                      if len(buf) < header:
-                          break
-                      n = buf[3] if t in (1,3) else buf[2] if t==4 else int.from_bytes(buf[3:5],"little") & (0x3fff if t==5 else 0xffff)
-                      if len(buf)<header+n:
-                          break
-                      if direction=="guest_to_controller" and t==1:
-                          ops[f"{int.from_bytes(buf[1:3],'little'):04x}"] += 1
-                      if direction=="controller_to_guest" and t==4:
-                          events[f"{buf[1]:02x}"] += 1
-                      counts[f"{direction}_type_{t}"] += 1
-                      del buf[:header+n]
-                  save()
-          async def handle(gr,gw):
-              counts["guest_connections"] += 1
-              save()
-              cr,cw = await asyncio.open_connection("127.0.0.1",45550)
-              tasks = [asyncio.create_task(relay(gr,cw,"guest_to_controller")),asyncio.create_task(relay(cr,gw,"controller_to_guest"))]
-              try:
-                  done,pending=await asyncio.wait(tasks,return_when=asyncio.FIRST_COMPLETED)
-                  for t in done: t.result()
-              finally:
-                  for t in tasks:t.cancel()
-                  cw.close();gw.close();save()
           async def main():
+              link=LocalLink()
+              pc=Controller("generic-peer",link=link,public_address="F1:F2:F3:F4:F5:F6")
+              peer=Device(address=Address("F1:F2:F3:F4:F5:F6"),host=Host(pc,AsyncPipeSink(pc)))
+              peer.classic_enabled=True
+              await peer.power_on()
+              await peer.set_connectable(True)
+              await peer.set_discoverable(True)
+              rf=Server(peer)
+              def accepted(session):
+                  counts["generic_rfcomm_accept"]+=1
+                  save()
+                  def receive(data):
+                      counts["generic_rfcomm_rx_bytes"]+=len(data)
+                      save()
+                  session.sink=receive
+              ch=rf.listen(accepted)
+              peer.sdp_service_records={0x10001:make_service_sdp_records(0x10001,ch,UUID("1101"))}
+              async def handle(reader,writer):
+                  counts["guest_connections"]+=1
+                  if counts["guest_connections"]!=1:
+                      writer.close()
+                      await writer.wait_closed()
+                      return
+                  src=StreamPacketSource()
+                  class Sink:
+                      def on_packet(self,packet):
+                          p=bytes(packet)
+                          if p:
+                              counts[f"controller_to_guest_type_{p[0]}"]+=1
+                              if p[0]==4 and len(p)>=3:
+                                  events[f"{p[1]:02x}"]+=1
+                                  if p[1]==14 and len(p)>=7:
+                                      statuses[f"{int.from_bytes(p[4:6],'little'):04x}:{p[6]:02x}"]+=1
+                          writer.write(p)
+                          save()
+                  ctrl=Controller("guest-controller",src,Sink(),link=link,public_address="F0:F1:F2:F3:F4:F5")
+                  buf=bytearray()
+                  try:
+                      while data:=await reader.read(4096):
+                          buf.extend(data)
+                          while buf:
+                              t=buf[0]
+                              h={1:4,2:5,3:4,4:3,5:5}.get(t)
+                              if h is None:
+                                  counts["unknown_h4_type"]+=1
+                                  save()
+                                  raise ValueError("unknown H4 packet type")
+                              if len(buf)<h:break
+                              n=buf[3] if t in (1,3) else buf[2] if t==4 else int.from_bytes(buf[3:5],"little") & (0x3fff if t==5 else 0xffff)
+                              if len(buf)<h+n:break
+                              p=bytes(buf[:h+n])
+                              del buf[:h+n]
+                              counts[f"guest_to_controller_type_{t}"]+=1
+                              if t==1:ops[f"{int.from_bytes(p[1:3],'little'):04x}"]+=1
+                              src.data_received(p)
+                              save()
+                          await writer.drain()
+                  except Exception as exc:
+                      counts["backend_exception"]+=1
+                      save()
+                      print(type(exc).__name__,str(exc),flush=True)
+                      raise
+                  finally:
+                      writer.close()
+                      await writer.wait_closed()
+                      save()
               server=await asyncio.start_server(handle,"127.0.0.1",45551)
+              counts["generic_peer_ready"]=1
               save()
+              print("LAB_PEER_READY",ch,flush=True)
               async with server:await server.serve_forever()
           asyncio.run(main())
           PY
-          btvirt -t45550 > "$RUNNER_TEMP/btvirt.log" 2>&1 &
-          btpid=$!
-          peerpid= proxypid=
-          trap 'for p in "$peerpid" "$proxypid" "$btpid"; do if test -n "$p"; then kill "$p" 2>/dev/null || true; fi; done' EXIT
-          sleep 2
-          kill -0 "$btpid"
-          "$RUNNER_TEMP/bt-lab/bin/python" -u "$RUNNER_TEMP/lab-peer.py" "$RUNNER_TEMP/peer.json" > "$RUNNER_TEMP/peer.log" 2>&1 &
+          "$RUNNER_TEMP/bt-lab/bin/python" -u "$RUNNER_TEMP/bumble-peer-h4.py" > "$RUNNER_TEMP/peer.log" 2>&1 &
           peerpid=$!
+          trap 'kill "$peerpid" 2>/dev/null || true' EXIT
           for i in $(seq 1 40); do
             grep -q '^LAB_PEER_READY ' "$RUNNER_TEMP/peer.log" && break
             kill -0 "$peerpid" || { tail -30 "$RUNNER_TEMP/peer.log"; exit 1; }
             sleep 1
           done
           grep -q '^LAB_PEER_READY ' "$RUNNER_TEMP/peer.log"
-          python3 -u "$RUNNER_TEMP/h4-count.py" > "$RUNNER_TEMP/proxy.log" 2>&1 &
-          proxypid=$!
-          sleep 1
-          kill -0 "$proxypid"
           export MHI2_CONSOLE="file:$RUNNER_TEMP/uart-h4.log"
           set +e
           timeout --signal=TERM --kill-after=10s 180s bash emulator/tools/mhi2/run.sh "$RUNNER_TEMP/mu1005-media" -nic user,model=mv8787-sdio,id=wifi -chardev socket,id=bt,host=127.0.0.1,port=45551 -global mv8787-sdio.bluetooth-chardev=bt -d guest_errors -D "$RUNNER_TEMP/h4-devices.log" > "$RUNNER_TEMP/h4-host.log" 2>&1
@@ -183,10 +186,12 @@ jobs:
                   "guest_create_connection_command_count":o.get("0405",0),
                   "guest_acl_packet_count":c.get("guest_to_controller_type_2",0),
                   "generic_peer_ready":"LAB_PEER_READY " in peer,
-                  "generic_rfcomm_accept_count":peer.count("LAB_RFCOMM_ACCEPTED"),
+                  "generic_rfcomm_accept_count":c.get("generic_rfcomm_accept",0),
+                  "backend_exception_count":c.get("backend_exception",0),
                   "real_iphone":False,"real_mfi":False,"iap2_owner_proven":False,"installable":False}
           pathlib.Path("evidence/observation.json").write_text(json.dumps(report,indent=2)+"\n")
           print(json.dumps(report,indent=2))
+          assert not report["backend_exception_count"],"H4 backend exception"
           assert report["generic_peer_ready"] and report["h4_transport_observed"],"independent H4 peer transport not established"
           # Successful workflow means H4 transport observation only; no native outbound
           # request or RFCOMM session is credited without its own observation.
