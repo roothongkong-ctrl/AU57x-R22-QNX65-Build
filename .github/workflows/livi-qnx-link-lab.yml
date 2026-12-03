@@ -1,4 +1,4 @@
-name: LIVI protocol ARMv7 object for QNX lab (NO INSTALL)
+name: LIVI peer-transfer ARMv7 object for QNX lab (NO INSTALL)
 on:
   push:
     branches: [mu1005-si-cprx-real-review]
@@ -59,13 +59,36 @@ jobs:
           static ALLOC: LabAllocator = LabAllocator;
           #[panic_handler]
           fn panic(_: &core::panic::PanicInfo<'_>) -> ! { unsafe { lab_abort() } }
+          fn pump(a: &mut LinkEngine, b: &mut LinkEngine, now: u64) {
+              let from_a = a.take_output();
+              let from_b = b.take_output();
+              if !from_a.is_empty() { b.feed(&from_a, now); }
+              if !from_b.is_empty() { a.feed(&from_b, now); }
+              a.advance_time(now);
+              b.advance_time(now);
+          }
           #[unsafe(no_mangle)]
-          pub extern "C" fn livi_link_lab_roundtrip() -> i32 {
-              let link=LinkEngine::new(LinkConfig::default());
-              let wire=link.local_params().to_bytes();
-              if wire.is_empty() || SyncParams::parse(&wire).as_ref()!=Some(link.local_params()) {
-                  return 1;
+          pub extern "C" fn livi_link_lab_peer_transfer() -> i32 {
+              let mut a = LinkEngine::new(LinkConfig {initial_psn: 3, ..LinkConfig::default()});
+              let mut b = LinkEngine::new(LinkConfig {initial_psn: 42, ..LinkConfig::default()});
+              a.start(false, 0);
+              b.start(false, 0);
+              for tick in 1..=16 { pump(&mut a,&mut b,tick * 20); }
+              if a.state()!=LinkState::Normal || b.state()!=LinkState::Normal { return 1; }
+              let plain=b"isolated lab message";
+              a.send(CONTROL_SESSION_ID,plain.to_vec(),400);
+              for tick in 1..=16 { pump(&mut a,&mut b,400+tick * 20); }
+              let mut count=0;
+              while let Some(e)=b.poll_event() {
+                  if let Event::Control(v)=e {
+                      if v.as_slice()!=plain { return 2; }
+                      count+=1;
+                  }
               }
+              if count!=1 { return 3; }
+              a.feed_eof();
+              b.feed_eof();
+              if a.state()!=LinkState::Dead || b.state()!=LinkState::Dead { return 4; }
               0
           }
           RS
@@ -79,7 +102,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: livi-link-armv7-object-for-qnx-NO-INSTALL
+          name: livi-peer-transfer-armv7-object-NO-INSTALL
           path: report/
           if-no-files-found: error
           retention-days: 14
