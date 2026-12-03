@@ -1,4 +1,4 @@
-name: MU1005 notification receiver in original system files (NO INSTALL)
+name: MU1005 compare startup notification interfaces (NO INSTALL)
 on:
   push:
     branches: [mu1005-si-cprx-real-review]
@@ -49,47 +49,58 @@ jobs:
             python3 tools/mu1005_extract_app70.py "$archive" "$work/app70/app.img"
             "$work/venv/bin/python" "$work/toolkit/tools/extract_firmware.py" --source "$work/app70/app.img" --output "$work/app-tree" --variant 70 --qnxmount-root "$work/qnxmount" > "$work/app-extraction.json"
           fi
-      - name: Fingerprint original receiver and compare local startup identifiers
+      - name: Compare original sender, wait handler and framework entries
         run: |
           set -euo pipefail
           python3 - "$RUNNER_TEMP/si-start" <<'PY'
-          from pathlib import Path
           import hashlib,json,re,subprocess,sys
+          from pathlib import Path
           root=Path(sys.argv[1])
-          pinned="c57d3e1ea2032122c9237ab149b4f60f416cdef572e5833c58bee6b6f868d1ea"
-          def role(p):
-              return p.is_file() and not p.is_symlink()
-          resources={}
-          for p in sorted(root.rglob("*")):
-              if "filesystems" not in p.relative_to(root).parts or p.name not in {"libooc_fw.so","servicemgrmibhigh","servicemgr.json","framework.json"} or not role(p):continue
-              name=p.relative_to(root).as_posix()
-              b=p.read_bytes()
-              row={"size":len(b),"sha256":hashlib.sha256(b).hexdigest()}
-              if b.startswith(b"\x7fELF"):
-                  o=subprocess.check_output(["strings","-a",str(p)],text=True,errors="replace",timeout=30)
-                  row["identifiers"]=sorted(set(re.findall(r"[A-Za-z_][A-Za-z_0-9]*(?:StartupMode|StartUpMode|startupMode|STARTUP_MODE)[A-Za-z_0-9]*|(?:StartupMode|StartUpMode|startupMode|STARTUP_MODE)[A-Za-z_0-9]*",o)))[:60]
-                  row["mode_log"]="Startup mode:" in o
-                  row["wait_timeout"]="TIMEOUT ON WAITING FOR OOC STARTUP-MODE" in o
+          pins={
+              "libooc_fw.so":"c57d3e1ea2032122c9237ab149b4f60f416cdef572e5833c58bee6b6f868d1ea",
+              "servicemgrmibhigh":"719e34dc990b4ef2ab87a90e3d84de3f2188189df2efa4f07b2433d312eb11d1",
+              "framework.json":"b4d2139f4f94ca33df19819c2b531dfd46904922657540f30dd7319dd27f973d",
+              "servicemgr.json":"5ba7df3a1921cde141b2569d8354936aedf2b205a0b3f8b057ac6e3c6d05951a"
+          }
+          focus=re.compile(r"startup[ _-]*mode|service[ _-]*manager|I(?:Application|App)Management|AsiServiceManager",re.I)
+          identifiers=re.compile(r'^[A-Za-z_][A-Za-z_0-9:(), <>*.\[\]-]{0,210}$')
+          marker=re.compile(r"(^|\W)(ooc|smartphone_integrator|connectivity_launcher)(\W|$)",re.I)
+          def short_symbols(lines):
+              return sorted(set(s.strip() for s in lines if identifiers.fullmatch(s.strip()) and focus.search(s)))[:140]
+          def locations(name):
+              return [p for p in root.rglob(name) if "filesystems" in p.relative_to(root).parts and p.is_file() and not p.is_symlink() and hashlib.sha256(p.read_bytes()).hexdigest()==pins[name]]
+          summary={}
+          for name in pins:
+              matches=locations(name)
+              assert matches,f"no pinned copy of {name}"
+              p=matches[0]
+              row={"path":p.relative_to(root).as_posix()}
+              if name.endswith(".json"):
+                  t=p.read_text(errors="replace")
+                  row["matched_config_keys"]=[{"line":i,"role":m.group(2)} for i,s in enumerate(t.splitlines(),1) if (m:=marker.search(s))][:35]
+                  row["startup_section_present"]=bool(re.search(r'"startup"\s*:',t))
+                  row["startup_action_names"]=sorted(set(re.findall(r'"cmd"\s*:\s*"([A-Za-z_0-9]+)"',t)))[:20]
               else:
-                  t=b.decode(errors="replace")
-                  row["mentions_target"]="smartphone_integrator" in t
-                  row["mentions_ooc"]=bool(re.search(r"\booc\b",t,re.I))
-                  row["startup_section"]=bool(re.search(r'"startup"\s*:',t))
-              resources[name]=row
-          sender=[n for n,v in resources.items() if n.endswith("/libooc_fw.so") and v["sha256"]==pinned]
-          waiter=[n for n,v in resources.items() if n.endswith("/servicemgrmibhigh") and v.get("wait_timeout")]
-          report={"sender_matching_prior_sha":sender,"receiver_with_exact_timeout_marker":waiter,"files":resources,
-                  "runtime_delivery_observed":False,"installable":False}
-          out=Path("report-only");out.mkdir()
-          (out/"ooc-receiver-map.json").write_text(json.dumps(report,indent=2)+"\n")
-          print("OOC_RECEIVER_MAP",json.dumps(report))
-          assert len(sender)==1,"pinned stage2 sender not uniquely located"
-          assert waiter,"consumer log marker is not in the inspected system files"
+                  strings=subprocess.check_output(["strings","-a",str(p)],text=True,errors="replace").splitlines()
+                  names=short_symbols(strings)
+                  arts=subprocess.run(["c++filt"],input="\n".join(names)+"\n",text=True,capture_output=True,check=True).stdout.splitlines()
+                  rel=subprocess.run(["readelf","-Wr",str(p)],text=True,capture_output=True)
+                  dyn=subprocess.run(["readelf","-Wd",str(p)],text=True,capture_output=True).stdout
+                  row["startup_identifiers"]=names
+                  row["demangled_startup_identifiers"]=short_symbols(arts)
+                  row["startup_link_symbols"]=sorted(set(t for line in rel.stdout.splitlines() for t in re.findall(r"\b[A-Za-z_][A-Za-z0-9_]+\b",line) if focus.search(t)))[:50]
+                  row["direct_dependencies"]=re.findall(r"\(NEEDED\).*?\[([^\]]+)\]",dyn)
+                  row["timed_out_log_present"]="TIMEOUT ON WAITING FOR OOC STARTUP-MODE" in strings
+              summary[name]=row
+          o={"original_pinned":True,"endpoints":summary,"runtime_notification_delivery_observed":False,"installable":False}
+          Path("report-only").mkdir()
+          Path("report-only/ooc-interface-comparison.json").write_text(json.dumps(o,indent=2)+"\n")
+          print("OOC_INTERFACE_COMPARE",json.dumps(o))
           PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: MU1005-original-notification-receiver-NO-INSTALL
+          name: MU1005-original-notification-interface-comparison-NO-INSTALL
           path: report-only/
           retention-days: 14
           if-no-files-found: warn
