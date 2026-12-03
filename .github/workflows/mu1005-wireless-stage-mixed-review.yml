@@ -1,0 +1,43 @@
+name: MU1005 mixed trace evidence review (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-stock-service-inventory]
+    paths: ['.github/workflows/mu1005-wireless-stage-mixed-review.yml', 'tools/mu1005_wireless_trace_stage.js']
+permissions:
+  contents: read
+jobs:
+  mixed-trace:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Test mixed attempts through the actual CLI
+        run: |
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          const { spawnSync } = require('node:child_process');
+          const cli = 'tools/mu1005_wireless_trace_stage.js';
+          const e = (seq, kind, attempt='current',transport='wireless') => ({seq,kind,attempt,transport});
+          const stale = [e(1,'request_received','previous','wired'),e(2,'auth_accepted','previous','wired'),e(3,'session_started','previous','wired')];
+          const cases = [
+            ['stale wired plus new Wi-Fi', [...stale,e(4,'wifi_join')], 'bench', 'NO_REQUEST'],
+            ['request does not inherit earlier approval', [...stale,e(4,'request_received'),e(5,'session_started')], 'bench', 'REQUEST_RECEIVED'],
+            ['rejection before start overrides apparent approval', [e(1,'request_received'),e(2,'auth_accepted'),e(3,'auth_failed'),e(4,'session_started')], 'bench', 'AUTH_FAILED'],
+            ['late USB marker invalidates same attempt', [e(1,'request_received'),e(2,'auth_accepted'),e(3,'session_started'),e(4,'usb_attached')], 'bench', 'NOT_NATIVE_WIRELESS'],
+            ['synthetic wireless cannot be reported as unqualified success', [...stale,e(4,'request_received'),e(5,'auth_accepted'),e(6,'session_started')], 'fixture', 'FIXTURE_SESSION_STARTED'],
+            ['duplicate sequence is ambiguous', [e(1,'request_received'),e(1,'auth_accepted')], 'bench', 'INVALID_ORDER']
+          ];
+          for (const [label,events,origin,expected] of cases) {
+            const p = spawnSync(process.execPath,[cli],{encoding:'utf8',input:JSON.stringify({attempt:'current',events,origin})});
+            assert.equal(p.status,0,label);
+            assert.equal(p.stdout.trim(),expected,label);
+            console.log('PASS: '+label);
+          }
+          const malformed = spawnSync(process.execPath,[cli],{encoding:'utf8',input:'{bad'});
+          assert.equal(malformed.status,2);
+          assert.equal(malformed.stdout,'');
+          console.log('PASS: unreadable trace cannot report success');
+          console.log('7 offline evidence tests; no phone, no radio, no install.');
+          NODE
