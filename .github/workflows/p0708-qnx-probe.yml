@@ -1,0 +1,101 @@
+name: P0708 real QNX command probe (6.5 ARM, not P0708)
+on:
+  push:
+    branches: [p0708-r5-lab]
+    paths: ['.github/workflows/p0708-qnx-probe.yml']
+permissions:
+  contents: read
+jobs:
+  sh4-inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Check QEMU SH4 board availability (not a boot test)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-misc
+          mkdir -p evidence
+          qemu-system-sh4 --version | tee evidence/sh4-version.txt
+          qemu-system-sh4 -machine help | tee evidence/sh4-machines.txt
+          echo 'No P0708 boot image supplied. Machine listing is not runtime validation.' | tee evidence/limitations.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p0708-sh4-inventory
+          path: evidence/
+  qnx65-guest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare evidence and verify exact R5 scripts
+        run: |
+          mkdir -p evidence
+          cd p0708-lab
+          sha256sum -c <<'EOF'
+          11b31f12f07ae8f069341c0e4ea2b9d2e27966cd9835e678b2f0f03b9dbd9a16  install.sh
+          f2db6db40521f3dfd7934f3a33b07f2cd8ef6ce3d0bbaa74ace68c8793cda9bc  restore.sh
+          EOF
+      - name: Reuse previously successful public QNX 6.5 ARM toolchain
+        run: |
+          git clone --depth=1 https://github.com/luka-dev/qnx65-armv7-toolchain.git /tmp/qnx65-toolchain
+          git -C /tmp/qnx65-toolchain rev-parse HEAD | tee evidence/toolchain-revision.txt
+          docker build --platform linux/amd64 --target base-env --build-arg BASE=base-8.5 \
+            -t qnx65-armv7-toolchain:8.5 /tmp/qnx65-toolchain 2>&1 | tee evidence/build.log
+      - name: Install QEMU and create disposable native test launcher
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-arm
+          cat > evidence/launcher.c <<'EOF'
+          #include <stdio.h>
+          #include <process.h>
+          #include <stdint.h>
+          int main(void) {
+              char *argv[] = { "ksh", "/proc/boot/qnx65-probe.sh", 0 };
+              int rc = spawnv(P_WAIT, "/proc/boot/ksh", argv);
+              printf("QNX65_PROBE_EXIT=%d\n", rc);
+              return rc == 0 ? 0 : 1;
+          }
+          EOF
+          docker run --rm --platform linux/amd64 -v "$PWD":/src -w /src \
+            qnx65-armv7-toolchain:8.5 sh -c \
+            'arm-unknown-nto-qnx6.5.0eabi-gcc -O2 -o evidence/p0708_probe evidence/launcher.c'
+      - name: Extend established QEMU harness with QNX utilities and exact scripts
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('/tmp/qnx65-toolchain/tests/qemu-run.sh')
+          s=p.read_text()
+          a='cp "$BIN" "$WORK/$NAME"\n'
+          b=a+'cp "$P0708_SOURCE"/{unused} "$WORK/"\n'
+          b=a+'cp "$P0708_SOURCE/install.sh" "$P0708_SOURCE/restore.sh" "$P0708_SOURCE/qnx65-probe.sh" "$WORK/"\n'
+          assert s.count(a)==1
+          s=s.replace(a,b,1)
+          a='EOF\n\ndocker run --rm --platform=linux/amd64 -v "$WORK":/w'
+          extra='ksh cp cmp cat mv rm mkdir rmdir mount sync printf sleep devb-ram io-blk.so cam-disk.so fs-qnx4.so libcam.so'
+          b='\n'.join(extra.split()+['install.sh','restore.sh','qnx65-probe.sh'])+'\n'+a
+          assert s.count(a)==1
+          s=s.replace(a,b,1)
+          a='export MKIFS_PATH=/w:$T/boot/sys:$T/bin:$T/lib:$T/usr/lib'
+          b='for n in '+extra+'; do\n  p=$(find "$T" -name "$n" | head -n1)\n  if [ -z "$p" ]; then echo "Missing SDK utility: $n" >&2; exit 1; fi\n  cp -L "$p" "/w/$n" || exit 1\ndone\n'+a+':$T/lib/dll:$T/usr/lib/dll'
+          assert s.count(a)==1
+          s=s.replace(a,b,1)
+          p.with_name('qemu-run-p0708.sh').write_text(s)
+          PY
+          chmod +x /tmp/qnx65-toolchain/tests/qemu-run-p0708.sh
+      - name: Boot real QNX 6.5 and execute command probe on a RAM disk
+        run: |
+          export P0708_SOURCE="$PWD/p0708-lab"
+          export QEMU_RUN_SECS=45 QEMU_TIMEOUT=110
+          export QEMU_KEEP_LOG="$PWD/evidence/qnx65-console.log"
+          /tmp/qnx65-toolchain/tests/qemu-run-p0708.sh "$PWD/evidence/p0708_probe" 8.5 2>&1 | tee evidence/probe.log
+          grep -Fx QNX65_R5_SYNTAX_OK evidence/probe.log
+          grep -Fx QNX65_R5_FILE_COMMANDS_OK evidence/probe.log
+          grep -Fx QNX65_R5_RAM_REMOUNT_OK evidence/probe.log
+          grep -Fx QNX65_R5_PROBE_PASS evidence/probe.log
+          grep -Fx QNX65_PROBE_EXIT=0 evidence/probe.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p0708-qnx65-cross-version-evidence
+          path: evidence/
