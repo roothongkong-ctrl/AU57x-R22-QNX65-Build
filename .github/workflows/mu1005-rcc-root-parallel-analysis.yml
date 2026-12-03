@@ -1,4 +1,4 @@
-name: MU1005 RCC root new interface analysis (20 workers, NO INSTALL)
+name: MU1005 RCC framework launch resolution (20 workers, NO INSTALL)
 on:
   push:
     branches: [mu1005-si-cprx-real-review]
@@ -14,7 +14,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Extract only previously unexamined RCC root IFS
+      - name: Restore exact RCC root input for new framework resolution
         run: |
           set -euo pipefail
           mkdir -p firmware extracted evidence
@@ -38,55 +38,61 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/ifs-venv"
           "$RUNNER_TEMP/ifs-venv/bin/pip" install python-lzo==1.15
           "$RUNNER_TEMP/ifs-venv/bin/python" toolkit/tools/extract_firmware.py --source "$image" --output "$RUNNER_TEMP/rcc-root-only" --expected-sha256 "$(sha256sum "$image"|cut -d' ' -f1)" --dumpifs-dir "$PWD/dumpifs" > "$RUNNER_TEMP/rcc-parser-private.log"
-      - name: Twenty-worker read-only ELF interface triage and targeted disassembly
+      - name: Resolve exact framework service launch references and local dependencies
         run: |
           set -euo pipefail
           python3 - <<'PY'
+          import pathlib,os,json,re,subprocess,collections,hashlib
           from concurrent.futures import ThreadPoolExecutor
-          import hashlib,json,os,pathlib,re,subprocess,uuid
           P=pathlib.Path
           root=P(os.environ["RUNNER_TEMP"])/"rcc-root-only/filesystems"
-          assert root.is_dir()
-          paths=[p for p in root.rglob("*") if p.is_file() and not p.is_symlink()]
-          assert paths,"no extracted files"
-          uid=uuid.UUID("a58995e5-3a88-5f1a-9a3c-1786b9a38589")
-          tokens={"attributes_uuid":uid.bytes,"attributes_uuid_le":uid.bytes_le,
-                  "persistence_interface":b"IPersistenceA","persistence_job":b"AsiPersistenceAttributesJob",
-                  "persistence_backend":b"persistence_mibhigh"}
-          # Limit to ordinary service discovery, persistence and lifecycle.
-          # No signing, entitlement modification, raw values or payload export.
-          pat=re.compile(r"(?i)(?:persist|attribute|service.?registr|service.?discover|broker)")
-          def scan(p):
-              if p.stat().st_size>64*1024*1024:return None
-              b=p.read_bytes()
-              found=[k for k,v in tokens.items() if v in b]
-              if not b.startswith(b"\x7fELF"):
-                  return {"path":str(p.relative_to(root)),"exact_markers":found,"elf":False} if found else None
-              raw=subprocess.run(["readelf","--wide","--syms",str(p)],capture_output=True,text=True,timeout=25)
-              if raw.returncode:return {"path":str(p.relative_to(root)),"elf":True,"symbol_read_failed":True}
-              syms=[]
-              for line in raw.stdout.splitlines():
-                  f=line.split()
-                  if len(f)<8 or f[3]!="FUNC" or f[6]=="UND":continue
-                  n=f[7].split("@")[0]
-                  if pat.search(n) and not re.search(r"auth|sign|cert|fec|license|key",n,re.I):
-                      syms.append(n)
-              syms=sorted(set(syms))
-              if not found and not syms:return None
-              # Disassemble exact named functions locally; publish only names and counts.
-              inspected=[]
-              for n in syms[:20]:
-                  r=subprocess.run(["objdump","-d","--disassemble="+n,str(p)],capture_output=True,text=True,timeout=25)
-                  count=sum(bool(re.match(r"^\s*[0-9a-f]+:\s+",s)) for s in r.stdout.splitlines())
-                  inspected.append({"symbol":n,"instruction_lines":count,"success":r.returncode==0 and count>0})
-              return {"path":str(p.relative_to(root)),"sha256":hashlib.sha256(b).hexdigest(),"elf":True,
-                      "exact_markers":found,"candidate_function_count":len(syms),"disassembly":inspected}
+          config=root/"ifs-root.ifs/mnt/ifs-root/usr/apps/config/framework.json"
+          assert config.is_file()
+          data=json.loads(config.read_text())
+          marker="persistence_mibhigh"
+          rows=[]
+          def walk(v,path=()):
+              if isinstance(v,dict):
+                  direct=[k for k,x in v.items() if (isinstance(x,str) and marker in x) or marker in k]
+                  if direct:rows.append((path,v,direct))
+                  for k,x in v.items():walk(x,path+(k,))
+              elif isinstance(v,list):
+                  for i,x in enumerate(v):walk(x,path+(str(i),))
+          walk(data)
+          paths=list(root.rglob("*"))
+          byname=collections.defaultdict(list)
+          for p in paths:
+              if p.is_file() and not p.is_symlink():byname[p.name].append(p)
+          # Record only ordinary launch executable names and library dependencies.
+          # Never export raw service values, authorization data or full configuration.
+          launch_keys=re.compile(r"^(?:exec(?:utable)?|program|binary|command|cmd|path|application|app|process|file|name|arguments|args|argv)$",re.I)
+          def names(v):
+              if isinstance(v,str):
+                  return [P(x).name for x in re.findall(r"/[A-Za-z0-9_.+/-]+",v)]+([v] if re.fullmatch(r"[A-Za-z0-9_.+-]+",v) else [])
+              if isinstance(v,list):return [n for x in v for n in names(x)]
+              return []
+          refs=set()
+          for _,v,_ in rows:
+              for k,x in v.items():
+                  if launch_keys.fullmatch(k):refs.update(names(x))
+          refs.add(marker)
+          def inspect(n):
+              out=[]
+              for p in byname.get(n,[]):
+                  with p.open("rb") as f:magic=f.read(4)
+                  if magic!=b"\x7fELF":continue
+                  d=subprocess.run(["readelf","-dW",str(p)],capture_output=True,text=True,timeout=25)
+                  needed=re.findall(r"Shared library: \[([^\]]+)\]",d.stdout)
+                  out.append({"path":str(p.relative_to(root)),"needed":needed,"readelf_ok":d.returncode==0})
+              return {"name":n,"matches":out}
           with ThreadPoolExecutor(max_workers=20) as pool:
-              results=[r for r in pool.map(scan,paths) if r is not None]
-          report={"scope":"new RCC root filesystem only; 20 worker ceiling, not a decompiler, no production writes; symbols and instruction counts only",
-                  "files_examined":len(paths),"max_workers":20,"candidates":results,
-                  "disassembled_functions":sum(x["success"] for r in results for x in r.get("disassembly",[]))}
-          P("evidence/rcc-root-analysis.json").write_text(json.dumps(report,indent=2)+"\n")
+              resolved=list(pool.map(inspect,sorted(refs)))
+          report={"scope":"configuration-to-executable provenance only, not service availability or authentication; no production changes",
+                  "source_sha256":hashlib.sha256(config.read_bytes()).hexdigest(),
+                  "matching_objects":[{"json_path":list(p),"matching_field_count":len(k),"field_names":sorted(v)} for p,v,k in rows],
+                  "launch_references":resolved,"unresolved_names":[x["name"] for x in resolved if not x["matches"]],
+                  "local_elf_count":sum(len(x["matches"]) for x in resolved),"max_workers":20}
+          P("evidence/rcc-framework-resolution.json").write_text(json.dumps(report,indent=2)+"\n")
           print(json.dumps(report,indent=2))
           PY
       - uses: actions/upload-artifact@v4
