@@ -1,0 +1,38 @@
+name: Wireless diagnostic V2 - synthetic regression (no install)
+on:
+  push:
+    branches: [ci/wcp-v2-synthetic]
+    paths: ['.github/workflows/wcp-v2.yml', 'ci/wcp-v2/**']
+permissions:
+  contents: read
+concurrency:
+  group: wcp-v2-synthetic-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fetch the exact commit with read-only access
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify script syntax and run synthetic fixtures
+        working-directory: ci/wcp-v2
+        run: |
+          dash -n supplement-v2/mod/custom.sh
+          dash -n supplement-v2/mod/wcp-session-worker.sh
+          python3 -I test_synthetic.py
+      - name: Package only the validated read-only SD1 files
+        working-directory: ci/wcp-v2
+        run: |
+          cd supplement-v2
+          python3 -I -m zipfile -c ../../../AU57x_MU1005_ReadOnly_V2.zip AU57X_WCP_SESSION_V2 README_CN.txt mod/custom.sh mod/wcp-session-worker.sh
+          python3 -I -m zipfile -t ../../../AU57x_MU1005_ReadOnly_V2.zip
+      - name: Save diagnostic ZIP
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: AU57x-MU1005-ReadOnly-V2
+          path: AU57x_MU1005_ReadOnly_V2.zip
+          if-no-files-found: error
+          retention-days: 14
