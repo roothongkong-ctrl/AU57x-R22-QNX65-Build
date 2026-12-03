@@ -29,3 +29,8 @@
 - 47163368156: 唯一新环境差异为RCC companion，查询时仍运行；等待其实际broker注册、scan enable及native service观测结果，不启动第二个同类VM。不得将RCC默认fixture授权状态作为原厂合法授权，禁止假MFi或伪造手机身份。
 
 后续新任务必须明确记录「历史证据run、未覆盖的具体接口、实际新输入或代码差异、可判定验收信号」。没有新增输入/接口或明确修复，不启动新CI；已失败但条件不变也不重试。最多20并发为上限，不以数量为目标。用户iPhone截图仅说明保存AUDI MMI及允许锁屏使用，不证明无线会话或当前无线配对；保留已有记录。仍缺真实原厂Bluetooth/iAP2 owner和同会话MFi；NO INSTALL。
+
+## RCC 完成结果与新持久化证据（2026-12-04）
+- run47163368156 job144456656778 SUCCESS仅代表观测完成：broker attempts=6、registered markers=38、keypanel_registered=false、feature publication markers=0、traceback=0；上游 rcc_peer.py:114-120 在发送注册请求后立即打印 Registered，并不是原厂确认。guest_btstack_observed=true，scan_enable=0，inquiry/create/ACL/RFCOMM均0。无真实iPhone/MFi/owner。冻结该配置的再次启动。
+- 直接读取既存R612 artifact15459582748 (uart.log 2058行)，不是重跑测试：L486 persistence_mibhigh startup timeout；L940 smartphone_integrator startup timeout，L956 traceserver connected；L1178/1181/1184 RCC persistence backend subscription timeout；L1182/1185 手机集成 IPersistenceA.subscribe backend timeout；L1199/1200/1204/1207 connectionmanager IPersistenceA.subscribe backend timeout。L1547/1549/1576/1588 明确原厂进程存在记录。超时证明该模拟环境持久化服务链未正常工作，不证明实车存在该缺陷，也不是唯一无线阻塞原因。
+- 上游固定78b8cb2d34d7c08f34fc33c0cab1ab960edfc000 的 rcc_services.py/ rcc_persistence.py 已有 Attributes subscribe 实现，上一轮RCC已包含；不可再重写。vehicle_profile.json 两个通用诊断属性存在，另外两个连接管理属性仅Porsche分支有初始化；绝不套用异固件值或人为启用FEC。最新RCC原始会话日志未归档，只有计数，无法确认原厂是否实际调用Attributes及收到回复。下一步仅在能新增实际服务应答观测或获得本机合法配置证据时验证该边界；不把补齐配置猜测当认证成功。保留既有有线及仪表，无实车写入，无安装包。
