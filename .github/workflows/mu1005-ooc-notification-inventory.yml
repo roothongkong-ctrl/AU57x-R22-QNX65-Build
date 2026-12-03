@@ -1,0 +1,71 @@
+name: MU1005 startup notification inventory (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/mu1005-ooc-notification-inventory.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Read exact original stage2 without executing it
+        run: |
+          set -euo pipefail
+          mkdir firmware
+          gh run download 46358199533 --repo "$GITHUB_REPOSITORY" --name Audi-K1006-2-original --dir firmware
+          archive="$PWD/firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z"
+          echo "6946216d1f87f073aefc873a4252b9b952d261e3b9fd2fedf403d26ea2f2db94  $archive" | sha256sum -c -
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq p7zip-full liblzo2-2 binutils
+          git init -q emulator
+          git -C emulator fetch --depth 1 https://github.com/iscle/qemu-mhi2.git 78b8cb2d34d7c08f34fc33c0cab1ab960edfc000
+          git -C emulator checkout -q --detach FETCH_HEAD
+          7z x -y "$archive" "-o$RUNNER_TEMP/fw" 'MMX2/mifs-stage2/70/default/mifs-stage2.img'
+          python3 emulator/tools/mhi2/extract_main_ifs.py "$RUNNER_TEMP/fw/MMX2/mifs-stage2/70/default/mifs-stage2.img" "$RUNNER_TEMP/ifs"
+      - name: Locate original startup roles, publish only summaries
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP/ifs/files" <<'PY'
+          import hashlib,json,re,subprocess,sys
+          from pathlib import Path
+          root=Path(sys.argv[1])
+          roles={"ooc","servicemgrmibhigh","libservmngt.so","broker"}
+          patterns={"mode_log":r"Startup mode:","wait_timeout":r"TIMEOUT ON WAITING FOR OOC STARTUP-MODE",
+                    "comm_wait":r"COMM agent not started","startup_mode_identifier":r"StartupMode",
+                    "ooc_resource_manager":r"OOC resource manager"}
+          rows={};scripts=[]
+          for p in sorted(root.rglob("*")):
+              if not p.is_file() or p.is_symlink():continue
+              name=p.relative_to(root).as_posix()
+              if p.name.endswith(".sh") and p.stat().st_size < 512000:
+                  pattern=r"\booc\b|\bservicemgrmibhigh\b|\bbroker\b"
+                  line_numbers=[i for i,s in enumerate(p.read_text(errors="replace").splitlines(),1) if re.search(pattern,s,re.I)]
+                  if line_numbers:scripts.append({"path":name,"matching_lines":line_numbers})
+              with p.open("rb") as f:
+                  if f.read(4)!=b"\x7fELF":continue
+              raw=p.read_bytes()
+              markers={k:len(re.findall(v.encode(),raw,re.I)) for k,v in patterns.items()}
+              if p.name in roles or any(markers.values()):
+                  sym=subprocess.run(["readelf","-Ws",str(p)],text=True,capture_output=True,timeout=15).stdout
+                  rows[name]={"sha256":hashlib.sha256(raw).hexdigest(),"markers":markers,
+                              "mode_symbol_count":sum(bool(re.search(r"startup_?mode|ooc",line,re.I)) for line in sym.splitlines())}
+          report={"stage2_variant":70,"file_count":sum(p.is_file() for p in root.rglob("*")),
+                  "objects":rows,"startup_scripts":scripts,"service_executed":False,"installable":False}
+          Path("report-only").mkdir()
+          Path("report-only/startup-notification-inventory.json").write_text(json.dumps(report,indent=2)+"\n")
+          print("OOC_INVENTORY",json.dumps(report))
+          assert report["file_count"]>0
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MU1005-startup-notification-inventory-NO-INSTALL
+          path: report-only/
+          retention-days: 14
+          if-no-files-found: warn
