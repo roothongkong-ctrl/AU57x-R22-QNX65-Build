@@ -1,0 +1,92 @@
+name: MU1005 stock iAP2 proxy startup configuration (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-stock-service-inventory]
+    paths: ['.github/workflows/mu1005-stock-proxy-startup.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@v4
+        id: startup
+        with:
+          path: |
+            ${{ runner.temp }}/si-start/startup-tree/filesystems
+            ${{ runner.temp }}/si-start/startup-tree/metadata
+            ${{ runner.temp }}/si-start/app-tree/filesystems
+          key: mu1005-native-startup-source-6946216d1f87f073-r582-v1
+      - name: If needed recover original files from retained firmware, not the NAS
+        if: steps.startup.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/si-start"
+          mkdir -p "$work" firmware
+          gh run download 46358199533 --repo "$GITHUB_REPOSITORY" --name Audi-K1006-2-original --dir firmware
+          archive="$PWD/firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z"
+          echo "6946216d1f87f073aefc873a4252b9b952d261e3b9fd2fedf403d26ea2f2db94  $archive" | sha256sum -c -
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq p7zip-full liblzo2-2 binutils
+          git init -q "$work/toolkit"
+          git -C "$work/toolkit" fetch --depth 1 https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C "$work/toolkit" checkout -q --detach FETCH_HEAD
+          git init -q "$work/qnxmount"
+          git -C "$work/qnxmount" fetch --depth 1 https://github.com/NetherlandsForensicInstitute/qnxmount.git 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C "$work/qnxmount" checkout -q --detach FETCH_HEAD
+          python3 -m venv "$work/venv"
+          "$work/venv/bin/pip" install kaitaistruct==0.11 crcmod==1.7
+          "$work/venv/bin/python" tools/mu1005_extract_stage2.py "$archive" "$work/startup-tree" --toolkit "$work/toolkit" --qnxmount "$work/qnxmount" --report "$work/startup.json"
+            python3 tools/mu1005_extract_app70.py "$archive" "$work/app70/app.img"
+            "$work/venv/bin/python" "$work/toolkit/tools/extract_firmware.py" --source "$work/app70/app.img" --output "$work/app-tree" --variant 70 --qnxmount-root "$work/qnxmount" > "$work/app-extraction.json"
+      - name: Audit application and startup configs for runtime wiring
+        run: |
+          set -euo pipefail
+          mkdir -p report-only
+          python3 - "$RUNNER_TEMP/si-start" <<'PY'
+          import concurrent.futures, json, re, sys
+          from pathlib import Path
+          b=Path(sys.argv[1])
+          roots={k:b/v for k,v in {"app70":"app-tree/filesystems","startup_and_efs":"startup-tree/filesystems"}.items()}
+          assert all(r.is_dir() and any(r.iterdir()) for r in roots.values())
+          scopes={}
+          literals={
+              "proxy_library": re.compile(rb"libasimmxconnectivity_bluetooth_iapproxy|bluetooth[_.-]iapproxy",re.I),
+              "iap_device_service": re.compile(rb"IapDeviceServices|/dev/iapDevice|updIapDevicePath",re.I),
+              "bluetooth_policy": re.compile(rb"enableIap|iapEnabled",re.I),
+              "ipod_configuration": re.compile(rb"mm-ipod|iap2\.cfg",re.I),
+              "original_carplay_process": re.compile(rb"smartphone_integrator|dio_manager",re.I)
+          }
+          exts={".json",".xml",".conf",".cfg",".sh",".ini",".service",".launch",".lst",".properties",".pl",".lua",".yaml",".yml",".rc",".js",".ksh",".rules"}
+          for group,root in roots.items():
+              def scan(p):
+                  if p.is_symlink() or not p.is_file() or p.stat().st_size>4_000_000: return None
+                  with p.open("rb") as f:
+                      first=f.read(4096)
+                      istext=b"\x00" not in first and (p.suffix.lower() in exts or p.name.startswith(("rc.","startup")) or first.startswith(b"#!"))
+                      if not istext:return None
+                      data=first+f.read()
+                  cats=[k for k,rex in literals.items() if rex.search(data)]
+                  return (p.name,cats)
+              with concurrent.futures.ThreadPoolExecutor(max_workers=20) as pool:
+                  rows=list(filter(None,pool.map(scan,root.rglob("*"))))
+              assert rows, group
+              scopes[group]={"text_configs_and_scripts_scanned":len(rows),"categories":{k:sorted(n for n,c in rows if k in c) for k in literals}}
+          result={"scope":"Original MU1005 app70 + extracted startup/EFS, text configs/scripts only; no JXE/embedded config or runtime observation.","groups":scopes,"runtime_verified":False,"installable":False}
+          print("PROXY_STARTUP",json.dumps(result))
+          Path("report-only/proxy-startup.json").write_text(json.dumps(result,indent=2)+"\n")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MU1005-stock-proxy-startup-NO-INSTALL
+          path: report-only/proxy-startup.json
+          if-no-files-found: error
+          retention-days: 14
