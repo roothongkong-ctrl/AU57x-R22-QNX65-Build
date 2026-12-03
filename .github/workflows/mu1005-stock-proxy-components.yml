@@ -1,0 +1,100 @@
+name: MU1005 stock proxy references inside application components (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-stock-service-inventory]
+    paths: ['.github/workflows/mu1005-stock-proxy-components.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@v4
+        id: startup
+        with:
+          path: |
+            ${{ runner.temp }}/si-start/startup-tree/filesystems
+            ${{ runner.temp }}/si-start/startup-tree/metadata
+            ${{ runner.temp }}/si-start/app-tree/filesystems
+          key: mu1005-native-startup-source-6946216d1f87f073-r582-v1
+      - name: If needed recover original files from retained firmware, not the NAS
+        if: steps.startup.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/si-start"
+          mkdir -p "$work" firmware
+          gh run download 46358199533 --repo "$GITHUB_REPOSITORY" --name Audi-K1006-2-original --dir firmware
+          archive="$PWD/firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z"
+          echo "6946216d1f87f073aefc873a4252b9b952d261e3b9fd2fedf403d26ea2f2db94  $archive" | sha256sum -c -
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq p7zip-full liblzo2-2 binutils
+          git init -q "$work/toolkit"
+          git -C "$work/toolkit" fetch --depth 1 https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C "$work/toolkit" checkout -q --detach FETCH_HEAD
+          git init -q "$work/qnxmount"
+          git -C "$work/qnxmount" fetch --depth 1 https://github.com/NetherlandsForensicInstitute/qnxmount.git 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C "$work/qnxmount" checkout -q --detach FETCH_HEAD
+          python3 -m venv "$work/venv"
+          "$work/venv/bin/pip" install kaitaistruct==0.11 crcmod==1.7
+          "$work/venv/bin/python" tools/mu1005_extract_stage2.py "$archive" "$work/startup-tree" --toolkit "$work/toolkit" --qnxmount "$work/qnxmount" --report "$work/startup.json"
+            python3 tools/mu1005_extract_app70.py "$archive" "$work/app70/app.img"
+            "$work/venv/bin/python" "$work/toolkit/tools/extract_firmware.py" --source "$work/app70/app.img" --output "$work/app-tree" --variant 70 --qnxmount-root "$work/qnxmount" > "$work/app-extraction.json"
+      - name: Scan other application archives for proxy and service references
+        run: |
+          set -euo pipefail
+          mkdir report-only
+          python3 - "$RUNNER_TEMP/si-start" <<'PY'
+          import concurrent.futures,json,re,sys,zipfile
+          from pathlib import Path
+          b=Path(sys.argv[1])
+          roots=[b/"app-tree/filesystems",b/"startup-tree/filesystems"]
+          assert all(x.is_dir() and any(x.iterdir()) for x in roots)
+          pats={k:re.compile(p,re.I) for k,p in {
+                "proxy":rb"libasimmxconnectivity_bluetooth_iapproxy|bluetooth[_.-]iapproxy",
+                "service":rb"IapDeviceServices|/dev/iapDevice|updIapDevicePath",
+                "wireless_support":rb"isWirelessCarPlaySupported|WirelessCarPlayService|wirelessCarPlaySupported"
+            }.items()}
+          ext={".jar",".zip",".jxe",".class",".war",".bundle"}
+          files=[p for r in roots for p in r.rglob("*") if not p.is_symlink() and p.is_file() and p.suffix.lower() in ext and p.stat().st_size<=96_000_000]
+          assert files
+          def scan(p):
+              raw=p.read_bytes()
+              hits={k for k,q in pats.items() if q.search(raw)}
+              status="raw_bytes"
+              members=0
+              if zipfile.is_zipfile(p):
+                  status="zip_entries_checked"
+                  with zipfile.ZipFile(p) as z:
+                      total=0
+                      for m in z.infolist():
+                          if m.is_dir() or m.file_size>5_000_000 or total+m.file_size>110_000_000:
+                              status="zip_entries_partially_checked"
+                              continue
+                          total+=m.file_size
+                          try:
+                              data=z.read(m);members+=1
+                          except (OSError,ValueError,zipfile.BadZipFile,RuntimeError,NotImplementedError):
+                              status="zip_entries_partially_checked"
+                              continue
+                          hits.update(k for k,q in pats.items() if q.search(data))
+              return p.name,p.suffix.lower(),status,members,sorted(hits)
+          with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+              rows=list(pool.map(scan,files))
+          report={"checked":len(rows),"files_by_format":{x:sum(t[1]==x for t in rows) for x in sorted({t[1] for t in rows})},"zip_members_checked":sum(t[3] for t in rows),"partial_zip_count":sum(t[2]=="zip_entries_partially_checked" for t in rows),"hits":[[t[0],t[4]] for t in rows if t[4]],"scope":"Static: compressed ZIP members where supported, opaque JXE inspected as raw only. No runtime loading, phone or auth verified.","installable":False}
+          print("PROXY_COMPONENTS",json.dumps(report))
+          Path("report-only/proxy-components.json").write_text(json.dumps(report,indent=2)+"\n")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MU1005-stock-proxy-components-NO-INSTALL
+          path: report-only/proxy-components.json
+          if-no-files-found: error
+          retention-days: 14
