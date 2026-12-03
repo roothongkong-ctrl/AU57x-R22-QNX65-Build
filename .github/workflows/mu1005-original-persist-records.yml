@@ -1,0 +1,83 @@
+name: MU1005 original persistence records (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/mu1005-original-persist-records.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native-persistence-record-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/cache/restore@v4
+        id: stock
+        with:
+          path: |
+            ${{ runner.temp }}/si-start/startup-tree/filesystems
+            ${{ runner.temp }}/si-start/startup-tree/metadata
+            ${{ runner.temp }}/si-start/app-tree/filesystems
+            ${{ runner.temp }}/si-start/app-tree/metadata
+          key: mu1005-native-startup-source-6946216d1f87f073-r582-v1
+      - name: Use already parsed exact persistence tree when available, otherwise parse only pinned image
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          export PERSIST_SHA=e815ee3de8bb0eb694fc00a4815a75c075d88b7f92c369813183a49f8bdc1306
+          tree=$(python3 - <<'PY'
+          import os,json,pathlib
+          for p in (pathlib.Path(os.environ["RUNNER_TEMP"])/"si-start").rglob("_image_metadata.json"):
+              if p.parent.name!="efs-persist.img":continue
+              m=json.loads(p.read_text())
+              if m.get("source_sha256")==os.environ["PERSIST_SHA"]:
+                  print(p.parent);break
+          PY
+          )
+          if [ -z "$tree" ]; then
+            mkdir -p firmware extracted
+            gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+            archive="$PWD/firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z"
+            echo "6946216d1f87f073aefc873a4252b9b952d261e3b9fd2fedf403d26ea2f2db94  $archive" | sha256sum -c -
+            7z x -y "$archive" -oextracted 'MMX2/efs-pers/70/default/efs-persist.img'
+            image="$PWD/extracted/MMX2/efs-pers/70/default/efs-persist.img"
+            echo "$PERSIST_SHA  $image" | sha256sum -c -
+            git init -q toolkit
+            git -C toolkit remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+            git -C toolkit fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+            git -C toolkit checkout --detach FETCH_HEAD
+            git init -q qnxmount
+            git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+            git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+            git -C qnxmount checkout --detach FETCH_HEAD
+            python3 -m venv "$RUNNER_TEMP/efs-venv"
+            "$RUNNER_TEMP/efs-venv/bin/pip" install kaitaistruct==0.10 crcmod==1.7
+            "$RUNNER_TEMP/efs-venv/bin/python" toolkit/tools/extract_firmware.py --source "$image" --output "$RUNNER_TEMP/persist-only" --expected-sha256 "$PERSIST_SHA" --qnxmount-root "$PWD/qnxmount" > "$RUNNER_TEMP/persist-parser-private.log"
+            tree=$(find "$RUNNER_TEMP/persist-only/filesystems" -type f -name _image_metadata.json -print -quit | xargs -r dirname)
+          fi
+          test -n "$tree" && test -f "$tree/_image_metadata.json"
+          export TREE="$tree"
+          python3 - <<'PY'
+          import os,json,pathlib,collections,re
+          root=pathlib.Path(os.environ["TREE"])
+          meta=json.loads((root/"_image_metadata.json").read_text())
+          assert meta["source_sha256"]==os.environ["PERSIST_SHA"]
+          files=[x for x in meta["entries"] if x.get("type")=="file"]
+          suffix=collections.Counter(pathlib.PurePosixPath(x["path"]).suffix.lower() or "(none)" for x in files)
+          categories={"persistence":r"persist|attribute","configuration":r"config|adapt|coding","phone":r"phone|connectivity|bluetooth|iap","database":r"\.db$|\.sqlite"}
+          # Only classify paths and sizes; no contents, personal data, credentials or activation values.
+          result={"image_sha256":meta["source_sha256"],"counts":meta["counts"],
+                  "regular_file_bytes":meta["regular_file_bytes"],"file_suffix_counts":dict(suffix),
+                  "candidate_counts":{k:sum(bool(re.search(p,x["path"],re.I)) for x in files) for k,p in categories.items()},
+                  "scope":"new filesystem-level inventory, not a vehicle configuration backup or recovered parameter value; no firmware modification"}
+          pathlib.Path("evidence/persist-record-inventory.json").write_text(json.dumps(result,indent=2)+"\n")
+          print(json.dumps(result,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MU1005-persist-record-inventory-NO-INSTALL
+          path: evidence/
