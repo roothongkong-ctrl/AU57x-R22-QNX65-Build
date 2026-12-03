@@ -1,0 +1,52 @@
+name: MU1005 retained H4 status review (NO REBOOT)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/mu1005-h4-retained-status-review.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  delta:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Read new retained result only, no firmware download or boot
+        run: |
+          set -euo pipefail
+          mkdir -p before after reference evidence
+          gh run download 47150512783 --repo "$GITHUB_REPOSITORY" --name MU1005-native-H4-peer-observation-NO-INSTALL --dir before
+          gh run download 47152207342 --repo "$GITHUB_REPOSITORY" --name MU1005-native-H4-marvell-audio-config-NO-INSTALL --dir after
+          gh run download 47151062814 --repo "$GITHUB_REPOSITORY" --name MU1005-native-HCI-opcode-compatibility-NO-INSTALL --dir reference
+          python3 - <<'PY'
+          import json,pathlib
+          P=pathlib.Path
+          def read(folder,name):
+              return json.loads(next(P(folder).rglob(name)).read_text())
+          a=read("before","h4-summary.json")
+          b=read("after","h4-summary.json")
+          o=read("after","observation.json")
+          r=read("reference","hci-compat.json")
+          ops=b["guest_command_opcodes"]
+          status=b.get("command_complete_status",{})
+          prior=a["guest_command_opcodes"]
+          report={"newly_reached":{k:v for k,v in ops.items() if k not in prior},
+                  "all_after_commands":ops,"all_after_completion_codes":status,
+                  "nonzero_completion_codes":{k:v for k,v in status.items() if not k.endswith(":00")},
+                  "missing_completion_observations":{k:v for k,v in ops.items() if not any(x.startswith(k+":") for x in status)},
+                  "reference_not_reached":[x["opcode"] for x in r["commands"] if x["opcode"] not in ops],
+                  "controller_event_counts":b.get("controller_event_codes",{}),
+                  "native_observation":o,
+                  "scope":"new retained evidence only; no boot, no repeated tests; async commands may have status rather than completion; no exact root cause inferred solely from counts"}
+          P("evidence/delta.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          assert ops and o["h4_transport_observed"]
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MU1005-H4-retained-status-delta-NO-REBOOT
+          path: evidence/
