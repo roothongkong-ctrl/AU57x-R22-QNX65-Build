@@ -1,0 +1,102 @@
+name: MU1005 missing stock attribute source search (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/mu1005-stock-attribute-source-search.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  exact-stock-key:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      max-parallel: 16
+      matrix:
+        key: ["0:3221356586", "0:3221356610", "52166966:207", "678364556:12", "0:1343768831", "28442848:107", "0:3221356695", "0:3221356596", "0:3221356594", "0:3221356595", "0:3221356593", "0:3221356565", "0:3221422091", "0:3221356640", "678364556:2", "0:3221356625"]
+    env:
+      ATTR_KEY: ${{ matrix.key }}
+    steps:
+      - uses: actions/cache/restore@v4
+        id: stock
+        with:
+          path: |
+            ${{ runner.temp }}/si-start/startup-tree/filesystems
+            ${{ runner.temp }}/si-start/startup-tree/metadata
+            ${{ runner.temp }}/si-start/app-tree/filesystems
+            ${{ runner.temp }}/si-start/app-tree/metadata
+          key: mu1005-native-startup-source-6946216d1f87f073-r582-v1
+      - name: Find actual stock source references for a previously uncovered key
+        run: |
+          set -euo pipefail
+          test "${{ steps.stock.outputs.cache-hit }}" = true
+          mkdir -p evidence
+          python3 - <<'PY'
+          import hashlib,json,os,pathlib,re
+          P=pathlib.Path
+          root=P(os.environ["RUNNER_TEMP"])/"si-start"
+          key=os.environ["ATTR_KEY"]
+          ns,k=map(int,key.split(":"))
+          def tokens(n):
+              return re.compile(r"(?<![0-9A-Za-z])(?:"+str(n)+"|0x"+format(n,"x")+r")(?![0-9A-Za-z])",re.I)
+          kn=tokens(k);nn=tokens(ns)
+          rows=[];scanned=0;skipped=0
+          for base in (root/"startup-tree/filesystems",root/"app-tree/filesystems"):
+              assert base.is_dir(),str(base)
+              for p in base.rglob("*"):
+                  if not p.is_file() or p.is_symlink():continue
+                  if p.suffix.lower() not in (".json",".xml",".cfg",".conf",".ini",".txt",".csv",".dat",".map",".prop",".properties",".sh",".lua"):continue
+                  if p.stat().st_size>8*1024*1024:skipped+=1;continue
+                  data=p.read_bytes()
+                  if b"\0" in data[:4096]:continue
+                  try:s=data.decode("utf-8")
+                  except UnicodeError:continue
+                  scanned+=1
+                  lines=s.splitlines()
+                  hits=[]
+                  for i,line in enumerate(lines):
+                      if not kn.search(line):continue
+                      if ns and not nn.search("\n".join(lines[max(0,i-3):i+4])):continue
+                      hits.append(i+1)
+                  if hits:rows.append({"path":str(p.relative_to(root)),"sha256":hashlib.sha256(data).hexdigest(),"candidate_lines":hits[:30],"candidate_count":len(hits)})
+          assert scanned>0,"stock cache had no searchable configs"
+          report={"key":key,"stock_cache":"mu1005-native-startup-source-6946216d1f87f073-r582-v1","text_files_scanned":scanned,"large_files_skipped":skipped,"candidate_files":rows,"status":"REFERENCE_CANDIDATE" if rows else "NO_TEXTUAL_REFERENCE","scope":"only exact numeric token references; no config values, no production coding or authorization changes, no value recovered merely by a match"}
+          P("evidence/source.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MU1005-stock-key-${{ strategy.job-index }}-NO-INSTALL
+          path: evidence/
+  persist-image-inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Inspect original persistence partition image identity only
+        run: |
+          set -euo pipefail
+          mkdir -p firmware extracted evidence
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          archive="$PWD/firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z"
+          echo "6946216d1f87f073aefc873a4252b9b952d261e3b9fd2fedf403d26ea2f2db94  $archive" | sha256sum -c -
+          7z x -y "$archive" -oextracted 'MMX2/efs-pers/70/default/efs-persist.img'
+          python3 - <<'PY'
+          import pathlib,json,hashlib
+          P=pathlib.Path
+          p=P("extracted/MMX2/efs-pers/70/default/efs-persist.img")
+          assert p.is_file()
+          b=p.read_bytes()
+          report={"path":str(p.relative_to("extracted")),"bytes":len(b),"sha256":hashlib.sha256(b).hexdigest(),"scope":"factory image identification only; no live vehicle coding, no inferred key values, no raw image published"}
+          P("evidence/persist-image.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MU1005-original-persist-source-NO-INSTALL
+          path: evidence/
