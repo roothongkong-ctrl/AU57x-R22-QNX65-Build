@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import stat
 import sys
 import zipfile
@@ -79,6 +80,53 @@ def scan(root):
     return found, sorted(ignored)
 
 
+BASELINE_TABLE = "SD_ROOT/carplay/payload/wireless/native-baselines.tsv"
+
+
+def file_status(samples, accepted):
+    fingerprints = {entry["sha256"] for entry in samples}
+    if not fingerprints:
+        return "not_in_stock_sample"
+    if len(fingerprints) > 1:
+        return "ambiguous_stock_sample"
+    return "matches_fingerprint" if fingerprints <= accepted else "different_fingerprint"
+
+
+def compare_baselines(root, stock):
+    """Recognize the published V3.2-style table, not arbitrary install scripts."""
+    if root.is_dir():
+        return None
+    with zipfile.ZipFile(root) as archive:
+        matches = [x for x in archive.infolist() if x.filename == BASELINE_TABLE]
+        if not matches:
+            return None
+        if len(matches) != 1 or matches[0].file_size > 65536:
+            raise ValueError("ambiguous or oversized baseline table")
+        with archive.open(matches[0]) as stream:
+            raw = stream.read(65537)
+        if len(raw) > 65536:
+            raise ValueError("oversized baseline table")
+        report = {}
+        for line in raw.decode("ascii").splitlines():
+            if not line.strip():
+                continue
+            fields = line.split("\t")
+            if len(fields) != 4:
+                raise ValueError("invalid baseline row")
+            label, bt, cm1, cm2 = fields
+            if (not re.fullmatch(r"MU[0-9]{4}", label) or label in report
+                    or any(not re.fullmatch(r"[0-9a-f]{64}", x) for x in (bt, cm1, cm2))):
+                raise ValueError("invalid or repeated baseline row")
+            report[label] = {
+                "btstack": file_status(stock.get("btstack", []), {bt}),
+                "connectionmanager": file_status(stock.get("connectionmanager", []),
+                                                 {cm1, cm2}),
+            }
+        if not report:
+            raise ValueError("empty baseline table")
+        return report
+
+
 def compare(stock_root, candidate_root):
     stock, skipped_stock = scan(stock_root)
     candidate, skipped_candidate = scan(candidate_root)
@@ -101,6 +149,7 @@ def compare(stock_root, candidate_root):
                          "candidate": sorted(right, key=lambda x: x["path"])})
     return {"scope": "selected ELF files in supplied inputs only",
             "proves_wireless_compatibility": False, "rows": rows,
+            "declared_baseline_comparison": compare_baselines(candidate_root, stock),
             "skipped_non_elf": {"stock": skipped_stock, "candidate": skipped_candidate}}
 
 
