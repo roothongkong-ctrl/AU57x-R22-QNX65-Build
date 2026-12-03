@@ -1,0 +1,69 @@
+name: MU1005 original Bluetooth service inventory (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-stock-service-inventory]
+    paths: ['.github/workflows/mu1005-stock-service-inventory.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/mu1005-oem-elf
+        id: exact
+        with:
+          github-token: ${{ github.token }}
+      - name: Census of private original ARM files (20 local workers)
+        env:
+          OEM_ROOT: ${{ steps.exact.outputs.root }}
+        run: |
+          set -euo pipefail
+          mkdir -p report
+          python3 - <<'PY'
+          import concurrent.futures, json, os, re, subprocess
+          from pathlib import Path
+          root=Path(os.environ["OEM_ROOT"]).resolve(strict=True)
+          files=[p for p in root.rglob("*") if p.is_file() and not p.is_symlink()]
+          assert len(files)>6,"incomplete OEM ELF cache"
+          patterns={
+            "reference_bt_iap_service": b"IapDeviceServices",
+            "reference_bt_iap_device": b"/dev/iapDevice",
+            "reference_bt_path_notification": b"updIapDevicePath",
+            "generic_qnx_bluetooth_control": b"/pps/services/bluetooth/control",
+            "generic_qnx_bluetooth_serial": b"/pps/services/bluetooth/spp",
+            "bluetooth_iap2_component": b"BluetoothTransportComponent",
+            "wireless_iap2_component": b"WiFiTransportComponent",
+            "stock_iap2_client_connect": b"iap2_connect",
+          }
+          tokens=re.compile(r"iap2.*(?:connect|register|open)|iap.*device|bluetoothtransportcomponent|wifitransportcomponent",re.I)
+          def scan(p):
+            b=p.read_bytes()
+            hits=[key for key,value in patterns.items() if value in b]
+            if not hits: return None
+            a=subprocess.run(["readelf","--dyn-syms","--wide",str(p)],capture_output=True,text=True,errors="replace",timeout=12)
+            out={"elf_name":p.name,"literal_classes":hits,"dynamic_functions_defined":0,"dynamic_functions_imported":0,"symbol_table_read":a.returncode==0 and "Symbol table" in a.stdout}
+            for line in a.stdout.splitlines():
+              q=line.split()
+              if len(q)>=8 and q[0].endswith(":") and q[3]=="FUNC" and q[4] in ("GLOBAL","WEAK") and tokens.search(q[7]):
+                k="dynamic_functions_imported" if q[6]=="UND" else "dynamic_functions_defined"
+                out[k]+=1
+            return out
+          workers=20
+          with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            hits=list(filter(None,pool.map(scan,files)))
+          counts={key:sum(key in x["literal_classes"] for x in hits) for key in patterns}
+          summary={"scope":"Verified original app70 ARM ELF corpus. Static only; not non-ELF configs, execution, Bluetooth hardware or iPhone.","files_checked":len(files),"workers":workers,"literal_files_by_category":counts,"candidates":sorted(hits,key=lambda x:x["elf_name"]),"runtime_verified":False,"installable":False}
+          Path("report/service-inventory.json").write_text(json.dumps(summary,indent=2)+"\n")
+          print(json.dumps({"files_checked":len(files),"workers":workers,"literal_files_by_category":counts,"runtime_verified":False}))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MU1005-stock-service-inventory-NO-INSTALL
+          path: report/service-inventory.json
+          if-no-files-found: error
+          retention-days: 14
