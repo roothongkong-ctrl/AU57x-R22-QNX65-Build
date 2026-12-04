@@ -1,4 +1,4 @@
-name: HN R15 successful helper layout comparison
+name: HN R19 bounded stdin VIN scanner
 on:
   push:
     branches: [vin-hn-sh4-r8-lab]
@@ -31,8 +31,18 @@ jobs:
           static void candidate(unsigned start,unsigned stride){unsigned j,k,letter=0,different=0;char v[18];for(j=0;j<17;j++){unsigned c=b[start+j*stride];if(!valid(c)||(j>=13&&(c<'0'||c>'9')))return;if(c>='A'&&c<='Z')letter=1;if(j&&c!=(unsigned char)v[0])different=1;v[j]=(char)c;}if(!letter||!different)return;v[17]=0;for(j=0;j<cnt;j++){for(k=0;k<17&&hits[j][k]==v[k];k++);if(k==17)return;}if(cnt==8){overflow=1;return;}for(k=0;k<18;k++)hits[cnt][k]=v[k];cnt++;}
           static void ascii(unsigned n){unsigned i=0,s;while(i<n){if(!alpha(b[i])){i++;continue;}s=i;while(i<n&&alpha(b[i]))i++;if(i-s==17)candidate(s,1);}}
           static void wide(unsigned n){unsigned i,j,s;for(i=0;i<n;i++){if(!alpha(b[i]))continue;if(i>=2&&b[i-1]==0&&alpha(b[i-2]))continue;s=i;j=i+1;while(j+1<n&&b[j]==0&&alpha(b[j+1]))j+=2;if((j-s)==33 && ((s&&b[s-1]==0)||(j<n&&b[j]==0)))candidate(s,2);}}
-          int main(int argc,char**argv){unsigned n=0,j;int fd,r;const char *p="/HBpersistence/DataPST.db";(void)argc;(void)argv;fd=open(p,0);if(fd<0){say("VIN_STATUS=OPEN_FAILED\n");return 2;}while(n<sizeof(b)){r=read(fd,b+n,(unsigned)sizeof(b)-n);if(r<0){close(fd);say("VIN_STATUS=READ_FAILED\n");return 3;}if(!r)break;n+=(unsigned)r;}if(close(fd)!=0||n>CAP){say("VIN_STATUS=SCAN_INCOMPLETE\n");return 4;}ascii(n);wide(n);for(j=0;j<cnt;j++){say("VIN_CANDIDATE=");say(hits[j]);say("\n");}say(overflow||cnt>1?"VIN_STATUS=CONFLICT\n":cnt==1?"VIN_STATUS=STORED_CANDIDATE\n":"VIN_STATUS=NOT_FOUND\n");return 0;}
+          int main(int argc,char**argv){unsigned n=0,j;int fd=0,r;(void)argc;(void)argv;while(n<sizeof(b)){r=read(fd,b+n,(unsigned)sizeof(b)-n);if(r<0){close(fd);say("VIN_STATUS=READ_FAILED\n");return 3;}if(!r)break;n+=(unsigned)r;}if(close(fd)!=0||n>CAP){say("VIN_STATUS=SCAN_INCOMPLETE\n");return 4;}ascii(n);wide(n);for(j=0;j<cnt;j++){say("VIN_CANDIDATE=");say(hits[j]);say("\n");}say(overflow||cnt>1?"VIN_STATUS=CONFLICT\n":cnt==1?"VIN_STATUS=STORED_CANDIDATE\n":"VIN_STATUS=NOT_FOUND\n");return 0;}
           EOF
+          # New stdin input tests only; previous startup and extraction checks are not repeated.
+          gcc -O2 vinread.c -o vinread-host
+          python3 - <<'PY'
+          import subprocess
+          v=b'WAUZZZ4G0FN123456'
+          for data,expected in [(b'\x00'+v+b'\x00','STORED_CANDIDATE'),(v.decode().encode('utf-16le')+b'\0\0','STORED_CANDIDATE'),(b'no VIN here','NOT_FOUND'),(v+b' '+b'WAUZZZ4G0FN654321','CONFLICT'),(b'x'*262145,'SCAN_INCOMPLETE')]:
+              p=subprocess.run(['./vinread-host'],input=data,capture_output=True)
+              assert ('VIN_STATUS='+expected).encode() in p.stdout,(p.stdout,expected)
+          print('R19_STDIN_HOST_PASS')
+          PY
           cat > crt.S <<'EOF'
           .text
           .global _start
@@ -90,7 +100,7 @@ jobs:
           echo 'Cross-link only. Not validated in QNX. NO INSTALL.'
       - uses: actions/upload-artifact@v4
         with:
-          name: vin-hn-r15-research
+          name: vin-hn-r19-stdin
           path: |
             build/vinread-research
             build/elf-report.txt
