@@ -61,11 +61,8 @@ jobs:
           void _exit(int c){for(;;){}}
           EOF
           sh4-linux-gnu-gcc -shared -nostdlib -fPIC -Wl,-soname,libc.so.2 stub.c -o libc.so.2
-          ISA=-m1
-          if ! sh4-linux-gnu-gcc "$ISA" -c -Os -fno-stack-protector -ffreestanding -fno-builtin vinread.c -o vinread.o; then
-            ISA=-m2
-            sh4-linux-gnu-gcc "$ISA" -c -Os -fno-stack-protector -ffreestanding -fno-builtin vinread.c -o vinread.o
-          fi
+          ISA=-m4-nofpu
+          sh4-linux-gnu-gcc "$ISA" -c -Os -fno-stack-protector -ffreestanding -fno-builtin vinread.c -o vinread.o
           echo "R15_COMPILER_ISA=$ISA"
           sh4-linux-gnu-gcc "$ISA" -c crt.S -o crt.o
           sh4-linux-gnu-ld -o vinread-research -e _start --dynamic-linker=/usr/lib/ldqnx.so.2 --hash-style=both -z max-page-size=0x10000 -z common-page-size=0x1000 -z relro -z noexecstack -z noseparate-code -Ttext-segment=0x00400000 crt.o vinread.o libc.so.2
