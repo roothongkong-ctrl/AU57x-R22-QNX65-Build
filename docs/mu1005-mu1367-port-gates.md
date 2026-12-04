@@ -24,3 +24,13 @@
 - [QNX CAR 蓝牙架构](https://support7.qnx.com/download/download/26204/QNX_CAR_Architecture_Guide.pdf#page=44) 和 [PPS/SPP 文档](https://www.qnx.com/developers/docs/6.6.0.update/com.qnx.doc.car.ppsref/topic/bluetoothspp.html) 描述 QNX 自带的可选汽车中间件。通用蓝牙串口可以传数据，但并非 iPhone 无线 CarPlay 接入服务。不能由 QNX 版本或有蓝牙配对推断奥迪固件有该接口。
 - [MU1005 既有固件盘点](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/47076083039) 没有发现该通用 PPS 路径。找到名称相关的库，不代表车上已经有应用可以接收的通道。[MU0678 的开发者记录](https://github.com/joeyQuery/MHI2-wirelessCarPlay/blob/main/docs/roadmap.md) 也未证明原厂蓝牙本身能发起完整无线 CarPlay。
 - 结论：不按通用 PPS/SPP 写车上适配器。接收端继续保留；只有找到匹配 MU1005 的受支持蓝牙交接接口或可验证的同机接收模块，才开启下一轮集成。无新增实车测试。
+
+## 奥迪两条参考路线：下一轮云端验证范围
+
+| 参考 | 能借鉴的结论 | 不能当作 MU1005 证据 |
+| --- | --- | --- |
+| [奥迪 MHI2Q P5092 实车记录](https://github.com/congobg/MHI2Q_WiFi_CarPlay/blob/main/docs/README.md#5-verified) | 新增无线接收与保留原厂 CarPlay 画面、声音是可分开的工作 | Qualcomm MHI2Q 不是 Harman/Tegra MU1005；不直接搬二进制或其他车型固件 |
+| [奥迪 MHI2 MU0678 研究记录](https://github.com/joeyQuery/MHI2-wirelessCarPlay/blob/main/docs/roadmap.md) | 同为 MHI2，值得参考如何区分“发现相关名字”和“真正收到请求” | 开发者确认部分看起来会设置网络接口的函数实际不做事；同名函数及研究进展都不等于无线链路已通 |
+| [斯柯达 MU1440 V3.2](https://github.com/omonob/VW-MHI2-Wireless-Carplay-Maps/releases/tag/v3.2) | 保留本机原厂连接管理程序，单独补无线 | 已查本机保存样本和包内基线：原厂蓝牙及连接管理两个文件版本都不同。文件不同不证明接口必然不同，也不是直接移植依据 |
+
+新候选入场条件：明确支持 `MHI2_CN_AU57x_K1006_2 / MU1005` 的可用接收入口，或同版本实机的无盒、无 USB 接收证据。候选到位后，GitHub Actions 只验新增模块能否在目标环境启动、能否向原厂路径交接、失败时能否不影响原厂功能。云端通过不能替代真手机连接和正常认证。未找到该候选前，不重跑旧模拟、不改原厂文件、不出安装包。
