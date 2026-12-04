@@ -1,0 +1,90 @@
+name: MU1005 existing boot evidence crosscheck (read only)
+on:
+  push:
+    branches: [mu1005-stock-service-inventory]
+    paths: ['.github/workflows/mu1005-runtime-evidence-crosscheck.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Fetch only the four already-produced evidence bundles
+        run: |
+          set -euo pipefail
+          mkdir -p inputs/{stock_boot,stock_companion,fixture_0,fixture_1} report-only
+          gh run download 46591566661 --repo "$GITHUB_REPOSITORY" --name R612-MU1005-native-boot-NO-INSTALL --dir inputs/stock_boot
+          gh run download 47049683413 --repo "$GITHUB_REPOSITORY" --name MU1005-RCC-companion-observations-NO-INSTALL --dir inputs/stock_companion
+          gh run download 46571304618 --repo "$GITHUB_REPOSITORY" --name R591-recovered-factory-auth-first-0-NO-INSTALL --dir inputs/fixture_0
+          gh run download 46571304618 --repo "$GITHUB_REPOSITORY" --name R591-recovered-factory-auth-first-1-NO-INSTALL --dir inputs/fixture_1
+      - name: Crosscheck four evidence scopes with five independent markers
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from concurrent.futures import ThreadPoolExecutor
+          from threading import Barrier
+          from pathlib import Path
+          import json,re
+          root=Path("inputs")
+          cases={"stock_boot":"unmodified emulator boot","stock_companion":"emulator with RCC companion summary only",
+                 "fixture_0":"instrumented test fixture, not stock","fixture_1":"instrumented test fixture, not stock"}
+          checks={
+           "bluetooth_started":r'new Process[^\n]*[/\\]btstack|\bmv8787: HCI [0-9a-f]{4}\b',
+           "phone_manager_ready":r'AS_RUNNING reported for smartphone_integrator|smartphone_integrator.{0,45}reported state AS_RUNNING',
+           "provider_positive":r'"provider_alive"\s*:\s*true',
+           "request_or_session_marker":r'HTTPServerAcceptConnection|AirPlayReceiverSessionCreate',
+           "test_listener_or_startup_timeout":r'AU57X_HOST_TEST_LISTENER_READY|TIMEOUT ON WAITING FOR OOC STARTUP-MODE'
+          }
+          def load_case(k):
+              folder=root/k
+              files=[p for p in folder.rglob("*") if p.is_file() and not p.is_symlink() and p.suffix.lower() in {".log",".txt",".json"} and p.stat().st_size<=5_000_000]
+              if not files: raise RuntimeError("No readable text evidence for "+k)
+              return [(p.name,p.read_text(errors="replace")) for p in files]
+          inputs={k:load_case(k) for k in cases}
+          def findkeys(x,key):
+              if isinstance(x,dict):
+                  for k,v in x.items():
+                      if k==key and isinstance(v,bool): yield v
+                      yield from findkeys(v,key)
+              elif isinstance(x,list):
+                  for v in x: yield from findkeys(v,key)
+          def summary_signals(files):
+              docs=[]
+              for name,text in files:
+                  if name.endswith(".json"):
+                      try: docs.append(json.loads(text))
+                      except ValueError: pass
+              return {k:sorted({v for d in docs for v in findkeys(d,k)}) for k in ("hci_initialized","si_as_running","provider_alive","real_phone","physical_mfi","ooc_consumer_timeout")}
+          keys={"bluetooth_started":"hci_initialized","phone_manager_ready":"si_as_running","provider_positive":"provider_alive"}
+          summaries={k:summary_signals(v) for k,v in inputs.items()}
+          barrier=Barrier(20,timeout=20)
+          def test(pair):
+              case,check=pair
+              barrier.wait()
+              # Source JSON is parsed separately; do not count expectations or output copied into summaries as UART.
+              # For readiness/session proof only list marker presence, never infer a real phone or a usable interface.
+              usable=[(n,s) for n,s in inputs[case] if n.endswith((".log",".txt")) and not re.search(r'(host|qemu|device|build|stderr|exit)',n,re.I)]
+              # The radio host trace contains controller initialization, not handset admission.
+              if check=="bluetooth_started":
+                  usable=[(n,s) for n,s in inputs[case] if n.endswith((".log",".txt")) and not re.search(r'(build|exit)',n,re.I)]
+              names=sorted({n for n,s in usable if re.search(checks[check],s,re.I)})
+              return {"case":case,"check":check,"log_marker_seen":bool(names),
+                      "reported_bools":summaries[case].get(keys.get(check,""),[])}
+          with ThreadPoolExecutor(max_workers=20) as pool:
+              rows=list(pool.map(test,[(case,check) for case in cases for check in checks]))
+          report={"checks":len(rows),"workers":20,"scopes":cases,"source_text_files":{k:len(v) for k,v in inputs.items()},
+                  "structured_flags":summaries,"details":rows,"real_phone_tested":False,"usable_interface_proved":False,
+                  "limit":"Absence of a marker only means not seen in retained evidence. No raw firmware, logs, or test binaries are published."}
+          print("MU1005_RUNTIME_CROSSCHECK",json.dumps(report))
+          Path("report-only/runtime-crosscheck.json").write_text(json.dumps(report,indent=2)+"\n")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MU1005-runtime-crosscheck-NO-INSTALL
+          path: report-only/runtime-crosscheck.json
+          if-no-files-found: error
+          retention-days: 14
