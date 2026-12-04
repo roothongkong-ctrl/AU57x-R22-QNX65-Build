@@ -1,124 +1,115 @@
-name: HN R10 SH4 ISA and relocation audit
+name: HN R11 VIN-only SD test overlay (QNX runtime unverified)
 on:
   push:
     branches: [vin-hn-sh4-r8-lab]
+  workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
-  sh4:
+  vin-only:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        isa: [m4, m4-nofpu]
+    timeout-minutes: 5
     steps:
-      - name: Install cross tools
-        run: sudo apt-get update && sudo apt-get install -y gcc-sh4-linux-gnu binutils-sh4-linux-gnu
-      - name: Audit explicit SH4 ISA and dynamic relocations (no QNX execution)
-        shell: bash
-        env:
-          ISA: ${{ matrix.isa }}
-        run: |
-          set -eux
-          mkdir build
-          cd build
-          cat > vinread.c <<'EOF'
-          extern int open(const char*,int,...);
-          extern int read(int,void*,unsigned);
-          extern int close(int);
-          extern int write(int,const void*,unsigned);
-          #define CAP 262144u
-          static unsigned char b[CAP+1];
-          static char hits[8][18];
-          static unsigned cnt, overflow;
-          static int alpha(unsigned c){return (c>='A'&&c<='Z')||(c>='a'&&c<='z')||(c>='0'&&c<='9');}
-          static int valid(unsigned c){return (c>='0'&&c<='9')||(c>='A'&&c<='Z'&&c!='I'&&c!='O'&&c!='Q');}
-          static void say(const char*s){unsigned n=0;while(s[n])n++;while(n){int w=write(1,s,n);if(w<=0)return;s+=w;n-=(unsigned)w;}}
-          static void candidate(unsigned start,unsigned stride){unsigned j,k,letter=0,different=0;char v[18];for(j=0;j<17;j++){unsigned c=b[start+j*stride];if(!valid(c)||(j>=13&&(c<'0'||c>'9')))return;if(c>='A'&&c<='Z')letter=1;if(j&&c!=(unsigned char)v[0])different=1;v[j]=(char)c;}if(!letter||!different)return;v[17]=0;for(j=0;j<cnt;j++){for(k=0;k<17&&hits[j][k]==v[k];k++);if(k==17)return;}if(cnt==8){overflow=1;return;}for(k=0;k<18;k++)hits[cnt][k]=v[k];cnt++;}
-          static void ascii(unsigned n){unsigned i=0,s;while(i<n){if(!alpha(b[i])){i++;continue;}s=i;while(i<n&&alpha(b[i]))i++;if(i-s==17)candidate(s,1);}}
-          static void wide(unsigned n){unsigned i,j,s;for(i=0;i<n;i++){if(!alpha(b[i]))continue;if(i>=2&&b[i-1]==0&&alpha(b[i-2]))continue;s=i;j=i+1;while(j+1<n&&b[j]==0&&alpha(b[j+1]))j+=2;if((j-s)==33 && ((s&&b[s-1]==0)||(j<n&&b[j]==0)))candidate(s,2);}}
-          int main(int argc,char**argv){unsigned n=0,j;int fd,r;const char *p="/HBpersistence/DataPST.db";(void)argc;(void)argv;fd=open(p,0);if(fd<0){say("VIN_STATUS=OPEN_FAILED\n");return 2;}while(n<sizeof(b)){r=read(fd,b+n,(unsigned)sizeof(b)-n);if(r<0){close(fd);say("VIN_STATUS=READ_FAILED\n");return 3;}if(!r)break;n+=(unsigned)r;}if(close(fd)!=0||n>CAP){say("VIN_STATUS=SCAN_INCOMPLETE\n");return 4;}ascii(n);wide(n);for(j=0;j<cnt;j++){say("VIN_CANDIDATE=");say(hits[j]);say("\n");}say(overflow||cnt>1?"VIN_STATUS=CONFLICT\n":cnt==1?"VIN_STATUS=STORED_CANDIDATE\n":"VIN_STATUS=NOT_FOUND\n");return 0;}
-          EOF
-          cat > crt.S <<'EOF'
-          .text
-          .global _start
-          _start:
-            mov.l @r15,r4
-            mov r15,r5
-            add #4,r5
-            mov.l .Lm,r0
-            jsr @r0
-            nop
-            mov r0,r4
-            mov.l .Le,r0
-            jsr @r0
-            nop
-          1: bra 1b
-            nop
-          .align 2
-          .Lm: .long main
-          .Le: .long _exit
-          EOF
-          cat > stub.c <<'EOF'
-          int open(const char*p,int f,...){return -1;}
-          int close(int f){return -1;}
-          int read(int f,void*p,unsigned n){return -1;}
-          int write(int f,const void*p,unsigned n){return -1;}
-          void _exit(int c){for(;;){}}
-          EOF
-          sh4-linux-gnu-gcc -"$ISA" -shared -nostdlib -fPIC -Wl,-soname,libc.so.2 stub.c -o libc.so.2
-          sh4-linux-gnu-gcc -"$ISA" -c -Os -fno-stack-protector -ffreestanding -fno-builtin vinread.c -o vinread.o
-          sh4-linux-gnu-gcc -"$ISA" -c crt.S -o crt.o
-          sh4-linux-gnu-ld -o vinread-research -e _start --dynamic-linker=/usr/lib/ldqnx.so.2 --hash-style=sysv -z max-page-size=0x1000 -z common-page-size=0x1000 -z norelro -z noexecstack -z noseparate-code -Ttext-segment=0x08040000 crt.o vinread.o libc.so.2
-          readelf -h -l -d --dyn-syms vinread-research | tee elf-report.txt
-          grep -q 'Renesas / SuperH SH' elf-report.txt
-          grep -q 'little endian' elf-report.txt
-          grep -q '/usr/lib/ldqnx.so.2' elf-report.txt
-          grep -q 'libc.so.2' elf-report.txt
-          python3 - <<'PY'
-          import struct
-          b=open('vinread-research','rb').read()
-          h=struct.unpack_from('<16sHHIIIIIHHHHHH',b)
-          assert h[0][4:7]==b'\x01\x01\x01' and h[2]==42
-          segments=[struct.unpack_from('<8I',b,h[5]+j*h[9]) for j in range(h[10])]
-          loads=[s for s in segments if s[0]==1]
-          assert len(loads)==2 and all(s[7]==4096 for s in loads),loads
-          assert min(s[2] for s in loads)==0x08040000
-          d=next(s for s in segments if s[0]==2)
-          tags={struct.unpack_from('<II',b,d[1]+j)[0] for j in range(0,d[4],8)}
-          assert 4 in tags and 0x6ffffef5 not in tags
-          assert not any(s[0]==0x6474e552 for s in segments)
-          print('R9_STOCK_LAYOUT_PASS: 4K loads, stock base, SysV hash, no GNU RELRO')
-          PY
-          readelf -rW vinread-research | tee reloc-report.txt
-          sh4-linux-gnu-objdump -d vinread-research > disassembly.txt
-          python3 - <<'PY'
-          import re,struct,os
-          b=open('vinread-research','rb').read()
-          flags=struct.unpack_from('<I',b,36)[0]
-          print('R10_ISA_FLAGS',os.environ['ISA'],hex(flags))
-          report=open('elf-report.txt').read()
-          assert re.search(r'Flags:.*sh4',report,re.I), 'ELF does not declare SH4 family'
-          needed=re.findall(r'Shared library: \[([^]]+)\]',report)
-          assert needed==['libc.so.2'],needed
-          imports=set(re.findall(r'\bUND[ \t]+(\w+)[ \t]*$',report,re.M))
-          expected={'open','read','close','write','_exit'}
-          assert imports==expected,imports
-          rel=open('reloc-report.txt').read()
-          slots=set(re.findall(r'R_SH_JMP_SLOT\s+[0-9a-fA-F]+\s+(\w+)',rel))
-          assert slots==expected,slots
-          print('R10_IMPORT_RELOCATION_PASS',sorted(slots))
-          PY
-          sha256sum vinread-research | tee SHA256SUMS
-          echo 'Cross-link only. Not validated in QNX. NO INSTALL.'
-      - uses: actions/upload-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
-          name: vin-hn-r10-research-${{ matrix.isa }}
-          path: |
-            build/vinread-research
-            build/elf-report.txt
-            build/reloc-report.txt
-            build/disassembly.txt
-            build/SHA256SUMS
+          name: vin-hn-r10-research-m4-nofpu
+          run-id: 47302459968
+          github-token: ${{ github.token }}
+          path: nofpu
+      - uses: actions/download-artifact@v4
+        with:
+          name: vin-hn-r10-research-m4
+          run-id: 47302459968
+          github-token: ${{ github.token }}
+          path: standard
+      - name: Reuse exact R10 binaries without recompiling
+        run: |
+          (cd nofpu && sha256sum -c SHA256SUMS)
+          (cd standard && sha256sum -c SHA256SUMS)
+          mkdir overlay
+          cp nofpu/vinread-research overlay/vinread
+          cp standard/vinread-research overlay/vinread2
+          chmod 755 overlay/vinread overlay/vinread2
+          cat > overlay/run.sh <<'EOF'
+          #!/bin/sh
+          # HN+R VIN read-only test. No vehicle writes; only SD VIN.txt.
+          root=
+          for d in "$SD" "$PWD" /mnt/sdcard10t12 /mnt/sdcard11t12; do
+            case "$d" in /mnt/sdcard*) ;; *) continue;; esac
+            [ -f "$d/vinread" ] && [ -f "$d/run.sh" ] || continue
+            if [ -n "$root" ] && [ "$root" != "$d" ]; then exit 1; fi
+            root="$d"
+          done
+          [ -n "$root" ] || exit 1
+          cd "$root" || exit 1
+          rm -f ./VIN.txt || exit 1
+          # Only fall back if the first executable cannot complete.
+          result=$(./vinread 2>/dev/null)
+          rc=$?
+          if [ "$rc" -ne 0 ]; then
+            result=$(./vinread2 2>/dev/null) || exit 1
+          fi
+          vin=
+          status=
+          while IFS= read -r line; do
+            case "$line" in
+              VIN_CANDIDATE=*)
+                [ -z "$vin" ] || exit 1
+                vin=${line#*=}
+                ;;
+              VIN_STATUS=*)
+                [ -z "$status" ] || exit 1
+                status=${line#*=}
+                ;;
+              *) exit 1;;
+            esac
+          done <<END_OUTPUT
+          $result
+          END_OUTPUT
+          [ "$status" = STORED_CANDIDATE ] || exit 1
+          [ "${#vin}" -eq 17 ] || exit 1
+          case "$vin" in *[!ABCDEFGHJKLMNPRSTUVWXYZ0123456789]*) exit 1;; esac
+          case "$vin" in *[0-9][0-9][0-9][0-9]) ;; *) exit 1;; esac
+          printf '%s\n' "$vin" > ./VIN.txt || exit 1
+          EOF
+          chmod 755 overlay/run.sh
+          sh -n overlay/run.sh
+      - name: Verify only new wrapper behavior with synthetic output
+        shell: bash
+        run: |
+          set -eu
+          root=/mnt/sdcard10t12
+          sudo mkdir -p "$root"
+          sudo chown "$(id -u):$(id -g)" "$root"
+          cp overlay/run.sh "$root/run.sh"
+          cd "$root"
+          mock() {
+            printf '%s\n' '#!/bin/sh' "$2" > "$1"
+            chmod +x "$1"
+          }
+          mock vinread 'printf "%s\n" VIN_CANDIDATE=ZZZTEST1234567890 VIN_STATUS=STORED_CANDIDATE'
+          mock vinread2 'exit 1'
+          SD="$root" ./run.sh
+          test "$(cat VIN.txt)" = ZZZTEST1234567890
+          test "$(wc -l < VIN.txt)" -eq 1
+          mock vinread 'exit 126'
+          mock vinread2 'printf "%s\n" VIN_CANDIDATE=ZZZTEST1234567890 VIN_STATUS=STORED_CANDIDATE'
+          SD="$root" ./run.sh
+          test "$(cat VIN.txt)" = ZZZTEST1234567890
+          mock vinread 'printf "%s\n" VIN_CANDIDATE=ZZZTEST1234567890 VIN_CANDIDATE=ZZZTEST1234567891 VIN_STATUS=CONFLICT'
+          if SD="$root" ./run.sh; then exit 2; fi
+          test ! -e VIN.txt
+          mock vinread 'printf "%s\n" VIN_CANDIDATE=INVALID VIN_STATUS=STORED_CANDIDATE'
+          if SD="$root" ./run.sh; then exit 2; fi
+          test ! -e VIN.txt
+          mock vinread 'printf "%s\n" VIN_STATUS=NOT_FOUND'
+          if SD="$root" ./run.sh; then exit 2; fi
+          test ! -e VIN.txt
+          echo R11_WRAPPER_PASS
+      - name: Upload test overlay only
+        uses: actions/upload-artifact@v4
+        with:
+          name: VIN-HN-R11-SD-TEST-OVERLAY
+          path: overlay/
+          if-no-files-found: error
