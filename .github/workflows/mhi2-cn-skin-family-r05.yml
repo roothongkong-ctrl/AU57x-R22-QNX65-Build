@@ -1,0 +1,61 @@
+name: CN skin R05 public reference HMI family classifier
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/mhi2-cn-skin-family-r05.yml']
+  push:
+    branches: [mhi2-cn-skin-family-research]
+    paths: ['.github/workflows/mhi2-cn-skin-family-r05.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Obtain upstream parser and public standalone reference
+        run: |
+          git clone --depth 1 https://github.com/tfourj/MIB2-Patcher.git upstream
+          curl -fL --max-time 180 'https://github.com/user-attachments/files/34573224/lsd_P3242_MU0679.zip' -o reference.zip
+          mkdir report
+      - name: Enumerate media class names and background method references
+        run: |
+          python - <<'PY'
+          import hashlib,json,pathlib,sys,zipfile
+          sys.path.insert(0,'upstream/tools/jxe')
+          from j9rom import RomImage
+          with zipfile.ZipFile('reference.zip') as z:
+              fs=[f for f in z.infolist() if f.filename.lower().endswith('.jxe') and 0<f.file_size<100000000]
+              if len(fs)!=1: raise ValueError('Unexpected archive layout')
+              b=z.read(fs[0])
+          expected='1d8ce2f0b4590499f1289fb3c53dc13c566c25e55f7cb8a8cee427b36026957a'
+          if hashlib.sha256(b).hexdigest()!=expected:raise ValueError('Published checksum mismatch')
+          pathlib.Path('reference.jxe').write_bytes(b)
+          img=RomImage('reference.jxe')
+          suffixes={'MediaScreenBag4','MediaScreenFactory','HWGManager','ActionWidget','IdleTimerWidget','Bitmap','TimerSyncer','Timer'}
+          result=[]
+          for name in img.names():
+              if name.rsplit('/',1)[-1] not in suffixes:continue
+              c=img.get(name)
+              methods=c.methods()
+              row={'class':name,'superclass':c.super_name,'interfaces':c.interfaces(),'methods':[{'name':m.name,'signature':m.sig} for m in methods],'background_evidence':[],'decode_errors':0}
+              if name.endswith('/MediaScreenBag4'):
+                  for m in methods:
+                      if not any(s in m.name.lower() for s in ('player','screen','background','init')):continue
+                      try:
+                          for pc,opcode,arg in c.disassemble(m.code):
+                              if any(s in arg.lower() for s in ('setclearcolor','bitmap','dataplayerlistmain','background')):
+                                  row['background_evidence'].append({'method':m.name,'opcode':opcode,'reference':arg})
+                      except (IndexError,ValueError,RecursionError,OverflowError,Exception) as e:
+                          row['decode_errors']+=1
+              result.append(row)
+              print('CLASS',name,'METHODS',len(methods),'BACKGROUND_REFS',len(row['background_evidence']),'DECODE_ERRORS',row['decode_errors'])
+          pathlib.Path('report/class-family.json').write_text(json.dumps({'reference':'MHI2_ER_AU37x_P3242','class_count':len(img.names()),'classes':result,'cn_compatibility_verified':False,'install_authorized':False},indent=2))
+          print('MEDIA_FAMILIES',[r['class'] for r in result if r['class'].endswith('/MediaScreenBag4')])
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: au37x-media-family-reference
+          path: report/
+          retention-days: 14
