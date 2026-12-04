@@ -1,0 +1,80 @@
+name: HN R8 read-only VIN reader
+on:
+  push:
+    branches: [vin-hn-sh4-r8-lab]
+permissions:
+  contents: read
+jobs:
+  sh4:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Install cross tools
+        run: sudo apt-get update && sudo apt-get install -y gcc-sh4-linux-gnu binutils-sh4-linux-gnu
+      - name: Cross-link only, never ship link stub
+        shell: bash
+        run: |
+          set -eux
+          mkdir build
+          cd build
+          cat > vinread.c <<'EOF'
+          extern int open(const char*,int,...);
+          extern int read(int,void*,unsigned);
+          extern int close(int);
+          extern int write(int,const void*,unsigned);
+          #define CAP 262144u
+          static unsigned char b[CAP+1];
+          static char hits[8][18];
+          static unsigned cnt, overflow;
+          static int alpha(unsigned c){return (c>='A'&&c<='Z')||(c>='a'&&c<='z')||(c>='0'&&c<='9');}
+          static int valid(unsigned c){return (c>='0'&&c<='9')||(c>='A'&&c<='Z'&&c!='I'&&c!='O'&&c!='Q');}
+          static void say(const char*s){unsigned n=0;while(s[n])n++;while(n){int w=write(1,s,n);if(w<=0)return;s+=w;n-=(unsigned)w;}}
+          static void candidate(unsigned start,unsigned stride){unsigned j,k,letter=0,different=0;char v[18];for(j=0;j<17;j++){unsigned c=b[start+j*stride];if(!valid(c)||(j>=13&&(c<'0'||c>'9')))return;if(c>='A'&&c<='Z')letter=1;if(j&&c!=(unsigned char)v[0])different=1;v[j]=(char)c;}if(!letter||!different)return;v[17]=0;for(j=0;j<cnt;j++){for(k=0;k<17&&hits[j][k]==v[k];k++);if(k==17)return;}if(cnt==8){overflow=1;return;}for(k=0;k<18;k++)hits[cnt][k]=v[k];cnt++;}
+          static void ascii(unsigned n){unsigned i=0,s;while(i<n){if(!alpha(b[i])){i++;continue;}s=i;while(i<n&&alpha(b[i]))i++;if(i-s==17)candidate(s,1);}}
+          static void wide(unsigned n){unsigned i,j,s;for(i=0;i<n;i++){if(!alpha(b[i]))continue;if(i>=2&&b[i-1]==0&&alpha(b[i-2]))continue;s=i;j=i+1;while(j+1<n&&b[j]==0&&alpha(b[j+1]))j+=2;if((j-s)==33 && ((s&&b[s-1]==0)||(j<n&&b[j]==0)))candidate(s,2);}}
+          int main(int argc,char**argv){unsigned n=0,j;int fd,r;const char *p="/HBpersistence/DataPST.db";(void)argc;(void)argv;fd=open(p,0);if(fd<0){say("VIN_STATUS=OPEN_FAILED\n");return 2;}while(n<sizeof(b)){r=read(fd,b+n,(unsigned)sizeof(b)-n);if(r<0){close(fd);say("VIN_STATUS=READ_FAILED\n");return 3;}if(!r)break;n+=(unsigned)r;}if(close(fd)!=0||n>CAP){say("VIN_STATUS=SCAN_INCOMPLETE\n");return 4;}ascii(n);wide(n);for(j=0;j<cnt;j++){say("VIN_CANDIDATE=");say(hits[j]);say("\n");}say(overflow||cnt>1?"VIN_STATUS=CONFLICT\n":cnt==1?"VIN_STATUS=STORED_CANDIDATE\n":"VIN_STATUS=NOT_FOUND\n");return 0;}
+          EOF
+          cat > crt.S <<'EOF'
+          .text
+          .global _start
+          _start:
+            mov.l @r15,r4
+            mov r15,r5
+            add #4,r5
+            mov.l .Lm,r0
+            jsr @r0
+            nop
+            mov r0,r4
+            mov.l .Le,r0
+            jsr @r0
+            nop
+          1: bra 1b
+            nop
+          .align 2
+          .Lm: .long main
+          .Le: .long _exit
+          EOF
+          cat > stub.c <<'EOF'
+          int open(const char*p,int f,...){return -1;}
+          int close(int f){return -1;}
+          int read(int f,void*p,unsigned n){return -1;}
+          int write(int f,const void*p,unsigned n){return -1;}
+          void _exit(int c){for(;;){}}
+          EOF
+          sh4-linux-gnu-gcc -shared -nostdlib -fPIC -Wl,-soname,libc.so.2 stub.c -o libc.so.2
+          sh4-linux-gnu-gcc -c -Os -fno-stack-protector -ffreestanding -fno-builtin vinread.c -o vinread.o
+          sh4-linux-gnu-gcc -c crt.S -o crt.o
+          sh4-linux-gnu-ld -o vinread-research -e _start --dynamic-linker=/usr/lib/ldqnx.so.2 crt.o vinread.o libc.so.2
+          readelf -h -l -d --dyn-syms vinread-research | tee elf-report.txt
+          grep -q 'Renesas / SuperH SH' elf-report.txt
+          grep -q 'little endian' elf-report.txt
+          grep -q '/usr/lib/ldqnx.so.2' elf-report.txt
+          grep -q 'libc.so.2' elf-report.txt
+          sha256sum vinread-research | tee SHA256SUMS
+          echo 'Cross-link only. Not validated in QNX. NO INSTALL.'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vin-hn-r8-research
+          path: |
+            build/vinread-research
+            build/elf-report.txt
+            build/SHA256SUMS
