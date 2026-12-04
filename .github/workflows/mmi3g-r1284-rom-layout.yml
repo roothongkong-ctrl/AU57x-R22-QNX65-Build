@@ -1,0 +1,78 @@
+name: MMI3G R12.84 native constant pool layout and settings inventory
+on:
+  push:
+    branches: [mmi3g-qnx632-lab]
+    paths: ['.github/workflows/mmi3g-r1284-rom-layout.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  structural-audit:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    env:
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - name: Decode original ROM headers and CP shapes or settings factory dispatch witnesses
+        run: |
+          python3 - <<'PY'
+          import os,struct
+          cp="""MediaScreenBag1 faec70 200800000000000000000000fc000000fc000000 229 41 188 f27507ff02000000,d27b07ff02000000,290000007c020000 02222222,22222222,00000000 0901bc 29
+          MediaScreenBag2 fc1128 000800000000000000000000f8000000f8000000 221 26 182 7a5106ff02000000,925706ff02000000,1a00000014020000 00222222,02222022,00000000 0901b6 31
+          MediaScreenBag4 fece30 5008000000000000000000000201000002010000 226 26 193 4a9403ff02000000,8a9a03ff02000000,1a0000000c020000 22222222,22222220,00000000 0a01c100 36
+          MediaScreenBag5 1000d28 d00600000000000000000000d2000000d2000000 183 18 156 aa5602ff02000000,d25b02ff02000000,12000000b4010000 00202222,22222022,00000000 09019c 30
+          SystemScreenBag1 b5c8e8 300600000000000000000000be000000be000000 169 37 145 5a9b4cff02000000,7a9f4cff02000000,250000006c010000 22222222,22222202,00000000 090191 25
+          TunerScreenBag1 af01e0 880700000000000000000000e9000000e9000000 203 20 170 526153ff02000000,0a6753ff02000000,1400000024020000 22222222,22222220,00000000 0901aa 29""".splitlines()
+          settings="""110001 settingsMainVERALTET bafce8 bb006e 95030000 2a1cb87900ad
+          110049 bluetoothMain bafda8 bb015e 85040000 2a1cb8a200ad
+          110058 carSKSetupUpdateMainSource bafdcc bb0230 57050000 2a1cb8c700ad
+          110090 carSKTimeZone bafe4c bb023c 63050000 2a1cb8c900ad
+          110100 carSKSetupFactorySettingsMain bafe74 bb0278 9f050000 2a1cb8d300ad
+          110114 carSKSetupVersion bafeac bb02cc f3050000 2a1cb8e200ad
+          110144 carSKSetupTimeMain baff24 bb0302 29060000 2a1cb8eb00ad
+          110194 carSKTimeMain baffec bb0236 5d050000 2a1cb8c800ad
+          110195 carSKLanguageMain bafff0 bb0248 6f050000 2a1cb8cb00ad
+          110198 carSKSetupDataMain bafffc bb0260 87050000 2a1cb8cf00ad
+          110200 carSKSetupDisplayBrightnessMain bb0004 bb0272 99050000 2a1cb8d200ad
+          110203 carSKSetupMain bb0010 bb028a b1050000 2a1cb8d600ad
+          110204 carSKSetupSDSMain bb0014 bb0290 b7050000 2a1cb8d800ad
+          110209 carSKSetupUnitsMain bb0028 bb02c6 ed050000 2a1cb8e100ad""".splitlines()
+          n=int(os.environ['SHARD'])
+          def i(b):return struct.unpack('<i',b)[0]
+          def u(b):return struct.unpack('<I',b)[0]
+          if n<6:
+              name,addr,header,a,b,j,words,shapes,kind,hits=cp[n].split()
+              c=int(addr,16);a,b,j,hits=map(int,(a,b,j,hits))
+              hdr=bytes.fromhex(header)
+              ram,rom=struct.unpack_from('<II',hdr,12)
+              assert ram==rom and max(a,b,j)<ram
+              # next section immediately follows constant pool; not spare padding.
+              assert c+0x28+i(hdr[:4])==c+0x68+8*rom
+              w=[bytes.fromhex(v) for v in words.split(',')]
+              s=[u(bytes.fromhex(v)) for v in shapes.split(',')]
+              assert [(v>>(4*(k%8)))&15 for v,k in zip(s,(a,b,j))]==[2,2,0]
+              assert a!=b
+              assert u(w[0][4:])==u(w[1][4:])==2
+              assert c+0x68+8*a+i(w[0][:4])==c+0x68+8*b+i(w[1][:4])==0x269f2
+              assert u(w[2][:4])==b
+              kr=bytes.fromhex(kind);sz=1 if kr[0]&1 else 2
+              assert kr[0]+(kr[0]&1)==10 and kr[1]==1 and len(kr)==2+sz
+              assert int.from_bytes(kr[2:],'little')==j
+              assert hits>1
+              print(name,rom,'CP slots; duplicate entries resolve to SAME global UTF8; zero insertion gap. Do not mutate shared string or overwrite CP references.')
+          else:
+              sid,name,table,branch,word,op=settings[n-6].split()
+              sid=int(sid);table,branch=int(table,16),int(branch,16)
+              assert 110001<=sid<=110224
+              base=table-16-4*(sid-110001)
+              assert branch==base+1+i(bytes.fromhex(word))
+              b=bytes.fromhex(op)
+              assert len(b)==6 and b[:3]==bytes.fromhex('2a1cb8') and b[-1]==0xad
+              assert struct.unpack_from('<H',b,3)[0]>0
+              print(sid,name,'settings factory dispatch; disabled pending UI identity confirmation')
+          print('Read-only extracted ROM evidence; no native linkage or firmware rewrite.')
+          PY
