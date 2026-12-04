@@ -36,27 +36,27 @@ jobs:
               if not attested or desc!="(IIII)V" or new_cls==new_init or new_cls in cp or new_init in cp:
                   raise ValueError("unverified or colliding replacement")
               if buf[offset:offset+len(expected)]!=expected: raise ValueError("site fingerprint mismatch")
-              if expected[0]!=0xbb or expected[11]!=0xb7:raise ValueError("invalid constructor site")
+              if expected[0]!=0xbb or expected[12]!=0xb7:raise ValueError("invalid constructor site")
               result=bytearray(buf)
               struct.pack_into("<H",result,offset+1,new_cls)
-              struct.pack_into("<H",result,offset+12,new_init)
+              struct.pack_into("<H",result,offset+13,new_init)
               return bytes(result)
           n=int(os.environ["SHARD"])
           sid,name,rid,cls,init,raw=rows[n%9]
           b=bytes.fromhex(raw); oldclass,oldinit=int(cls),int(init)
-          assert b[0]==0xbb and b[11]==0xb7
-          assert struct.unpack_from("<H",b,1)[0]==oldclass and struct.unpack_from("<H",b,12)[0]==oldinit
+          assert b[0]==0xbb and b[12]==0xb7
+          assert struct.unpack_from("<H",b,1)[0]==oldclass and struct.unpack_from("<H",b,13)[0]==oldinit
           # Two identical construction sites intentionally share old CP entries.
           buf=b+b
           cp={oldclass:"DecoratorWidget",oldinit:"DecoratorWidget.<init>(IIII)V"}
           if n<9:
               changed=patch(buf,0,b,cp,0x400,0x401,"(IIII)V",True)
               assert len(changed)==len(buf)
-              assert changed[len(b):]==b and changed[14:len(b)]==b[14:]
-              assert changed[0]==b[0] and changed[3:12]==b[3:12]
+              assert changed[len(b):]==b and changed[15:len(b)]==b[15:]
+              assert changed[0]==b[0] and changed[3:13]==b[3:13]
               assert cp=={oldclass:"DecoratorWidget",oldinit:"DecoratorWidget.<init>(IIII)V"}
               assert struct.unpack_from("<H",changed,1)[0]==0x400
-              assert struct.unpack_from("<H",changed,12)[0]==0x401
+              assert struct.unpack_from("<H",changed,13)[0]==0x401
           elif n<18:
               wrong=bytearray(buf); wrong[9]^=1
               try:patch(bytes(wrong),0,b,cp,0x400,0x401,"(IIII)V",True)
