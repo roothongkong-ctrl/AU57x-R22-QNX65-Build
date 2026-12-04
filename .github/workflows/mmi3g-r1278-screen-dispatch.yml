@@ -1,0 +1,66 @@
+name: MMI3G R12.78 exact screen dispatch audit
+on:
+  push:
+    branches: [mmi3g-qnx632-lab]
+    paths: ['.github/workflows/mmi3g-r1278-screen-dispatch.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  screen-dispatch:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    env:
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - name: Decode original factory switch witnesses and screen identity context
+        run: |
+          python3 - <<'PY'
+          import os,struct,json
+          # Derived from original JXE SHA256 68073bf073205d858f0607088e8bb2e5a37cba7d765e9c057866f4a10f3c30e4
+          # Audit extracted tables, not complete OEM firmware, not native runtime execution.
+          rows="""59 mainGroupsWizard main 1 212 b45ba4 b45e12 65030000 2a1cb86600ad 8732
+          110001 settingsMainVERALTET stock 110001 110224 bafce8 bb006e 95030000 2a1cb87900ad 8088
+          110148 bluetoothAllFoundDevices stock 110001 110224 baff34 bb0080 a7030000 2a1cb87c00ad 8088
+          110203 carSKSetupMain settings_candidate 110001 110224 bb0010 bb028a b1050000 2a1cb8d600ad 8088
+          20045 mediaMvFileinfo1 music 20004 20319 f80564 f80aac fb050000 2a1cb85e00ad 8088
+          20109 cdaMainNoSubtitle music 20004 20319 f80664 f80bc0 0f070000 2a1cb88e00ad 8088
+          20115 mediaMvExtA2DP10 music 20004 20319 f8067c f80be4 33070000 2a1cb89500ad 8088
+          20136 mediaMvFileinfoA2DP13 music 20004 20319 f806d0 f80c4a 99070000 2a1cb8a600ad 8088
+          20204 cdaMain music 20004 20319 f807e0 f809b6 05050000 2a1cb83400ad 8088
+          20231 mediaMvFileinfo2 music 20004 20319 f8084c f80ab2 01060000 2a1cb85f00ad 8088
+          10004 tunFuncFMText radio 10002 10104 ae6584 ae672a bd010000 2a1cb83300ad 8088
+          10012 tunSelectFM radio 10002 10104 ae65a4 ae675a ed010000 2a1cb83b00ad 8088
+          60267 airsuspensionMain stock 60062 60405 109d8bc 109de78 ff080000 2a1cb8a702ad 8732
+          60292 carMainWizard stock 60062 60405 109d920 109db3c c3050000 2a1cb81702ad 8732
+          60303 charismaMain stock 60062 60405 109d94c 109dbae 35060000 2a1cb82b02ad 8732
+          100037 toneMainWizard stock 100009 100059 b1a834 b1a896 e1000000 2a1cb84e00ad 8732
+          30001 telMenuMain stock 30001 30629 cf1310 cf1cea e9090000 2a1cb85900ad 8732
+          80463 cnNavDestForm stock 80002 80830 e267fc e26f2a 710e0000 2a1cb84c01ad 8732
+          80475 jpNavDestForm stock 80002 80830 e2682c e26fa2 e90e0000 2a1cb86101ad 8732
+          80741 krNavDestForm stock 80002 80830 e26c54 e273bc 03130000 2a1cb81702ad 8732""".splitlines()
+          assert len(rows)==20 and len({x.split()[0] for x in rows})==20
+          sid,page,group,low,high,table,branch,word,op,bitmap=rows[int(os.environ['SHARD'])].split()
+          sid,low,high,bitmap=map(int,(sid,low,high,bitmap))
+          table,branch=int(table,16),int(branch,16)
+          assert low<=sid<=high
+          base=table-16-4*(sid-low)
+          offset=struct.unpack('<i',bytes.fromhex(word))[0]
+          assert branch==base+1+offset
+          assert branch>=base+16+4*(high-low+1)
+          b=bytes.fromhex(op)
+          assert len(b)==6 and b[:3]==b'\x2a\x1c\xb8' and b[5]==0xad
+          cp=struct.unpack_from('<H',b,3)[0];assert cp>0
+          # Context evidence: ScreenWidget writes its numeric id into initialization context;
+          # AbstractWidget stores the context; getter retrieves the field.
+          connect=bytes.fromhex('d7b41801d7b40501b61a01')
+          store=bytes.fromhex('2a2bb5e100')
+          getter=bytes.fromhex('d7b40800ad')
+          assert connect[0]==connect[4]==0xd7 and connect[1]==connect[5]==0xb4 and connect[8]==0xb6
+          assert store[:3]==b'\x2a\x2b\xb5' and getter[:2]==b'\xd7\xb4' and getter[-1]==0xad
+          print(json.dumps(dict(screen_id=sid,page=page,group=group,bitmap=bitmap,rom_table=hex(table),rom_branch=hex(branch),cp=cp,settings_enabled=False if group=='settings_candidate' else None,scope='extracted dispatch evidence; not native link'),ensure_ascii=False))
+          PY
