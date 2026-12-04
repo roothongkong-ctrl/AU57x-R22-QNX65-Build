@@ -1,0 +1,72 @@
+name: R12.43 new vehicle compatibility gate
+on:
+  push:
+    branches: [mmi3g-qnx632-lab]
+    paths: ['.github/workflows/mmi3g-r1243-compat.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        case: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]
+    env:
+      CASE: ${{ matrix.case }}
+    steps:
+      - name: Exercise read-only fingerprint and ID collision checks
+        run: |
+          python3 - <<'PY'
+          import pathlib, tempfile, subprocess, os, hashlib
+          i=int(os.environ["CASE"])
+          with tempfile.TemporaryDirectory() as d:
+              root=pathlib.Path(d)
+              files=[f"images/stock-{j}.png" for j in range(8)]
+              ids=[str(j) for j in range(6)]
+              rows=[]
+              for n in files:
+                  f=root/n
+                  f.parent.mkdir(exist_ok=True)
+                  b=("synthetic:"+n).encode()
+                  f.write_bytes(b)
+                  c=":".join(subprocess.check_output(["cksum"],input=b).decode().split()[:2])
+                  rows.append(n+"="+c)
+              if 1<=i<=8: (root/files[i-1]).write_bytes(b"wrong")
+              if 9<=i<=12: (root/files[i-9]).unlink()
+              if 13<=i<=17: (root/"images"/(ids[i-13]+".png")).write_bytes(b"collision")
+              if i==18:
+                  f=root/files[0]
+                  f.rename(root/"copy")
+                  f.symlink_to(root/"copy")
+              if i==19: (root/"images"/(ids[5]+".png")).symlink_to(root/"missing")
+              def snapshot():
+                  return {str(p.relative_to(root)): ("link",str(p.readlink())) if p.is_symlink() else ("file",hashlib.sha256(p.read_bytes()).hexdigest()) for p in root.rglob("*") if p.is_file() or p.is_symlink()}
+              before=snapshot()
+              # Same read-only gate loop used by the new-car worker; synthetic fixture paths/CRCs only.
+              worker=r"""
+          ROOT=$1
+          BAD=0
+          for ITEM in ROWS; do
+           F="$ROOT/${ITEM%%=*}"
+           EXPECT=${ITEM#*=}
+           if [ ! -f "$F" ] || [ -L "$F" ]; then echo "MISSING_OR_UNSAFE $F"; BAD=1; continue; fi
+           V=`cksum < "$F"` || { echo "READ_FAIL $F"; BAD=1; continue; }
+           set -- $V
+           if [ "$1:$2" != "$EXPECT" ]; then echo "MISMATCH $F"; BAD=1; fi
+          done
+          for N in IDS; do
+           F="$ROOT/images/$N.png"
+           if [ -e "$F" ] || [ -L "$F" ]; then echo "NEW_ID_OCCUPIED $F"; BAD=1; fi
+          done
+          if [ "$BAD" != 0 ]; then exit 2; fi
+          exit 0
+          """.replace("ROWS"," ".join(rows)).replace("IDS"," ".join(ids))
+              result=subprocess.run(["bash","-s",str(root)],input=worker,text=True)
+              assert result.returncode==(0 if i==0 else 2)
+              assert before==snapshot()
+              print("PASS read-only gate case",i,"host fixture; not QNX runtime")
+          PY
