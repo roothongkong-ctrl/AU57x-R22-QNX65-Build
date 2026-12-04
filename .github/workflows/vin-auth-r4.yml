@@ -1,0 +1,90 @@
+name: VIN R4 native QNX capability probe (NO INSTALL)
+on:
+  push:
+    branches: [vin-auth-r4-lab]
+    paths: ['.github/workflows/vin-auth-r4.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qnx65-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reuse established QNX 6.5 ARM toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          git clone https://github.com/luka-dev/qnx65-armv7-toolchain.git /tmp/qnx65-toolchain
+          git -C /tmp/qnx65-toolchain checkout baa45224f18ae6b13c2e9c77c6663bb8181eb6a1
+          git -C /tmp/qnx65-toolchain rev-parse HEAD | tee evidence/toolchain-revision.txt
+          docker build --platform linux/amd64 --target base-env --build-arg BASE=base-8.5 -t qnx65-armv7-toolchain:8.5 /tmp/qnx65-toolchain > evidence/toolchain-build.log 2>&1
+      - name: Native SDK crypto inventory and new ABI gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > evidence/vin_probe.c <<'EOF'
+          #include <stdio.h>
+          #include <stdint.h>
+          #include <string.h>
+          #include <dlfcn.h>
+          #include <sys/utsname.h>
+          static int vin_valid(const char *s) {
+            unsigned i; int diff=0;
+            if (strlen(s)!=17) return 0;
+            for(i=0;i<17;i++) {
+              if(!strchr("ABCDEFGHJKLMNPRSTUVWXYZ0123456789",s[i]))return 0;
+              if(s[i]!=s[0])diff=1;
+            }
+            return diff;
+          }
+          int main(void) {
+            struct utsname u;
+            const char *a="WAUZZZ4G0GN123456",*b="WAUZZZ4G1GN123456";
+            if(uname(&u)!=0)return 1;
+            printf("VIN_R4_PLATFORM=%s %s %s\n",u.sysname,u.release,u.machine);
+            if(!vin_valid(a)||!vin_valid(b)||vin_valid("00000000000000000")||vin_valid("WAUZZZIG0GN123456")||strcmp(a+9,b+9)||!strcmp(a,b))return 2;
+            if(sizeof(uint32_t)!=4||sizeof(uint64_t)!=8||sizeof(void*)!=4)return 3;
+            puts("VIN_R4_NATIVE_ABI_PASS");
+            puts("VIN_R4_SYNTHETIC_IDENTITY_PASS");
+            puts("VIN_R4_REAL_VIN_NOT_TESTED");
+            puts("VIN_R4_CRYPTO_RUNTIME_NOT_TESTED");
+            return 0;
+          }
+          EOF
+          docker run --rm --platform linux/amd64 -v "$PWD":/src -w /src qnx65-armv7-toolchain:8.5 sh -c '
+            set -e
+            T=/opt/qnx650/target/qnx6
+            find "$T" \( -iname "*crypto*" -o -iname "*openssl*" -o -iname "*ssl.so*" \) -print > evidence/crypto-sdk-inventory.txt
+            P=arm-unknown-nto-qnx6.5.0eabi
+            "$P-gcc" -Wall -Wextra -Werror -O2 -o evidence/vin_probe evidence/vin_probe.c
+            "$P-readelf" -h -d evidence/vin_probe > evidence/elf.txt
+            find "$T/armle-v7" -type f -name "libcrypto.so*" | while read -r p; do
+              echo "=== $p ==="
+              "$P-readelf" -Ws "$p" | grep -E "EVP_aes_256_gcm|EVP_DigestVerifyInit|EVP_DigestVerifyFinal|EVP_CIPHER_CTX_new|PEM_read_PUBKEY|CRYPTO_memcmp" || true
+            done > evidence/crypto-symbols.txt
+          '
+          cat evidence/crypto-sdk-inventory.txt evidence/crypto-symbols.txt
+      - name: Boot unmodified QNX guest harness, no RAM disk or vehicle writes
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-arm
+          export QEMU_RUN_SECS=30 QEMU_TIMEOUT=90 QEMU_KEEP_LOG="$PWD/evidence/qnx-console.log"
+          /tmp/qnx65-toolchain/tests/qemu-run.sh "$PWD/evidence/vin_probe" 8.5 | tee evidence/qnx-probe.log
+          grep -F 'VIN_R4_NATIVE_ABI_PASS' evidence/qnx-probe.log
+          grep -F 'VIN_R4_SYNTHETIC_IDENTITY_PASS' evidence/qnx-probe.log
+      - name: Save evidence, not installable binaries
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: VIN-R4-QNX65-evidence
+          path: |
+            evidence/*.txt
+            evidence/*.log
+            evidence/*.c
+          if-no-files-found: warn
+          retention-days: 14
