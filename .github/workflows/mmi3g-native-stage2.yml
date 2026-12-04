@@ -1,0 +1,69 @@
+name: MMI3G native helper and recovery stage 2
+on:
+  push:
+    branches: [mmi3g-qnx632-lab]
+    paths:
+      - 'mmi3g-native-stage2/**'
+      - '.github/workflows/mmi3g-native-stage2.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  new-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        case: [fd-file, fd-directory, fd-badfd, fd-badargs, fd-eio, fd-enosys, fd-eintr, fd-enospc, '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12']
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run native helper or interruption model
+        env:
+          CASE: ${{ matrix.case }}
+        run: python3 mmi3g-native-stage2/stage2.py "$CASE"
+  native-dev-build:
+    needs: new-tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-sh4-linux-gnu binutils-sh4-linux-gnu
+      - name: Build development helper using pinned public reference
+        run: |
+          set -eu
+          git init ref
+          git -C ref remote add origin https://github.com/dspl1236/PCM-Forge.git
+          git -C ref fetch --depth=1 origin 4a43754a863b8f2ec3078fa985219fe2ef5c975a
+          git -C ref checkout --detach FETCH_HEAD
+          mkdir -p dev
+          python3 -c 'import runpy; print(runpy.run_path("mmi3g-native-stage2/stage2.py")["C"])' > dev/ccnn_fdflush.c
+          cd dev
+          tc=../ref/tools/sh4-toolchain
+          cp "$tc/stub_libc.c" stub.c
+          echo 'int fsync(int fd) { (void)fd; return -1; }' >> stub.c
+          sh4-linux-gnu-gcc -shared -nostdlib -fPIC -Wl,-soname,libc.so.2 stub.c -o libc.so.2
+          sh4-linux-gnu-gcc -c -O2 -fno-stack-protector -ffreestanding -fno-builtin ccnn_fdflush.c -o helper.o
+          sh4-linux-gnu-gcc -c "$tc/crt.S" -o crt.o
+          sh4-linux-gnu-ld -o ccnn_fdflush -e _start --dynamic-linker=/usr/lib/ldqnx.so.2 crt.o helper.o ./libc.so.2
+          readelf -h -l -d --dyn-syms ccnn_fdflush > link-report.txt
+          grep -q 'little endian' link-report.txt
+          grep -q 'Renesas / SuperH SH' link-report.txt
+          grep -q '/usr/lib/ldqnx.so.2' link-report.txt
+          grep -q 'Shared library: \[libc.so.2\]' link-report.txt
+          grep -Eq 'UND +fsync' link-report.txt
+          sha256sum ccnn_fdflush > sha256.txt
+          echo 'DEV ONLY: no QNX runtime test; do not install on vehicle.' > README.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MMI3G-native-helper-DEV-ONLY
+          path: |
+            dev/ccnn_fdflush
+            dev/ccnn_fdflush.c
+            dev/link-report.txt
+            dev/sha256.txt
+            dev/README.txt
+          retention-days: 14
