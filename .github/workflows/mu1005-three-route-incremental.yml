@@ -1,0 +1,167 @@
+name: MU1005 three-route incremental work (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/mu1005-three-route-incremental.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  A-native-transport-groups:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ runner.temp }}/si-start/startup-tree/filesystems
+            ${{ runner.temp }}/si-start/startup-tree/metadata
+            ${{ runner.temp }}/si-start/app-tree/filesystems
+            ${{ runner.temp }}/si-start/app-tree/metadata
+          key: mu1005-native-startup-source-6946216d1f87f073-r582-v1
+      - name: Compare ordinary service transport group membership
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-json5
+          /usr/bin/python3 - <<'PY'
+          import re,json,json5,hashlib,os,pathlib
+          base=pathlib.Path(os.environ["RUNNER_TEMP"])/"si-start/startup-tree/filesystems/MMX2/efs-sys/70/default/efs-system.img/etc/eso/production"
+          sources={"framework.json":"b4d2139f4f94ca33df19819c2b531dfd46904922657540f30dd7319dd27f973d","framework_tcpip.json":"a7dc80c03bca4afe7fc4b102fde92b6999e0d8910583cbb64a2746903aade86c"}
+          token=re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//[^\n]*|/\*[\s\S]*?\*/|[{}]')
+          names=("persistenceTNG_mibhigh","smartphone_integrator","connectivity_launcher","connectionmanager","bluetoothProc","btstack")
+          def records(raw):
+              stack=[]; spans=[]
+              for m in token.finditer(raw):
+                  if m.group()=="{":stack.append(m.start())
+                  elif m.group()=="}" and stack:
+                      start=stack.pop()
+                      if m.end()-start<=32768:spans.append((start,m.end()))
+              result={}
+              for n in names:
+                  matches={}
+                  for hit in re.finditer(re.escape(n),raw):
+                      for a,b in sorted((x for x in spans if x[0]<=hit.start()<x[1]),key=lambda x:x[1]-x[0]):
+                          try:o=json5.loads(raw[a:b],allow_duplicate_keys=False)
+                          except ValueError:continue
+                          if isinstance(o,dict) and "transport" in o and any(isinstance(o.get(k),str) and re.search(r"(?<![A-Za-z0-9_])"+re.escape(n)+r"(?![A-Za-z0-9_])",o[k]) for k in ("name","exec")):
+                              matches[(a,b)]=o["transport"];break
+                  result[n]=list(matches.values())
+              return result
+          groups={}
+          for f,h in sources.items():
+              p=base/f;b=p.read_bytes();assert hashlib.sha256(b).hexdigest()==h
+              groups[f]=records(b.decode())
+          report={}
+          for f,g in groups.items():
+              unique={n:v[0] for n,v in g.items() if len(v)==1}
+              report[f]={"counts":{n:len(v) for n,v in g.items()},"same_transport_pairs":[[a,b] for i,a in enumerate(unique) for b in list(unique)[i+1:] if unique[a]==unique[b]]}
+          result={"scope":"ordinary service transport equivalence classes only; no parameter publication, no runtime proof","prior_run":47236214443,"groups":report,"installable":False}
+          pathlib.Path("evidence/transport-groups.json").write_text(json.dumps(result,indent=2)+"\n");print(json.dumps(result,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MU1005-A-transport-groups-NO-INSTALL
+          path: evidence/
+  B-upstream-build-availability:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Inspect tagged public donor build inputs without executing foreign code
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          git init donor
+          git -C donor remote add origin https://github.com/tomasz-twardzicki/MHI2-Carplay-Maps.git
+          git -C donor fetch --depth 1 origin refs/tags/MU1367-v1.6.1
+          git -C donor checkout --detach FETCH_HEAD
+          git -C donor rev-parse HEAD > evidence/upstream-commit.txt
+          python3 - <<'PY'
+          import pathlib,hashlib,json
+          root=pathlib.Path("donor"); out=[]
+          for base in (root/"MU1367/wireless-native/stable",root/"MU1367/wireless-native/v161"):
+              if not base.is_dir():continue
+              files=[p for p in base.rglob("*") if p.is_file() and not p.is_symlink()]
+              source=[p for p in files if p.suffix in (".c",".h",".cpp",".java",".rs",".py")]
+              build=[p for p in source if p.name.startswith("build")]
+              out.append({"directory":str(base.relative_to(root)),"source_count":len(source),"build_scripts":[{"path":str(p.relative_to(root)),"sha256":hashlib.sha256(p.read_bytes()).hexdigest()} for p in build],"suffix_counts":{s:sum(p.suffix==s for p in source) for s in sorted({p.suffix for p in source})}})
+          license=root/"LICENSE"
+          result={"scope":"tagged donor source/build availability only; no binary transplantation","commit":pathlib.Path("evidence/upstream-commit.txt").read_text().strip(),"gpl3_text":license.is_file() and "GNU GENERAL PUBLIC LICENSE" in license.read_text(errors="replace") and "Version 3" in license.read_text(errors="replace"),"directories":out,"mu1005_abi_proven":False,"installable":False}
+          pathlib.Path("evidence/build-availability.json").write_text(json.dumps(result,indent=2)+"\n");print(json.dumps(result,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MU1005-B-upstream-build-availability-NO-INSTALL
+          path: evidence/
+  C-diagnostic-reason-candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and verify diagnostic-only candidate, no production change
+        run: |
+          set -euo pipefail
+          mkdir -p evidence review
+          python3 - <<'PY'
+          import pathlib,hashlib,difflib
+          p=pathlib.Path("project/source/src/cp_wcp_autoconnect.c")
+          b=p.read_bytes()
+          assert hashlib.sha1(b"blob "+str(len(b)).encode()+b"\0"+b).hexdigest()=="355a763556a2d067480e2a36fea836d2a03f098b"
+          s=b.decode()
+          old=" return owner(s)&&idle(s)&&s->ops.paired_acl_verified(s->ops.ctx,s->generation)==1;"
+          new=''' if(!owner(s)){FC_BT(s,"STOCK_OWNER_NOT_READY",CP_WCP_DENIED);return 0;}
+           if(!idle(s)){FC_BT(s,"WIRED_NOT_IDLE",CP_WCP_DENIED);return 0;}
+           if(s->ops.paired_acl_verified(s->ops.ctx,s->generation)!=1){
+            FC_BT(s,"PAIRED_ACL_NOT_READY",CP_WCP_DENIED);return 0;
+           }
+           return 1;'''
+          assert s.count(old)==1
+          t=s.replace(old,new)
+          pathlib.Path("review/candidate.c").write_text(t)
+          pathlib.Path("evidence/diagnostic-only.diff").write_text("".join(difflib.unified_diff(s.splitlines(True),t.splitlines(True),fromfile="original",tofile="diagnostic-candidate")))
+          PY
+          cat > review/test.c <<'C'
+          #include "cp_wcp_autoconnect.h"
+          #include <assert.h>
+          #include <stdlib.h>
+          struct ctx { int mode,armed; int order[8],n; };
+          static int owner(void *p,uint32_t g){struct ctx*c=p;(void)g;if(c->armed)c->order[c->n++]=1;return !c->armed||c->mode!=1;}
+          static int idle(void *p){struct ctx*c=p;if(c->armed)c->order[c->n++]=2;return !c->armed||c->mode!=2;}
+          static int acl(void *p,uint32_t g){struct ctx*c=p;(void)g;if(c->armed)c->order[c->n++]=3;return !c->armed||c->mode!=3;}
+          static int no_call(void *p,uint32_t g){(void)p;(void)g;abort();}
+          int main(int argc,char**argv){
+           assert(argc==2);
+           struct ctx c={0};c.mode=atoi(argv[1]);assert(c.mode>=1&&c.mode<=3);
+           struct cp_wcp_autoconnect s;
+           struct cp_wcp_bt_ops ops={.ctx=&c,.stock_owner_verified=owner,.paired_acl_verified=acl,.wired_idle_verified=idle,.stock_iap2_connected=no_call};
+           assert(cp_wcp_bt_init_inbound(&s,&ops)==CP_WCP_OK);
+           assert(cp_wcp_bt_acl_up(&s,1,100)==CP_WCP_OK);
+           c.armed=1;
+           assert(cp_wcp_bt_tick(&s,1,101)==CP_WCP_DENIED);
+           assert(s.state==CP_WCP_BLOCKED&&!s.requested);
+           assert(c.n==c.mode);
+           for(int i=0;i<c.n;i++)assert(c.order[i]==i+1);
+           return 0;
+          }
+          C
+          inc=project/source/src
+          gcc -std=c99 -Wall -Wextra -Werror -DCP_FIRST_CONNECT_LOG -I"$inc" review/candidate.c review/test.c -o review/withlog
+          gcc -std=c99 -Wall -Wextra -Werror -I"$inc" review/candidate.c review/test.c -o review/nolog
+          gcc -std=c99 -Wall -Wextra -Werror -I"$inc" "$inc/cp_wcp_autoconnect.c" review/test.c -o review/original
+          for n in 1 2 3; do
+            review/original "$n"
+            review/nolog "$n"
+            review/withlog "$n" 2> "evidence/reason-$n.log"
+          done
+          grep -q 'STOCK_OWNER_NOT_READY' evidence/reason-1.log
+          grep -q 'WIRED_NOT_IDLE' evidence/reason-2.log
+          grep -q 'PAIRED_ACL_NOT_READY' evidence/reason-3.log
+          echo 'PASS diagnostic reason specificity 3/3, identical callback order and blocked state; host fixtures only, NO INSTALL'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MU1005-C-diagnostic-candidate-NO-INSTALL
+          path: evidence/
