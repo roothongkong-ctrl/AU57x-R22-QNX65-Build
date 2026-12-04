@@ -1,0 +1,107 @@
+name: MMI3G warm gray R12.35 storage and isolation model
+on:
+  push:
+    branches: [mmi3g-qnx632-lab]
+    paths:
+      - '.github/workflows/mmi3g-warm-gray-r1235.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        case: [flash-la16, flash-la32, flash-rgba16, flash-rgba32, flash-unknown, flash-jxe, ram-low, ram-unknown, ram-sufficient, main, settings, music, radio, drive-select, sos, update, missing, wrong-fingerprint, card-removed, reboot]
+    env:
+      CASE: ${{ matrix.case }}
+    steps:
+      - name: Exercise proposed fail-closed asset policy on synthetic files only
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, tempfile, hashlib
+          case=os.environ["CASE"]
+          # Historical capacity is a model input, not a fresh vehicle measurement.
+          # Reserve is a provisional conservative policy, not a QNX guarantee.
+          free=462848
+          reserve=192*1024
+          sizes={"la16":102230,"la32":185488,"rgba16":278326,"rgba32":510272}
+          jxe=27284297
+          def fits(available, size, extra):
+              return available is not None and size+extra+reserve <= available
+          if case.startswith("flash-"):
+              option=case[6:]
+              if option=="unknown":
+                  assert not fits(None,sizes["la16"],0)
+              elif option=="jxe":
+                  assert not fits(free,jxe+sizes["la16"],0)
+              else:
+                  # All four new images, then a conservative largest-image staging allowance.
+                  extra={"la16":39558,"la32":70572,"rgba16":106294,"rgba32":189371}[option]
+                  allowed=fits(free,sizes[option],extra)
+                  assert allowed==(option in ("la16","la32"))
+                  print("required",sizes[option]+extra+reserve,"historical_free",free,"allowed",allowed)
+          elif case.startswith("ram-"):
+              available={"ram-low":16*1024**2,"ram-unknown":None,"ram-sufficient":96*1024**2}[case]
+              # Provisional model: staged JXE plus a second copy and 32 MiB reserved.
+              needed=2*jxe+sizes["rgba16"]+32*1024**2
+              permitted=available is not None and available>=needed
+              assert permitted==(case=="ram-sufficient")
+              print("hypothetical RAM required",needed,"available",available)
+          else:
+              # Test page-scoped lookup contract using invented resources.
+              # This is not an implementation of QNX pathname resolution or J9.
+              targets={"main","settings","music","radio"}
+              protected={"drive-select","sos","update"}
+              with tempfile.TemporaryDirectory() as d:
+                  root=pathlib.Path(d)
+                  original=root/"stock"; custom=root/"external"
+                  original.mkdir(); custom.mkdir()
+                  for page in targets|protected:
+                      (original/page).write_bytes(("OEM:"+page).encode())
+                  for page in targets:
+                      (custom/page).write_bytes(("warm gray:"+page).encode())
+                  before={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in original.iterdir()}
+                  expected={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in custom.iterdir()}
+                  enabled=True; fingerprint_ok=True; attached=True
+                  def resolve(page):
+                      stock=(original/page).read_bytes()
+                      if page not in targets or not (enabled and fingerprint_ok and attached):
+                          return stock
+                      candidate=custom/page
+                      try:
+                          b=candidate.read_bytes()
+                      except OSError:
+                          return stock
+                      return b if hashlib.sha256(b).hexdigest()==expected.get(page) else stock
+                  if case in targets:
+                      assert resolve(case)==("warm gray:"+case).encode()
+                  elif case in protected:
+                      assert resolve(case)==("OEM:"+case).encode()
+                  elif case=="missing":
+                      (custom/"music").unlink()
+                      assert resolve("music")==b"OEM:music"
+                      assert resolve("radio")==b"warm gray:radio"
+                  elif case=="wrong-fingerprint":
+                      fingerprint_ok=False
+                      assert all(resolve(p)==("OEM:"+p).encode() for p in targets)
+                      fingerprint_ok=True
+                      (custom/"radio").write_bytes(b"wrong")
+                      assert resolve("radio")==b"OEM:radio"
+                  elif case=="card-removed":
+                      assert resolve("main")==b"warm gray:main"
+                      attached=False
+                      assert all(resolve(p)==("OEM:"+p).encode() for p in targets)
+                  elif case=="reboot":
+                      enabled=False
+                      assert all(resolve(p)==("OEM:"+p).encode() for p in targets)
+                  else:
+                      raise ValueError(case)
+                  assert all(resolve(p)==("OEM:"+p).encode() for p in protected)
+                  assert before=={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in original.iterdir()}
+          print("PASS",case,"HOST POLICY MODEL ONLY; no QNX/J9 runtime or vehicle writes")
+          PY
