@@ -1,0 +1,147 @@
+name: VIN R6 portable crypto compatibility (NO INSTALL)
+on:
+  push:
+    branches: [vin-auth-r4-lab]
+    paths: ['.github/workflows/vin-auth-r6-portable.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  portable-crypto:
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        platform: [host, qnx65-arm]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch pinned portable crypto source and generate disposable public test vector
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          curl --fail --location --retry 3 https://bearssl.org/bearssl-0.6.tar.gz -o /tmp/bearssl.tar.gz
+          echo '6705bba1714961b41a728dfc5debbe348d2966c117649392f8c8139efc83ff14  /tmp/bearssl.tar.gz' | sha256sum -c
+          tar -xzf /tmp/bearssl.tar.gz
+          python3 - <<'PY'
+          import tempfile, subprocess, pathlib
+          with tempfile.TemporaryDirectory() as tmp:
+              p=pathlib.Path(tmp)
+              subprocess.run(['openssl','genpkey','-algorithm','RSA','-pkeyopt','rsa_keygen_bits:2048','-pkeyopt','rsa_keygen_pubexp:65537','-out',str(p/'key.pem')],check=True,capture_output=True)
+              msg=b'VIN-R6 synthetic signed manifest'
+              (p/'msg').write_bytes(msg)
+              subprocess.run(['openssl','dgst','-sha256','-sign',str(p/'key.pem'),'-out',str(p/'sig'),str(p/'msg')],check=True)
+              mod=subprocess.check_output(['openssl','rsa','-in',str(p/'key.pem'),'-noout','-modulus']).strip().split(b'=')[1]
+              def arr(n,b): return 'static unsigned char '+n+'[]={'+','.join('0x%02x'%v for v in b)+'};\n'
+              pathlib.Path('evidence/vectors.h').write_text(arr('modulus',bytes.fromhex(mod.decode()))+arr('exponent',bytes.fromhex('010001'))+arr('sig',(p/'sig').read_bytes())+arr('msg',msg))
+          PY
+          cat > evidence/portable.c <<'EOF'
+          #include <stdio.h>
+          #include <stdint.h>
+          #include <string.h>
+          #include <errno.h>
+          #include <sys/utsname.h>
+          #include "bearssl.h"
+          #include "vectors.h"
+          static unsigned char key[32], iv[12];
+          static unsigned char fixture[]={0x98,0xee,0x0e,0x10,0x1f,0x56,0x4b,0x1e,0x68,0x3c,0xb1,0xb2,0xd8,0x9f,0xf8,0x38,0x11,0x12,0x7a,0xba,0x43,0xc9,0xf8,0x39,0x19,0xfe,0xda,0xcd,0x31,0xde,0x5f,0x83,0xc7,0xe8,0x17,0x88,0x47,0x99};
+          static int decrypt(int mutation) {
+            br_aes_ct_ctr_keys aes;
+            br_gcm_context gcm;
+            unsigned char b[sizeof fixture], local_key[32]={0};
+            const char *aad="VIN-R6-AAD";
+            const char *plain="VIN-R6 portable crypto";
+            memcpy(b,fixture,sizeof b); memcpy(local_key,key,32);
+            if(mutation==1)b[0]^=1;
+            if(mutation==2)b[sizeof b-1]^=1;
+            if(mutation==3)aad="VIN-R6-BAD";
+            if(mutation==4)local_key[0]^=1;
+            br_aes_ct_ctr_init(&aes,local_key,32);
+            br_gcm_init(&gcm,&aes.vtable,br_ghash_ctmul32);
+            br_gcm_reset(&gcm,iv,12);
+            br_gcm_aad_inject(&gcm,aad,strlen(aad));
+            br_gcm_flip(&gcm);
+            br_gcm_run(&gcm,0,b,sizeof b-16);
+            if(!br_gcm_check_tag(&gcm,b+sizeof b-16))return 0;
+            return sizeof b-16==strlen(plain)&&memcmp(b,plain,sizeof b-16)==0;
+          }
+          static int rsa_ok(int mutation) {
+            br_rsa_public_key pk={modulus,sizeof modulus,exponent,sizeof exponent};
+            br_sha256_context hc;
+            unsigned char expected[32], got[32], s[sizeof sig], m[sizeof msg];
+            memcpy(s,sig,sizeof s); memcpy(m,msg,sizeof m);
+            if(mutation==1)s[0]^=1;
+            if(mutation==2)m[0]^=1;
+            br_sha256_init(&hc); br_sha256_update(&hc,m,sizeof m); br_sha256_out(&hc,expected);
+            return br_rsa_i31_pkcs1_vrfy(s,sizeof s,BR_HASH_OID_SHA256,32,&pk,got)&&memcmp(got,expected,32)==0;
+          }
+          int main(void) {
+            struct utsname u;
+            int i,r;
+            puts("VIN_R6_STARTED"); fflush(stdout);
+            errno=0; r=uname(&u);
+            if(r==0)printf("VIN_R6_UNAME=%s %s %s\n",u.sysname,u.release,u.machine);
+            else printf("VIN_R6_UNAME_UNAVAILABLE errno=%d\n",errno);
+            if(!decrypt(0))return 10;
+            for(i=1;i<=4;i++)if(decrypt(i))return 10+i;
+            puts("VIN_R6_AES_5_PASS"); fflush(stdout);
+            if(!rsa_ok(0)||rsa_ok(1)||rsa_ok(2))return 20;
+            puts("VIN_R6_RSA_3_PASS"); fflush(stdout);
+            puts("VIN_R6_PASS");
+            return 0;
+          }
+          EOF
+      - name: Build and execute new portable crypto implementation on Linux
+        if: matrix.platform == 'host'
+        shell: bash
+        run: |
+          set -euo pipefail
+          make -C bearssl-0.6 -j4 build/libbearssl.a > evidence/build.log 2>&1
+          gcc -O2 -Wall -Wextra -Werror -Ibearssl-0.6/inc evidence/portable.c bearssl-0.6/build/libbearssl.a -o evidence/portable
+          evidence/portable | tee evidence/result.log
+          grep -Fx VIN_R6_PASS evidence/result.log
+      - name: Reuse pinned QNX toolchain and cache future builds
+        if: matrix.platform == 'qnx65-arm'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone https://github.com/luka-dev/qnx65-armv7-toolchain.git /tmp/qnx65-toolchain
+          git -C /tmp/qnx65-toolchain checkout baa45224f18ae6b13c2e9c77c6663bb8181eb6a1
+          docker build --platform linux/amd64 --target base-env --build-arg BASE=base-8.5 -t qnx65-armv7-toolchain:8.5 /tmp/qnx65-toolchain > evidence/toolchain.log 2>&1
+      - name: Cross-build portable implementation without linking OEM libcrypto
+        if: matrix.platform == 'qnx65-arm'
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --platform linux/amd64 -v "$PWD":/src -w /src qnx65-armv7-toolchain:8.5 sh -c '
+            set -e
+            P=arm-unknown-nto-qnx6.5.0eabi
+            make -C bearssl-0.6 -j4 CC=$P-gcc AR=$P-ar build/libbearssl.a > evidence/build.log 2>&1
+            $P-gcc -O2 -Wall -Wextra -Werror -Ibearssl-0.6/inc evidence/portable.c bearssl-0.6/build/libbearssl.a -o evidence/portable
+            $P-readelf -h -d evidence/portable > evidence/elf.txt
+            if grep -E "NEEDED.*lib(ssl|crypto)" evidence/elf.txt; then exit 1; fi
+          '
+      - name: Run AES-GCM and RSA inside actual QNX guest
+        if: matrix.platform == 'qnx65-arm'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-arm
+          export QEMU_RUN_SECS=30 QEMU_TIMEOUT=90 QEMU_KEEP_LOG="$PWD/evidence/qnx-console.log"
+          /tmp/qnx65-toolchain/tests/qemu-run.sh "$PWD/evidence/portable" 8.5 | tee evidence/result.log
+          grep -Fx VIN_R6_PASS evidence/result.log
+      - name: Save only evidence and synthetic public test material
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: VIN-R6-${{ matrix.platform }}-evidence
+          path: |
+            evidence/*.c
+            evidence/*.h
+            evidence/*.txt
+            evidence/*.log
+          retention-days: 14
+          if-no-files-found: warn
