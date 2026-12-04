@@ -1,0 +1,70 @@
+name: MU1005 independent diagnostic ARM object (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/mu1005-independent-diagnostic-arm.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qnx-diagnostic-object:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TOOLCHAIN: baa45224f18ae6b13c2e9c77c6663bb8181eb6a1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reuse exact previously validated diagnostic diff and toolchain
+        run: |
+          set -euo pipefail
+          mkdir -p evidence prior staging
+          gh run download 47238008741 --repo "$GITHUB_REPOSITORY" --name MU1005-C-diagnostic-candidate-NO-INSTALL --dir prior
+          cp project/source/src/cp_wcp_autoconnect.c staging/original
+          cp project/source/src/cp_wcp_autoconnect.h staging/
+          test "$(git hash-object staging/original)" = 355a763556a2d067480e2a36fea836d2a03f098b
+          patch --batch --fuzz=0 -o staging/candidate.c staging/original prior/diagnostic-only.diff
+          git init toolchain
+          git -C toolchain remote add origin https://github.com/luka-dev/qnx65-armv7-toolchain.git
+          git -C toolchain fetch --depth 1 origin "$TOOLCHAIN"
+          git -C toolchain checkout --detach FETCH_HEAD
+          test "$(git -C toolchain rev-parse HEAD)" = "$TOOLCHAIN"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: toolchain
+          target: base-8.5
+          platforms: linux/amd64
+          load: true
+          tags: mu1005-qnx65-c:review
+          cache-from: type=gha,scope=mu1005-qnx65-baa45224-gcc85-v1
+      - name: Compile only the new diagnostic source and verify unchanged public exports
+        run: |
+          set -euo pipefail
+          docker run --rm --platform linux/amd64 -v "$PWD/staging":/src -v "$PWD/evidence":/out -w /src mu1005-qnx65-c:review \
+            arm-unknown-nto-qnx6.5.0eabi-gcc -std=c99 -Wall -Wextra -Werror -O2 -DCP_FIRST_CONNECT_LOG -I/src -c candidate.c -o /out/diagnostic-arm.o
+          docker run --rm --platform linux/amd64 -v "$PWD/staging":/src -v "$PWD/evidence":/out -w /src mu1005-qnx65-c:review \
+            arm-unknown-nto-qnx6.5.0eabi-gcc -std=c99 -Wall -Wextra -Werror -O2 -DCP_FIRST_CONNECT_LOG -I/src -x c -c original -o /out/baseline-arm.o
+          python3 - <<'PY'
+          import pathlib,subprocess,hashlib,json
+          root=pathlib.Path("evidence")
+          def inspect(p):
+              b=p.read_bytes()
+              assert b[:4]==b"\x7fELF" and b[4:6]==bytes([1,1]) and int.from_bytes(b[16:18],"little")==1 and int.from_bytes(b[18:20],"little")==40
+              syms=subprocess.check_output(["readelf","-Ws",str(p)],text=True)
+              exports=sorted({f[7] for s in syms.splitlines() if len(f:=s.split())>=8 and f[4]=="GLOBAL" and f[6]!="UND"})
+              return {"sha256":hashlib.sha256(b).hexdigest(),"exports":exports,"arm32_relocatable":True}
+          a=inspect(root/"baseline-arm.o");b=inspect(root/"diagnostic-arm.o")
+          assert a["exports"]==b["exports"],"public symbol set changed"
+          data=(root/"diagnostic-arm.o").read_bytes()
+          assert all(x in data for x in (b"STOCK_OWNER_NOT_READY",b"WIRED_NOT_IDLE",b"PAIRED_ACL_NOT_READY"))
+          result={"scope":"actual QNX ARM compilation and public symbol parity for changed diagnostic code only","prior_host_run":47238008741,"toolchain":"baa45224f18ae6b13c2e9c77c6663bb8181eb6a1","baseline":a,"candidate":b,"new_reason_strings":3,"production_changed":False,"runtime_proven":False,"installable":False}
+          (root/"diagnostic-arm-report.json").write_text(json.dumps(result,indent=2)+"\n");print(json.dumps(result,indent=2))
+          (root/"baseline-arm.o").unlink()
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MU1005-diagnostic-arm-object-NO-INSTALL
+          path: evidence/
