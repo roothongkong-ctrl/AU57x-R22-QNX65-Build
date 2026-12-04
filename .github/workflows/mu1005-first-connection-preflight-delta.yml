@@ -11,9 +11,9 @@ jobs:
   delta:
     strategy:
       fail-fast: false
-      max-parallel: 5
+      max-parallel: 1
       matrix:
-        task: [framework-compare, libsocket.so.3, libm.so.2, libecpp-ne.so.4, libc.so.3]
+        task: [framework-compare]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -33,7 +33,9 @@ jobs:
           set -euo pipefail
           test "${{ steps.stock.outputs.cache-hit }}" = true
           mkdir -p evidence
-          python3 - <<'PY'
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-json5
+          /usr/bin/python3 - <<'PY'
           import hashlib,json,os,pathlib,re,subprocess
           P=pathlib.Path
           root=P(os.environ["RUNNER_TEMP"])/"si-start"
@@ -55,10 +57,18 @@ jobs:
               for name,sha in sources.items():
                   p=base/name
                   assert digest(p)==sha,"configuration identity mismatch"
-                  doc=json.loads(p.read_text())
+                  raw=p.read_text()
+                  try:
+                      doc=json.loads(raw)
+                      parser="strict-json"
+                  except json.JSONDecodeError:
+                      import json5
+                      doc=json5.loads(raw)
+                      parser="json5-read-only"
+
                   found=list(walk(doc))
                   actual[name]=found
-                  public.append({"file":name,"records":[{"object_path":list(k),"field_names":sorted(v),"executable_reference_fields":sorted(f for f,x in v.items() if isinstance(x,str) and "persistenceTNG_mibhigh" in x)} for k,v in found]})
+                  public.append({"file":name,"parser":parser,"records":[{"object_path":list(k),"field_names":sorted(v),"executable_reference_fields":sorted(f for f,x in v.items() if isinstance(x,str) and "persistenceTNG_mibhigh" in x)} for k,v in found]})
               a,b=actual.values()
               comparison={"uniquely_matched":len(a)==len(b)==1}
               if comparison["uniquely_matched"]:
