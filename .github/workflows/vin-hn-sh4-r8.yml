@@ -103,18 +103,7 @@ jobs:
           assert re.search(r'Flags:.*sh4',report,re.I), 'ELF does not declare SH4 family'
           needed=re.findall(r'Shared library: \[([^]]+)\]',report)
           assert needed==['libc.so.2'],needed
-          imports=set(re.findall(r'\bUND\s+(\w+)\s*
-          echo 'Cross-link only. Not validated in QNX. NO INSTALL.'
-      - uses: actions/upload-artifact@v4
-        with:
-          name: vin-hn-r10-research-${{ matrix.isa }}
-          path: |
-            build/vinread-research
-            build/elf-report.txt
-            build/reloc-report.txt
-            build/disassembly.txt
-            build/SHA256SUMS
-,report,re.M))
+          imports=set(re.findall(r'\bUND[ \t]+(\w+)[ \t]*$',report,re.M))
           expected={'open','read','close','write','_exit'}
           assert imports==expected,imports
           rel=open('reloc-report.txt').read()
@@ -126,8 +115,10 @@ jobs:
           echo 'Cross-link only. Not validated in QNX. NO INSTALL.'
       - uses: actions/upload-artifact@v4
         with:
-          name: vin-hn-r9-research
+          name: vin-hn-r10-research-${{ matrix.isa }}
           path: |
             build/vinread-research
             build/elf-report.txt
+            build/reloc-report.txt
+            build/disassembly.txt
             build/SHA256SUMS
