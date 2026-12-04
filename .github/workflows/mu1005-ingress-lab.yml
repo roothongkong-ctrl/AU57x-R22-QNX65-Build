@@ -1,0 +1,38 @@
+name: MU1005 ingress lab fixtures (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-stock-service-inventory]
+    paths:
+      - '.github/workflows/mu1005-ingress-lab.yml'
+      - 'integration/mu1005_ingress_lab/**'
+permissions:
+  contents: read
+jobs:
+  lab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+    env:
+      CC: ${{ matrix.cc }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile isolated C99 lab and run its CLI
+        run: |
+          set -euo pipefail
+          exe="$RUNNER_TEMP/mu1005-ingress-lab"
+          "$CC" -std=c99 -O2 -Wall -Wextra -Werror -pedantic \
+            integration/mu1005_ingress_lab/mu1005_ingress_lab.c -o "$exe"
+          test "$("$exe")" = 'WAITING: no MU1005 Bluetooth adapter; not connected'
+          for fixture in idle no-adapter handoff duplicates reconnect handoff-failure bad-event missing-session; do
+            "$exe" --fixture "$fixture"
+          done
+          rc=0
+          "$exe" --fixture does-not-exist 2>"$RUNNER_TEMP/usage" || rc=$?
+          test "$rc" -eq 2
+          grep -q '^Usage:' "$RUNNER_TEMP/usage"
+          echo "MU1005_LAB_PASS compiler=$CC fixtures=8 cli_checks=2 real_bluetooth=false installable=false"
