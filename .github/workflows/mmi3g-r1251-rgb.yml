@@ -1,0 +1,77 @@
+name: R12.51 independent RGB registration and isolation
+on:
+  push:
+    branches: [mmi3g-qnx632-lab]
+    paths: ['.github/workflows/mmi3g-r1251-rgb.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  rgb-model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        slot: [0,1,2,3]
+        case: [valid-rgb, unregistered, wrong-format, occupied-slot, other-page]
+    env:
+      SLOT: ${{ matrix.slot }}
+      CASE: ${{ matrix.case }}
+    steps:
+      - name: Exercise fixed-length registration and isolated lookup in synthetic legacy format
+        run: |
+          python3 - <<'PY'
+          import os,struct,zlib,binascii
+          slot=int(os.environ['SLOT']); case=os.environ['CASE']
+          ids=[8982,8983,8984,8986]
+          target=ids[slot]
+          stock=[5]*1133
+          for i in ids: stock[i-8000]=-1
+          def emit(t):
+              return b''.join(b'\x59\x11'+struct.pack('<H',i)+bytes([v+3])+b'\x4f' for i,v in enumerate(t))
+          def decode(code):
+              result=[]
+              for k in range(0,len(code),6):
+                  op,op2,lo,hi,v,store=code[k:k+6]
+                  assert (op,op2,store)==(0x59,0x11,0x4f)
+                  assert lo+256*hi==len(result)
+                  result.append(v-3)
+              return result
+          def register(code,i):
+              offset=(i-8000)*6+4
+              if code[offset]!=2: raise ValueError('occupied')
+              return code[:offset]+b'\x05'+code[offset+1:]
+          def chunk(t,d):
+              return struct.pack('>I',len(d))+t+d+struct.pack('>I',binascii.crc32(t+d)&0xffffffff)
+          def png(color):
+              channels={2:3,4:2}[color]
+              raw=(b'\0'+b'\x60'*(800*channels))*480
+              return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',800,480,8,color,0,0,0))+chunk(b'IDAT',zlib.compress(raw))+chunk(b'IEND',b'')
+          def check(table,i,data):
+              w,h,depth,color,_,_,_=struct.unpack('>IIBBBBB',data[16:29])
+              return table[i-8000]=={2:2,4:5}.get(color) and (w,h,depth)==(800,480,8)
+          original=emit(stock)
+          if case=='occupied-slot':
+              stock[target-8000]=5
+              code=emit(stock)
+              try: register(code,target)
+              except ValueError: pass
+              else: raise AssertionError('collision accepted')
+              assert decode(code)==stock
+          else:
+              code=original if case=='unregistered' else register(original,target)
+              table=decode(code)
+              assert len(code)==len(original)
+              assert sum(a!=b for a,b in zip(code,original))==(0 if case=='unregistered' else 1)
+              if case=='valid-rgb': assert check(table,target,png(2))
+              elif case=='unregistered': assert not check(table,target,png(2))
+              elif case=='wrong-format': assert not check(table,target,png(4))
+              elif case=='other-page':
+                  assert all(table[i-8000]==-1 for i in ids if i!=target)
+                  assert table[88]==table[732]==5
+                  assert check(table,target,png(2))
+                  assert all(table[i]==stock[i] for i in range(len(table)) if i!=target-8000)
+          print('PASS',target,case,'synthetic bytecode and PNG metadata model only; not native HWG')
+          PY
