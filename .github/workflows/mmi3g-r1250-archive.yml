@@ -1,0 +1,68 @@
+name: R12.50 lossless JXE archive encoding checks
+on:
+  push:
+    branches: [mmi3g-qnx632-lab]
+    paths: ['.github/workflows/mmi3g-r1250-archive.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  archive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        case: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]
+    env:
+      CASE: ${{ matrix.case }}
+    steps:
+      - name: Test legacy ZIP filename bytes and new index records
+        run: |
+          python3 - <<'PY'
+          import copy, io, os, struct, zipfile
+          class LegacyInfo(zipfile.ZipInfo):
+              def _encodeFilenameFlags(self):
+                  return self.filename.encode('cp437'), self.flag_bits
+          def legacy(info):
+              assert info.flag_bits == 0 and info.compress_type == zipfile.ZIP_STORED
+              n=LegacyInfo(info.filename,info.date_time)
+              for k in zipfile.ZipInfo.__slots__:
+                  if hasattr(info,k): setattr(n,k,getattr(info,k))
+              return n
+          def metadata(z):
+              out=[]
+              for i in z.infolist():
+                  pos=i.header_offset
+                  header=z.fp
+                  header.seek(pos)
+                  data=header.read(30)
+                  flags=struct.unpack_from('<H',data,6)[0]
+                  ln,ex=struct.unpack_from('<HH',data,26)
+                  out.append((header.read(ln),flags,header.read(ex),i.flag_bits,i.extra,i.compress_type,i.external_attr,i.comment))
+              return out
+          case=int(os.environ['CASE'])
+          orig=io.BytesIO()
+          with zipfile.ZipFile(orig,'w') as z:
+              for k in range(1+case):
+                  i=LegacyInfo('resources/fixture-'+chr(0x2500+k%10)+'-'+str(k))
+                  i.extra=b'\x99\x99\x02\x00ab'
+                  z.writestr(i,bytes([k])*max(1,k*31))
+              z.writestr('rom.classes',b'fixture\x11\x01\x20\x4f')
+              z.writestr('resources/system/images.chk',b'8001 10\r\n')
+          out=io.BytesIO()
+          with zipfile.ZipFile(orig) as a,zipfile.ZipFile(out,'w') as b:
+              for i in a.infolist():
+                  data=a.read(i)
+                  if i.filename=='rom.classes': data=data.replace(b'\x01\x20',b'\x02\x23')
+                  if i.filename.endswith('images.chk'): data+=b'8962 123\r\n'
+                  b.writestr(legacy(i),data)
+          with zipfile.ZipFile(orig) as a,zipfile.ZipFile(out) as b:
+              assert a.testzip() is None and b.testzip() is None
+              assert metadata(a)==metadata(b)
+              assert a.namelist()==b.namelist()
+              assert [n for n in a.namelist() if a.read(n)!=b.read(n)]==['rom.classes','resources/system/images.chk']
+              assert b.read('resources/system/images.chk').splitlines()==[b'8001 10',b'8962 123']
+          print('PASS',case,'synthetic legacy ZIP fixture; no proprietary JXE or QNX runtime')
+          PY
