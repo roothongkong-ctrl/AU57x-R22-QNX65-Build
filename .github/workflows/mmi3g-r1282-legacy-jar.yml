@@ -1,0 +1,216 @@
+name: MMI3G R12.82 Java 7 isolated JAR linkage
+on:
+  push:
+    branches: [mmi3g-qnx632-lab]
+    paths: ['.github/workflows/mmi3g-r1282-legacy-jar.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bridge:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    env:
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+      - name: Compile Java 7 and verify isolated adapter JAR (not OEM J9)
+        run: |
+          mkdir -p "$(dirname 'src/de/audi/tghu/hmi/view/PageWallpaper.java')"
+          cat > 'src/de/audi/tghu/hmi/view/PageWallpaper.java' <<'JAVA'
+          package de.audi.tghu.hmi.view;
+          import fi.hybrid.hwg.Bitmap;
+          import fi.hybrid.hwg.Graphics;
+          /** CCNN / 匆匆那年. R12.81 research only; no native class injection. */
+          public final class PageWallpaper extends DecoratorWidget {
+              private final boolean geometry;
+              private int original, page;
+              private String path;
+              private Graphics owner;
+              private Bitmap picture;
+              private boolean active, attempted, attached, scaleChanged;
+              public PageWallpaper(int x,int y,int w,int h) {
+                  super(x,y,w,h);
+                  geometry=x==0 && y==0 && w==800 && h==480;
+              }
+              private int identify() {
+                  int[] ids=getBitmapIndices();
+                  if(!geometry || getWidth()!=800 || getHeight()!=480 || getDepth()!=500 || getModelID()!=0 || model!=null || ids==null) return 0;
+                  if(ids.length==1 && ids[0]==8088) return 8088;
+                  if(ids.length==4 && ids[0]==8732 && ids[1]==-1 && ids[2]==-1 && ids[3]==-1) return 8732;
+                  return 0;
+              }
+              private String route(int p,int id) {
+                  if(p==59 && id==8732) return "/mnt/persistence/ccnn-wallpapers/main.png";
+                  if(id==8088) switch(p) {
+                      case 10004: case 10012: return "/mnt/persistence/ccnn-wallpapers/radio.png";
+                      case 20045: case 20109: case 20115: case 20136: case 20204: case 20231: return "/mnt/persistence/ccnn-wallpapers/music.png";
+                      default: break;
+                  }
+                  return null;
+              }
+              public void connected(InitializationContext c) {
+                  if(!attached) {
+                      attached=true;
+                      original=identify();
+                      try {
+                          if(c!=null && c.getTerminalID()==0) {
+                              page=c.getScreenID(); path=route(page,original);
+                              if(path!=null) { owner=c.getHWGManager().getGraphicsHWG(); active=owner!=null; }
+                          }
+                      } catch(RuntimeException e) { active=false; }
+                  } else {
+                      try { if(c==null || c.getTerminalID()!=0 || c.getScreenID()!=page || c.getHWGManager().getGraphicsHWG()!=owner) active=false; }
+                      catch(RuntimeException e) { active=false; }
+                  }
+                  try { super.connected(c); } catch(RuntimeException e) { active=false; throw e; }
+              }
+              protected Bitmap getCurrentBitmap() {
+                  if(active && identify()==original && owner!=null) {
+                      if(!attempted) {
+                          attempted=true;
+                          Bitmap loaded=null;
+                          try {
+                              loaded=owner.createBitmap(1,path,false);
+                              if(loaded!=null && loaded.getWidth()==800 && loaded.getHeight()==480) { picture=loaded; loaded=null; }
+                          } catch(RuntimeException e) { }
+                          if(loaded!=null) {
+                              try { owner.destroyDrawable(loaded); } catch(RuntimeException e) { picture=loaded; active=false; }
+                          }
+                      }
+                      if(active && picture!=null) { setScaleFactor(1.0f,1.0f); scaleChanged=true; return picture; }
+                  }
+                  restoreScale();
+                  return super.getCurrentBitmap();
+              }
+              private void restoreScale() {
+                  if(scaleChanged) { setScaleFactor(original==8088?800.0f:1.0f,original==8088?480.0f:1.0f); scaleChanged=false; }
+              }
+              public void disconnecting() {
+                  active=false;
+                  super.disconnecting();
+                  restoreScale();
+                  if(picture!=null && owner!=null) { owner.destroyDrawable(picture); picture=null; }
+                  owner=null; path=null; original=0; page=0; attempted=false; attached=false;
+              }
+          }
+          JAVA
+          mkdir -p "$(dirname 'fixtures/de/audi/atip/hmi/modelaccess/HMIModelGUI.java')"
+          cat > 'fixtures/de/audi/atip/hmi/modelaccess/HMIModelGUI.java' <<'JAVA'
+          package de.audi.atip.hmi.modelaccess; public interface HMIModelGUI {}
+          JAVA
+          mkdir -p "$(dirname 'fixtures/de/audi/tghu/hmi/view/HWGManager.java')"
+          cat > 'fixtures/de/audi/tghu/hmi/view/HWGManager.java' <<'JAVA'
+          package de.audi.tghu.hmi.view;
+          import fi.hybrid.hwg.Graphics;
+          public class HWGManager { Graphics g; public HWGManager(Graphics g){this.g=g;} public Graphics getGraphicsHWG(){return g;} }
+          JAVA
+          mkdir -p "$(dirname 'fixtures/de/audi/tghu/hmi/view/InitializationContext.java')"
+          cat > 'fixtures/de/audi/tghu/hmi/view/InitializationContext.java' <<'JAVA'
+          package de.audi.tghu.hmi.view;
+          public class InitializationContext { int screen,terminal; HWGManager manager; public InitializationContext(int s,int t,HWGManager m){screen=s;terminal=t;manager=m;} public int getTerminalID(){return terminal;} public int getScreenID(){return screen;} public HWGManager getHWGManager(){return manager;} }
+          JAVA
+          mkdir -p "$(dirname 'fixtures/de/audi/tghu/hmi/view/DecoratorWidget.java')"
+          cat > 'fixtures/de/audi/tghu/hmi/view/DecoratorWidget.java' <<'JAVA'
+          package de.audi.tghu.hmi.view;
+          import fi.hybrid.hwg.Bitmap;
+          public class DecoratorWidget { protected de.audi.atip.hmi.modelaccess.HMIModelGUI model; int w,h,depth=0,modelID,type; int[] ids; float sx=1,sy=1; boolean detached; boolean failDetach; Bitmap stock=new Bitmap(1,1); public DecoratorWidget(int x,int y,int w,int h){this.w=w;this.h=h;} public void setDepth(int d){depth=d;} public void setBitmaps(int[] a){ids=a;} public void setDecoratorType(int t){type=t;} public int getWidth(){return w;} public int getHeight(){return h;} public int getDepth(){return depth;} public int getModelID(){return modelID;} public int[] getBitmapIndices(){return ids;} public void setScaleFactor(float x,float y){sx=x;sy=y;} public void connected(InitializationContext c){detached=false;} protected Bitmap getCurrentBitmap(){return stock;} public void disconnecting(){if(failDetach)throw new RuntimeException();detached=true;} }
+          JAVA
+          mkdir -p "$(dirname 'fixtures/fi/hybrid/hwg/Drawable.java')"
+          cat > 'fixtures/fi/hybrid/hwg/Drawable.java' <<'JAVA'
+          package fi.hybrid.hwg; public class Drawable {}
+          JAVA
+          mkdir -p "$(dirname 'fixtures/fi/hybrid/hwg/Bitmap.java')"
+          cat > 'fixtures/fi/hybrid/hwg/Bitmap.java' <<'JAVA'
+          package fi.hybrid.hwg;
+          public class Bitmap extends Drawable { public final int w,h; public boolean freed; public Bitmap(int w,int h){this.w=w;this.h=h;} public int getWidth(){return w;} public int getHeight(){return h;} }
+          JAVA
+          mkdir -p "$(dirname 'fixtures/fi/hybrid/hwg/Graphics.java')"
+          cat > 'fixtures/fi/hybrid/hwg/Graphics.java' <<'JAVA'
+          package fi.hybrid.hwg;
+          public class Graphics { public int loads,releases,mode; public boolean failRelease; public String path; public Bitmap last; public Bitmap createBitmap(int f,String p,boolean flag){if(f!=1||flag)throw new AssertionError();loads++;path=p;if(mode==1)return null;if(mode==2)throw new RuntimeException();return last=new Bitmap(mode==3?1:800,480);} public void destroyDrawable(Drawable d){if(failRelease)throw new RuntimeException();Bitmap b=(Bitmap)d;if(b.freed)throw new AssertionError();b.freed=true;releases++;} }
+          JAVA
+          mkdir -p "$(dirname 'fixtures/de/audi/tghu/hmi/view/BridgeTest.java')"
+          cat > 'fixtures/de/audi/tghu/hmi/view/BridgeTest.java' <<'JAVA'
+          package de.audi.tghu.hmi.view;
+          import fi.hybrid.hwg.*;
+          public class BridgeTest {
+           static void ck(boolean x){if(!x)throw new AssertionError();}
+           public static void main(String[] a){
+            int n=Integer.parseInt(a[0]); int[] pages={59,10004,10012,20045,20109,20115,20136,20204,20231};
+            int page=pages[n%9], id=page==59?8732:8088, terminal=0, x=0;
+            if(n>=9&&n<=13)terminal=n-8;
+            if(n==14){page=60303;id=8732;} if(n==15)page=110203;
+            if(n==16)x=1; if(n==17)id=8732;
+            Graphics g=new Graphics(); HWGManager mgr=new HWGManager(g);
+            DecoratorWidget w=new PageWallpaper(x,0,800,480);
+            w.setDecoratorType(1);w.setBitmaps(id==8732?new int[]{8732,-1,-1,-1}:new int[]{id});w.setDepth(500);
+            if(id==8088)w.setScaleFactor(800,480);
+            if(n==18)g.mode=1;
+            boolean custom=n<9||n==19;
+            w.connected(new InitializationContext(page,terminal,mgr));
+            ck((w.getCurrentBitmap()!=w.stock)==custom);
+            ck(g.loads==(custom||n==18?1:0));
+            if(custom){ck(w.sx==1&&w.sy==1);ck(g.path.endsWith(page==59?"main.png":page<20000?"radio.png":"music.png"));}
+            if(n==19){w.connected(new InitializationContext(page,2,mgr));ck(w.getCurrentBitmap()==w.stock);ck(w.sx==800&&w.sy==480);}
+            w.disconnecting();ck(g.releases==(custom?1:0));
+            System.out.println("PASS R12.81 case "+n+" screen="+page+" terminal="+terminal+" host fixture");
+           }
+          }
+          JAVA
+          cat > fixtures/de/audi/tghu/hmi/view/LegacyJarTest.java <<'JAVA'
+          package de.audi.tghu.hmi.view;
+          import fi.hybrid.hwg.*;
+          public class LegacyJarTest {
+           static void ck(boolean b){if(!b)throw new AssertionError();}
+           public static void main(String[] args) {
+            int n=Integer.parseInt(args[0]);
+            ck(PageWallpaper.class.getProtectionDomain().getCodeSource().getLocation().toString().endsWith("adapter.jar"));
+            ck(!DecoratorWidget.class.getProtectionDomain().getCodeSource().getLocation().toString().endsWith("adapter.jar"));
+            ck(PageWallpaper.class.getSuperclass()==DecoratorWidget.class);
+            int[] pages={59,10004,10012,20045,20109,20115,20136,20204,20231};
+            int page=pages[n%9], id=page==59?8732:8088;
+            if(n>=9){page=10012;id=8088;}
+            Graphics g=new Graphics();
+            HWGManager manager=new HWGManager(g);
+            DecoratorWidget w=new PageWallpaper(0,0,800,480);
+            w.setBitmaps(id==8732?new int[]{8732,-1,-1,-1}:new int[]{8088});
+            w.setDepth(500);
+            if(id==8088)w.setScaleFactor(800,480);
+            if(n==9)g.mode=1;
+            if(n==10)g.mode=2;
+            if(n==11)g.mode=3;
+            if(n==12)w.setDepth(499);
+            if(n==13)w.modelID=9;
+            if(n==14)w.model=new de.audi.atip.hmi.modelaccess.HMIModelGUI(){};
+            if(n==15)w.setBitmaps(new int[]{8088,8088});
+            if(n==16)w.setBitmaps(null);
+            w.connected(new InitializationContext(page,0,manager));
+            boolean custom=n<9||n>=17;
+            Bitmap first=w.getCurrentBitmap();
+            ck((first!=w.stock)==custom);
+            ck(w.getCurrentBitmap()==first);
+            ck(g.loads==(custom||n>=9&&n<=11?1:0));
+            if(n==17){w.setBitmaps(new int[]{9999});ck(w.getCurrentBitmap()==w.stock);ck(w.sx==800&&w.sy==480);}
+            if(n==18){w.connected(new InitializationContext(page,0,new HWGManager(new Graphics())));ck(w.getCurrentBitmap()==w.stock);ck(w.sx==800&&w.sy==480);}
+            w.disconnecting();
+            ck(g.releases==(custom||n==11?1:0));
+            if(n==19){w.connected(new InitializationContext(page,0,manager));ck(w.getCurrentBitmap()!=first);ck(g.loads==2);w.disconnecting();ck(g.releases==2);}
+            System.out.println("PASS R12.82 split JAR case "+n+"; Java 7 target, host fixture");
+           }
+          }
+          JAVA
+          echo 'a4821bf3e9242fc83c9476aedb05f1769f0145b265fa60a783847af203733480  src/de/audi/tghu/hmi/view/PageWallpaper.java' | sha256sum -c -
+          javac -source 7 -target 7 -d build $(find src fixtures -name '*.java')
+          javap -verbose -classpath build de.audi.tghu.hmi.view.PageWallpaper | grep -F 'major version: 51'
+          jar cf adapter.jar -C build de/audi/tghu/hmi/view/PageWallpaper.class
+          rm build/de/audi/tghu/hmi/view/PageWallpaper.class
+          test "$(jar tf adapter.jar | grep -c '\.class$')" = 1
+          java -Xverify:all -cp adapter.jar:build de.audi.tghu.hmi.view.LegacyJarTest "$SHARD"
