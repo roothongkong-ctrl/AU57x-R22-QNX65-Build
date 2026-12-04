@@ -208,9 +208,15 @@ jobs:
           }
           JAVA
           echo 'a4821bf3e9242fc83c9476aedb05f1769f0145b265fa60a783847af203733480  src/de/audi/tghu/hmi/view/PageWallpaper.java' | sha256sum -c -
+          mkdir -p build
           javac -source 7 -target 7 -d build $(find src fixtures -name '*.java')
           javap -verbose -classpath build de.audi.tghu.hmi.view.PageWallpaper | grep -F 'major version: 51'
           jar cf adapter.jar -C build de/audi/tghu/hmi/view/PageWallpaper.class
           rm build/de/audi/tghu/hmi/view/PageWallpaper.class
           test "$(jar tf adapter.jar | grep -c '\.class$')" = 1
           java -Xverify:all -cp adapter.jar:build de.audi.tghu.hmi.view.LegacyJarTest "$SHARD"
+      - uses: actions/upload-artifact@v4
+        if: matrix.shard == 0
+        with:
+          name: R12.82-legacy-adapter-research-only
+          path: adapter.jar
