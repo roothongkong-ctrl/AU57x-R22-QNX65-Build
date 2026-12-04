@@ -1,0 +1,102 @@
+name: MMI3G R12.90 parallel page icon rotation backup research
+on:
+  push:
+    branches: [mmi3g-qnx632-lab]
+    paths: ['.github/workflows/mmi3g-r1290-parallel.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  parallel-research:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    env:
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - name: Page and icon witnesses or new rotation and backup host tests
+        run: |
+          cat > policy.py <<'PY'
+          import hashlib,os,pathlib,tempfile
+          PERIODS=(180,3600,86400,2592000)
+          GROUPS=('main','settings','radio','music')
+          def rotation(count,period,elapsed,admin=False):
+              if type(count) is not int or not 1<=count<=5: raise ValueError('count')
+              if period not in PERIODS and not (admin and period==60): raise ValueError('period')
+              if type(elapsed) is not int or elapsed<0: raise ValueError('elapsed')
+              return (elapsed//period)%count
+          def digest(data):return hashlib.sha256(data).hexdigest()
+          def backup_once(root,group,original,expected):
+              if group not in GROUPS or digest(original)!=expected: raise ValueError('identity')
+              root=pathlib.Path(root); target=root/(group+'.original')
+              if target.is_symlink(): raise ValueError('symlink')
+              fd,name=tempfile.mkstemp(dir=root)
+              try:
+                  with os.fdopen(fd,'wb') as f:f.write(original);f.flush();os.fsync(f.fileno())
+                  try:os.link(name,target)
+                  except FileExistsError:pass
+                  if target.is_symlink() or not target.is_file() or digest(target.read_bytes())!=expected:raise ValueError('backup mismatch')
+                  d=os.open(root,os.O_RDONLY)
+                  try:os.fsync(d)
+                  finally:os.close(d)
+                  return target
+              finally:os.unlink(name)
+          PY
+          cat > test.py <<'PY'
+          from policy import *
+          import sys,struct
+          from concurrent.futures import ThreadPoolExecutor
+          n=int(sys.argv[1])
+          def reject(fn):
+           try:fn()
+           except ValueError:return
+           raise AssertionError('accepted invalid data')
+          if n<4:
+           # Actual locally extracted factory-table witnesses; NOT native execution.
+           rows=[
+           (110203,'carSKSetupMain',110001,110224,12255248,12255882,'b1050000','2a1cb8d600ad'),
+           (10003,'tunFuncFMTextWait',10002,10104,11429248,11429668,'b7010000','2a1cb83200ad'),
+           (10064,'tunFuncFMTextNoText',10002,10104,11429492,11429680,'c3010000','2a1cb83400ad'),
+           (20260,'dataFolderAll',20004,20319,16255168,16255912,'f7060000','2a1cb88a00ad')]
+           sid,name,lo,hi,table,target,word,op=rows[n]
+           assert lo<=sid<=hi
+           assert target==table-16-4*(sid-lo)+1+struct.unpack('<i',bytes.fromhex(word))[0]
+           b=bytes.fromhex(op);assert b[:3]==bytes.fromhex('2a1cb8') and b[-1]==0xad
+           print(name,'candidate only, not added to allowlist')
+          elif n<7:
+           data=[
+           ('2d08bc0a590311b31f4f59041177234f59051178234f59061179234f59071179234fb64700',[8115,9079,9080,9081,9081]),
+           ('190608bc0a590311b31f4f59041180234f59051181234f59061182234f59071182234fb64700',[8115,9088,9089,9090,9090]),
+           ('190908bc0a590311b31f4f59041186234f59051187234f59061188234f59071188234fb64700',[8115,9094,9095,9096,9096])]
+           raw,expected=data[n-4];b=bytes.fromhex(raw);i=b.index(bytes.fromhex('08bc0a'))+3
+           ids=[]
+           for j in range(5):
+            assert b[i:i+3]==bytes([0x59,3+j,0x11]) and b[i+5]==0x4f
+            ids.append(struct.unpack_from('<h',b,i+3)[0]);i+=6
+           assert b[i:]==bytes.fromhex('b64700') and ids==expected
+           print('icon state array',ids,'not active seven-icon mapping')
+          elif n==7:assert rotation(1,180,99999)==0
+          elif n==8:assert [rotation(5,180,t) for t in (0,179,180,899,900)]==[0,0,1,4,0]
+          elif n==9:assert rotation(3,3600,7200)==2
+          elif n==10:assert rotation(5,86400,86400)==1 and rotation(5,2592000,2592000)==1
+          elif n==11:reject(lambda:rotation(2,60,60));assert rotation(2,60,60,True)==1
+          elif n==12:reject(lambda:rotation(6,180,0));reject(lambda:rotation(0,180,0))
+          elif n==13:reject(lambda:rotation(3,180,-1));reject(lambda:rotation(3,1,0))
+          else:
+           with tempfile.TemporaryDirectory() as d:
+            root=pathlib.Path(d);orig=b'original fixture';h=digest(orig);p=root/'main.original'
+            if n==14:assert backup_once(root,'main',orig,h).read_bytes()==orig
+            if n==15:
+             backup_once(root,'main',orig,h);reject(lambda:backup_once(root,'main',b'changed',digest(b'changed')));assert p.read_bytes()==orig
+            if n==16:reject(lambda:backup_once(root,'main',b'wrong',h));assert not p.exists()
+            if n==17:p.write_bytes(b'corrupt');reject(lambda:backup_once(root,'main',orig,h));assert p.read_bytes()==b'corrupt'
+            if n==18:p.symlink_to('missing');reject(lambda:backup_once(root,'main',orig,h));assert p.is_symlink()
+            if n==19:
+             with ThreadPoolExecutor(max_workers=5) as ex:assert all(x==p for x in ex.map(lambda _:backup_once(root,'main',orig,h),range(10)))
+             assert p.read_bytes()==orig and len(list(root.iterdir()))==1
+          print('PASS',n)
+          PY
+          python3 test.py "$SHARD"
