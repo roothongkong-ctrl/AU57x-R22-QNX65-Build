@@ -1,4 +1,4 @@
-name: HN R8 read-only VIN reader
+name: HN R9 legacy ELF compatibility
 on:
   push:
     branches: [vin-hn-sh4-r8-lab]
@@ -10,7 +10,7 @@ jobs:
     steps:
       - name: Install cross tools
         run: sudo apt-get update && sudo apt-get install -y gcc-sh4-linux-gnu binutils-sh4-linux-gnu
-      - name: Cross-link only, never ship link stub
+      - name: Relink against stock ELF layout (no QNX execution)
         shell: bash
         run: |
           set -eux
@@ -63,17 +63,32 @@ jobs:
           sh4-linux-gnu-gcc -shared -nostdlib -fPIC -Wl,-soname,libc.so.2 stub.c -o libc.so.2
           sh4-linux-gnu-gcc -c -Os -fno-stack-protector -ffreestanding -fno-builtin vinread.c -o vinread.o
           sh4-linux-gnu-gcc -c crt.S -o crt.o
-          sh4-linux-gnu-ld -o vinread-research -e _start --dynamic-linker=/usr/lib/ldqnx.so.2 crt.o vinread.o libc.so.2
+          sh4-linux-gnu-ld -o vinread-research -e _start --dynamic-linker=/usr/lib/ldqnx.so.2 --hash-style=sysv -z max-page-size=0x1000 -z common-page-size=0x1000 -z norelro -z noexecstack -z noseparate-code -Ttext-segment=0x08040000 crt.o vinread.o libc.so.2
           readelf -h -l -d --dyn-syms vinread-research | tee elf-report.txt
           grep -q 'Renesas / SuperH SH' elf-report.txt
           grep -q 'little endian' elf-report.txt
           grep -q '/usr/lib/ldqnx.so.2' elf-report.txt
           grep -q 'libc.so.2' elf-report.txt
+          python3 - <<'PY'
+          import struct
+          b=open('vinread-research','rb').read()
+          h=struct.unpack_from('<16sHHIIIIIHHHHHH',b)
+          assert h[0][4:7]==b'\x01\x01\x01' and h[2]==42
+          segments=[struct.unpack_from('<8I',b,h[5]+j*h[9]) for j in range(h[10])]
+          loads=[s for s in segments if s[0]==1]
+          assert len(loads)==2 and all(s[7]==4096 for s in loads),loads
+          assert min(s[2] for s in loads)==0x08040000
+          d=next(s for s in segments if s[0]==2)
+          tags={struct.unpack_from('<II',b,d[1]+j)[0] for j in range(0,d[4],8)}
+          assert 4 in tags and 0x6ffffef5 not in tags
+          assert not any(s[0]==0x6474e552 for s in segments)
+          print('R9_STOCK_LAYOUT_PASS: 4K loads, stock base, SysV hash, no GNU RELRO')
+          PY
           sha256sum vinread-research | tee SHA256SUMS
           echo 'Cross-link only. Not validated in QNX. NO INSTALL.'
       - uses: actions/upload-artifact@v4
         with:
-          name: vin-hn-r8-research
+          name: vin-hn-r9-research
           path: |
             build/vinread-research
             build/elf-report.txt
