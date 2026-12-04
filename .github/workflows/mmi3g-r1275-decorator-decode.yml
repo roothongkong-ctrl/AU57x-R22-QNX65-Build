@@ -1,0 +1,89 @@
+name: MMI3G R12.75 background constructor decompilation
+on:
+  push:
+    branches: [mmi3g-qnx632-lab]
+    paths: ['.github/workflows/mmi3g-r1275-decorator-decode.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  decode:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    env:
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - name: Decode constructor, receiver and bitmap array from actual excerpts
+        run: |
+          python3 - <<'PY'
+          import os,struct,json
+          # Small source-derived instruction excerpts only; no full firmware uploaded.
+          rows="""tunFuncFMText 8088 af3b09 bbcb0059035911200311e001b7aa00593a0b12011202b65200190b04b65300190b04bc0a590311981f4fb64400
+          tunSelectFM 8088 afa5c9 bbcb0059035911200311e001b7aa00593a1512011202b65200191504b65300191504bc0a590311981f4fb64400
+          toneMainWizard 8732 b2aa95 bb0d0159035911200311e001b7f900594e04b6ca002d07bc0a5903111c224f5904024f5905024f5906024fb6c000
+          toneMainWizardRSE 8732 b3c4bf bbd50059035911200311e001b7c100594d04b689002c07bc0a5903111c224f5904024f5905024f5906024fb68a00
+          mainGroupsWizard 8732 b5e23f bba90059035911200311e001b79100593a0f04b65100190f07bc0a5903111c224f5904024f5905024f5906024fb64700
+          mainGroupsWizardRSE 8732 b6e217 bb970059035911200311e001b78200593a0c04b64d00190c07bc0a5903111c224f5904024f5905024f5906024fb63900
+          cnMainGroupsWizardRSE 8732 ba3e90 bb760059035911200311e001b76700593a0904b64f00190907bc0a5903111c224f5904024f5905024f5906024fb63000
+          telMenuMain 8732 d313c7 bb730159035911200311e001b75101593a0904b60001190907bc0a5903111c224f5904024f5905024f5906024fb6e500
+          cnNavDestForm 8732 e7a317 bbdd0159035911200311e001b7b801593a0e04b65101190e07bc0a5903111c224f5904024f5905024f5906024fb64a01
+          jpNavDestForm 8732 e88e97 bb850159035911200311e001b76701593a0d04b62401190d07bc0a5903111c224f5904024f5905024f5906024fb61501
+          krNavDestForm 8732 f015a5 bb9c0159035911200311e001b77c01593a0c04b62601190c07bc0a5903111c224f5904024f5905024f5906024fb61b01
+          cdaMain 8088 fb0970 bbe50059035911200311e001b7bc00593a0f12011202b66a00190f04b66b00190f04bc0a590311981f4fb65200
+          mediaMvFileinfo1 8088 fd50c5 bbdd0059035911200311e001b7b600593a1212011202b65d00191204b65e00191204bc0a590311981f4fb64500
+          mediaMvFileinfo2 8088 fd5dc1 bbdd0059035911200311e001b7b600593a1212011202b65d00191204b65e00191204bc0a590311981f4fb64500
+          cdaMainNoSubtitle 8088 ffe4d0 bbe20059035911200311e001b7c100593a0912021203b65c00190904b65d00190904bc0a590311981f4fb64c00
+          mediaMvExtA2DP10 8088 10027fb bbb70059035911200311e001b79c00593a0812011202b64700190804b64800190804bc0a590311981f4fb63d00
+          mediaMvFileinfoA2DP13 8088 100ef52 bbb70059035911200311e001b79c00593a0b12011202b64700190b04b64800190b04bc0a590311981f4fb63d00
+          carMainWizard 8732 1105a8c bb700259035911200311e001b75402593a0804b60402190807bc0a5903111c224f5904024f5905024f5906024fb6fd01
+          charismaMain 8732 1118c4a bbab0359035911200311e001b78d03593a1404b63403191407bc0a5903111c224f5904024f5905024f5906024fb62403
+          airsuspensionMain 8732 1181c52 bb580359035911200311e001b73b03593a0d04b6e402190d07bc0a5903111c224f5904024f5905024f5906024fb6e502""".splitlines()
+          assert len(rows)==20
+          name,rid,offset,code=rows[int(os.environ["SHARD"])].split()
+          rid=int(rid); off=int(offset,16); b=bytes.fromhex(code)
+          def u16(p): return struct.unpack_from("<H",b,p)[0]
+          def integer(p):
+              op=b[p]
+              if 2<=op<=8: return op-3,p+1
+              if op==16: return struct.unpack_from("b",b,p+1)[0],p+2
+              if op==17: return struct.unpack_from("<h",b,p+1)[0],p+3
+              raise AssertionError(op)
+          assert b[0]==0xbb and b[3]==0x59
+          p=4; args=[]
+          while b[p]!=0xb7:
+              if b[p]==0x59: args.append(args[-1]); p+=1
+              else:
+                  v,p=integer(p);args.append(v)
+          assert args==[0,0,800,480]
+          p+=3
+          assert b[p]==0x59;p+=1
+          if b[p]==0x3a: local=b[p+1];p+=2
+          else: assert 0x4b<=b[p]<=0x4e;local=b[p]-0x4b;p+=1
+          def load(p):
+              if b[p]==0x19: return b[p+1],p+2
+              assert 0x2a<=b[p]<=0x2d;return b[p]-0x2a,p+1
+          if rid==8088:
+              assert b[p]==b[p+2]==0x12 and b[p+4]==0xb6
+              scale_cp=[b[p+1],b[p+3]];p+=7
+              v,p=load(p);assert v==local
+          else: scale_cp=None
+          v,p=integer(p);assert v==1 and b[p]==0xb6;p+=3
+          v,p=load(p);assert v==local
+          n,p=integer(p);assert b[p:p+2]==b"\xbc\x0a";p+=2
+          values=[]
+          for i in range(n):
+              assert b[p]==0x59;p+=1
+              k,p=integer(p);assert k==i
+              v,p=integer(p);values.append(v);assert b[p]==0x4f;p+=1
+          assert values==([8732,-1,-1,-1] if rid==8732 else [8088])
+          assert b[p]==0xb6 and p+3==len(b)
+          result=dict(method=name,constructor=args,bitmap_ids=values,scale_constant_pool_indices=scale_cp,rom_operand_offset=hex(off+1),archive_operand_offset=hex(off+49),local=local,call_cp=u16(p+1),scope="partial instruction decompilation, not complete Java source or vehicle runtime")
+          print(json.dumps(result,indent=2))
+          with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:
+              f.write("### "+name+"\n\n"+json.dumps(result,indent=2)+"\n")
+          
+          PY
