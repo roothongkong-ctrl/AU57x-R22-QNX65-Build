@@ -1,0 +1,50 @@
+name: MMI3G R12.77 wallpaper routing and fallback host model
+on:
+  push:
+    branches: [mmi3g-qnx632-lab]
+    paths: ['.github/workflows/mmi3g-r1277-wallpaper-routing.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  page-policy:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    env:
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - name: Exercise host model only - page allowlist and stock fallback
+        run: |
+          python3 - <<'PY'
+          import os,json
+          rows=json.loads('[["tunFuncFMText",8088,"radio"],["tunSelectFM",8088,"radio"],["toneMainWizard",8732,"stock"],["mainGroupsWizard",8732,"main"],["settingsMainVERALTET",8088,"stock"],["bluetoothAllFoundDevices",8088,"stock"],["carSKSetupMain",8088,"settings"],["telMenuMain",8732,"stock"],["cnNavDestForm",8732,"stock"],["jpNavDestForm",8732,"stock"],["krNavDestForm",8732,"stock"],["cdaMain",8088,"music"],["mediaMvFileinfo1",8088,"music"],["mediaMvFileinfo2",8088,"music"],["cdaMainNoSubtitle",8088,"music"],["mediaMvExtA2DP10",8088,"music"],["mediaMvFileinfoA2DP13",8088,"music"],["carMainWizard",8732,"stock"],["charismaMain",8732,"stock"],["airsuspensionMain",8732,"stock"]]')
+          target={'mainGroupsWizard':'main','tunSelectFM':'radio','tunFuncFMText':'radio','cdaMain':'music','cdaMainNoSubtitle':'music','mediaMvFileinfo1':'music','mediaMvFileinfo2':'music','mediaMvExtA2DP10':'music','mediaMvFileinfoA2DP13':'music','carSKSetupMain':'settings'}
+          root='/mnt/persistence/ccnn-wallpapers/'
+          def route(page, original, verified_identity, loader):
+              stock=('stock',original,(1,1) if original==8732 else (800,480))
+              group=target.get(page)
+              if not verified_identity or group is None or original not in (8732,8088): return stock
+              try:
+                  path=root+group+'.png'
+                  if loader(path)==(800,480): return ('custom',path,(1,1))
+              except (OSError,ValueError,RuntimeError): pass
+              return stock
+          p,i,g=rows[int(os.environ['SHARD'])]
+          stock=('stock',i,(1,1) if i==8732 else (800,480))
+          calls=[]
+          def load(path): calls.append(path);return (800,480)
+          assert route(p,i,False,load)==stock and not calls
+          expected=stock if g=='stock' else ('custom',root+g+'.png',(1,1))
+          assert route(p,i,True,load)==expected
+          assert calls==([] if expected==stock else [expected[1]])
+          assert route(p,i,True,lambda _:None)==stock
+          assert route(p,i,True,lambda _:(1,1))==stock
+          def fail(_): raise OSError('missing')
+          assert route(p,i,True,fail)==stock
+          assert route('unknown',i,True,load)==stock
+          print(p,'host model passed; verified_identity is a test input, not native runtime evidence')
+          PY
