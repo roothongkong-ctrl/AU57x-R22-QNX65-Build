@@ -1,0 +1,94 @@
+name: MMI3G R12.88 default-stock boot guard fault injection
+on:
+  push:
+    branches: [mmi3g-qnx632-lab]
+    paths: ['.github/workflows/mmi3g-r1288-boot-guard.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fault-injection:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    env:
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - name: Exercise stock fallback and single-use guard against host fixtures only
+        run: |
+          cat > guard.sh <<'SH'
+          #!/bin/sh
+          # Offline selection prototype; no J9 launch or stock write.
+          fallback() { printf 'STOCK %s\n' "$1"; exit 0; }
+          regular() { [ -f "$1" ] && [ -r "$1" ] && [ ! -L "$1" ]; }
+          verify() {
+           regular "$1" || return 1
+           raw=$(cksum < "$1") || return 1
+           set -- $raw "$2" "$3"
+           case $# in
+           4) [ "$1" = "$3" ] && [ "$2" = "$4" ];;
+           5) [ "$3" = STDIN ] && [ "$1" = "$4" ] && [ "$2" = "$5" ];;
+           *) return 1;;
+           esac
+          }
+          [ "${MODULAR:-unknown}" = no ] || fallback MODULAR
+          [ "${MOUNT_VERIFIED:-0}" = 1 ] || fallback MOUNT
+          [ "${NATIVE_LINK_VERIFIED:-0}" = 1 ] || fallback NATIVE_UNVERIFIED
+          [ "${RECOVERY_VERIFIED:-0}" = 1 ] || fallback RECOVERY_UNVERIFIED
+          [ "${BOOT_ADAPTER_POSITION:-}" = bootstrap ] || fallback LOADER
+          [ -n "${ROOT:-}" ] && [ -d "$ROOT" ] && [ ! -L "$ROOT" ] || fallback ROOT
+          regular "$ROOT/ARMED" && [ "$(cat "$ROOT/ARMED")" = R1288_ONE_SHOT ] || fallback DISARMED
+          [ ! -e "$ROOT/USED" ] && [ ! -L "$ROOT/USED" ] || fallback ALREADY_USED
+          verify "$ROOT/trial.jxe" "${JXE_CRC:-}" "${JXE_LEN:-}" || fallback JXE
+          verify "$ROOT/adapter.jar" "${JAR_CRC:-}" "${JAR_LEN:-}" || fallback JAR
+          verify "$ROOT/flush" "${FLUSH_CRC:-}" "${FLUSH_LEN:-}" && [ -x "$ROOT/flush" ] || fallback FLUSH
+          mkdir "$ROOT/USED" 2>/dev/null || fallback ALREADY_USED
+          "$ROOT/flush" 3< "$ROOT" || fallback DURABILITY
+          printf 'TRIAL %s/adapter.jar %s/trial.jxe\n' "$ROOT" "$ROOT"
+          SH
+          python3 - <<'PY'
+          import os,sys,tempfile,subprocess,pathlib
+          from concurrent.futures import ThreadPoolExecutor
+          n=int(os.environ['SHARD'])
+          with tempfile.TemporaryDirectory() as tmp:
+           r=pathlib.Path(tmp)/'payload';r.mkdir()
+           (r/'ARMED').write_text('R1288_ONE_SHOT\n')
+           (r/'trial.jxe').write_bytes(b'JXE TEST FIXTURE ONLY')
+           (r/'adapter.jar').write_bytes(b'JAR TEST FIXTURE ONLY')
+           (r/'flush').write_text('#!/bin/sh\nexit 0\n');(r/'flush').chmod(0o700)
+           env=dict(os.environ,ROOT=str(r),MODULAR='no',MOUNT_VERIFIED='1',NATIVE_LINK_VERIFIED='1',RECOVERY_VERIFIED='1',BOOT_ADAPTER_POSITION='bootstrap')
+           for prefix,name in [('JXE','trial.jxe'),('JAR','adapter.jar'),('FLUSH','flush')]:
+            env[prefix+'_CRC'],env[prefix+'_LEN']=subprocess.check_output(['cksum'],input=(r/name).read_bytes()).decode().split()[:2]
+           expected='TRIAL'
+           if n==1:env['MODULAR']='yes';expected='STOCK MODULAR'
+           if n==2:env['MOUNT_VERIFIED']='0';expected='STOCK MOUNT'
+           if n==3:env['NATIVE_LINK_VERIFIED']='0';expected='STOCK NATIVE_UNVERIFIED'
+           if n==4:env['RECOVERY_VERIFIED']='0';expected='STOCK RECOVERY_UNVERIFIED'
+           if n==5:env['BOOT_ADAPTER_POSITION']='application';expected='STOCK LOADER'
+           if n==6:env['ROOT']=str(r/'notthere');expected='STOCK ROOT'
+           if n==7:(r/'ARMED').unlink();expected='STOCK DISARMED'
+           if n==8:(r/'ARMED').write_text('wrong');expected='STOCK DISARMED'
+           if n==9:(r/'USED').mkdir();expected='STOCK ALREADY_USED'
+           if n==10:(r/'trial.jxe').unlink();expected='STOCK JXE'
+           if n==11:(r/'trial.jxe').write_bytes(b'bad');expected='STOCK JXE'
+           if n==12:(r/'adapter.jar').unlink();expected='STOCK JAR'
+           if n==13:(r/'adapter.jar').write_bytes(b'bad');expected='STOCK JAR'
+           if n==14:
+            (r/'adapter.jar').rename(r/'real.jar');(r/'adapter.jar').symlink_to('real.jar');expected='STOCK JAR'
+           if n==15:(r/'flush').chmod(0o600);expected='STOCK FLUSH'
+           if n==16:
+            (r/'flush').write_text('#!/bin/sh\nexit 1\n');env['FLUSH_CRC'],env['FLUSH_LEN']=subprocess.check_output(['cksum'],input=(r/'flush').read_bytes()).decode().split()[:2];expected='STOCK DURABILITY'
+           if n==17:(r/'USED').symlink_to('missing');expected='STOCK ALREADY_USED'
+           if n==18:env['JAR_CRC']='';expected='STOCK JAR'
+           def run():return subprocess.check_output(['sh','guard.sh'],env=env,text=True).strip()
+           if n==19:
+            with ThreadPoolExecutor(max_workers=2) as ex: out=list(ex.map(lambda _:run(),range(2)))
+            assert sum(x.startswith('TRIAL ') for x in out)==1 and sum(x=='STOCK ALREADY_USED' for x in out)==1,out
+           else:
+            out=run();assert out.startswith(expected),out
+            if n in (0,16):assert run()=='STOCK ALREADY_USED'
+           print('PASS',n,out)
+          PY
