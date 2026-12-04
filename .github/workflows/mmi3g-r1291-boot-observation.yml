@@ -1,0 +1,73 @@
+name: MMI3G R12.91 boot observation and incomplete arguments
+on:
+  push:
+    branches: [mmi3g-qnx632-lab]
+    paths: ['.github/workflows/mmi3g-r1291-boot-observation.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  observe:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    env:
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - name: Verify read-only boot observation parser and fail-closed cases
+        run: |
+          cat > boot_observation.py <<'PY'
+          """Read-only diagnostic parser. Never grants launch authority."""
+          import re,shlex
+          STOCK='/lsd/lsd.jxe'
+          TRIAL='/mnt/persistence/ccnn-wallpapers/trial.jxe'
+          ADAPTER='/mnt/persistence/ccnn-wallpapers/adapter.jar'
+          
+          def observe(output,rc=0):
+              if rc!=0:return 'PIDIN_ERROR'
+              if "couldn't read arg" in output.lower() or 'server fault on msg pass' in output.lower():return 'PIDIN_PARTIAL_ERROR'
+              rows={}
+              for line in output.splitlines():
+                  m=re.match(r'^\s*(\d+)\s+(.*)$',line)
+                  if not m:continue
+                  try: args=shlex.split(m[2])
+                  except ValueError:return 'UNPARSEABLE'
+                  if not args or args[0] not in ('j9','/j9/bin/j9'):continue
+                  rows.setdefault(int(m[1]),set()).add(tuple(args))
+              if not rows:return 'NO_J9_OBSERVED'
+              if len(rows)!=1:return 'MULTIPLE_J9'
+              variants=next(iter(rows.values()))
+              if len(variants)!=1:return 'INCONSISTENT_ARGS'
+              args=next(iter(variants))
+              # Do not assume that an incomplete process listing is a complete command line.
+              if args[-1].endswith('...'):return 'TRUNCATED_OR_UNKNOWN'
+              cp=[x for x in args if x.startswith('-Xbootclasspath:')]
+              if len(cp)!=1:return 'BOOTPATH_UNKNOWN'
+              if any(x.startswith(('-Xbootclasspath/a:','-Xbootclasspath/p:')) for x in args):return 'BOOTPATH_UNKNOWN'
+              paths=cp[0].split(':')[1:]
+              if not all(x.startswith('/') and '..' not in x.split('/') for x in paths):return 'BOOTPATH_UNKNOWN'
+              if len(paths)!=len(set(paths)):return 'BOOTPATH_DUPLICATE'
+              indexes=[i for i,x in enumerate(args) if x=='-jxe']
+              if not indexes:
+                  if args[-1]=='de.dreisoft.lsd.LSD':return 'MODULAR_OR_CLASS_START'
+                  return 'TRUNCATED_OR_UNKNOWN'
+              if len(indexes)!=1 or indexes[0]!=len(args)-2:return 'JXE_ARGS_UNKNOWN'
+              if args[-1]==STOCK and paths[-1]==STOCK and ADAPTER not in paths and TRIAL not in paths:return 'STOCK_ARGS_OBSERVED'
+              if args[-1]==TRIAL and paths[-1]==TRIAL and ADAPTER in paths and STOCK not in paths:return 'TRIAL_ARGS_OBSERVED_NOT_LINK_PROOF'
+              return 'JXE_BOOTPATH_MISMATCH'
+          PY
+          cat > test_observation.py <<'PY'
+          from boot_observation import *
+          import sys
+          s=f'123 j9 -DLOG=all=0 -Xbootclasspath:{STOCK} -jxe {STOCK}'
+          t=f'123 /j9/bin/j9 -Xbootclasspath:{ADAPTER}:{TRIAL} -jxe {TRIAL}'
+          rows=[(s,0,'STOCK_ARGS_OBSERVED'),(t,0,'TRIAL_ARGS_OBSERVED_NOT_LINK_PROOF'),(s,1,'PIDIN_ERROR'),('',0,'NO_J9_OBSERVED'),(s+'\n'+s.replace('123','456'),0,'MULTIPLE_J9'),(s+'\n'+s,0,'STOCK_ARGS_OBSERVED'),(s+'\n'+t,0,'INCONSISTENT_ARGS'),('123 j9 -DLOG=all=0...',0,'TRUNCATED_OR_UNKNOWN'),('123 j9 -jxe '+STOCK,0,'BOOTPATH_UNKNOWN'),(s+' -Xbootclasspath:'+STOCK,0,'BOOTPATH_UNKNOWN'),(s.replace(STOCK,STOCK+':'+STOCK,1),0,'BOOTPATH_DUPLICATE'),(s.replace(STOCK,'relative',1),0,'BOOTPATH_UNKNOWN'),(s.replace(STOCK,'/a/../lsd.jxe',1),0,'BOOTPATH_UNKNOWN'),(s.replace('-jxe '+STOCK,'de.dreisoft.lsd.LSD'),0,'MODULAR_OR_CLASS_START'),(s+' -jxe '+STOCK,0,'JXE_ARGS_UNKNOWN'),("couldn't read arg: Server fault on msg pass\n"+s,0,'PIDIN_PARTIAL_ERROR'),(t.replace(ADAPTER+':',''),0,'JXE_BOOTPATH_MISMATCH'),(t.replace(TRIAL,STOCK,1),0,'JXE_BOOTPATH_MISMATCH'),('123 j9 "unterminated',0,'UNPARSEABLE'),(s.replace('-DLOG=all=0','-Xbootclasspath/a:'+ADAPTER),0,'BOOTPATH_UNKNOWN')]
+          for n in ([int(sys.argv[1])] if len(sys.argv)>1 else range(len(rows))):
+              text,rc,want=rows[n];got=observe(text,rc);assert got==want,(n,got,want);print('PASS',n,got)
+          PY
+          echo '30892b5a822814f21d39400e51b5a3a30fa98a3242e4cc288ce7be8a7474a539  boot_observation.py' | sha256sum -c -
+          echo 'ec6ed19b2f963cb079cebf66d5e23950a89373518741e6c9dc11ef2f0ec531c9  test_observation.py' | sha256sum -c -
+          python3 test_observation.py "$SHARD"
