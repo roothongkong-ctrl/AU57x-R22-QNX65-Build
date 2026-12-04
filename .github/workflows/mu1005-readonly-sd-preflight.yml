@@ -1,0 +1,81 @@
+name: MU1005 read-only SD preflight (offline only)
+on:
+  push:
+    branches: [mu1005-stock-service-inventory]
+    paths: ['.github/workflows/mu1005-readonly-sd-preflight.yml']
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Exercise firmware guard and SD report writes only on temporary data
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          # Offline fixture: NOT a firmware updater, launcher, package, or signature check.
+          import hashlib,json,os,pathlib,tempfile
+          TARGET="MHI2_CN_AU57x_K1006_2/MU1005"
+          DATA=b"offline inert diagnostic fixture"
+          EXPECTED=hashlib.sha256(DATA).hexdigest()
+          DFLAGS=os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW
+          def check(root,version,expected):
+              if version!=TARGET:
+                  return "WRONG_TARGET"
+              try: media=os.open(root,DFLAGS)
+              except OSError: return "MEDIA_UNAVAILABLE"
+              try:
+                  try:
+                      fd=os.open("probe.inert",os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=media)
+                      with os.fdopen(fd,"rb") as f:
+                          actual=hashlib.sha256(f.read(256)).hexdigest()
+                          remaining=f.read(1)
+                      if remaining or actual!=expected: return "PROBE_MISMATCH"
+                  except OSError: return "PROBE_UNREADABLE"
+                  try:
+                      logdir=os.open("probe-log",DFLAGS,dir_fd=media)
+                      try:
+                          fd=os.open("preflight.json",os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOLLOW,0o600,dir_fd=logdir)
+                          with os.fdopen(fd,"w") as f:
+                              json.dump({"status":"OFFLINE_PREFLIGHT_OK","can_launch_on_vehicle":False},f)
+                              f.flush()
+                              os.fsync(f.fileno())
+                      finally:
+                          os.close(logdir)
+                  except OSError: return "LOG_UNAVAILABLE_OR_EXISTS"
+                  return "OFFLINE_PREFLIGHT_OK"
+              finally:
+                  os.close(media)
+          def run(which):
+              with tempfile.TemporaryDirectory() as temp:
+                  outside=pathlib.Path(temp); root=outside/"card"; root.mkdir()
+                  innocuous=outside/"unchanged"; innocuous.write_bytes(b"untouched")
+                  probe=root/"probe.inert"; probe.write_bytes(DATA)
+                  logs=root/"probe-log"; logs.mkdir()
+                  version=TARGET; digest=EXPECTED; extra=(which=="existing-log")
+                  if which=="wrong-target": version="OTHER"
+                  elif which=="missing-probe": probe.unlink()
+                  elif which=="modified-probe": probe.write_bytes(b"changed")
+                  elif which=="wrong-digest": digest="0"*64
+                  elif which=="symlink-probe": probe.unlink(); probe.symlink_to(innocuous)
+                  elif which=="symlink-logs": logs.rmdir(); logs.symlink_to(outside,target_is_directory=True)
+                  elif which=="missing-logs": logs.rmdir()
+                  elif which=="existing-log": (logs/"preflight.json").write_bytes(b"prior kept")
+                  expected=dict(ok="OFFLINE_PREFLIGHT_OK", **{
+                    "wrong-target":"WRONG_TARGET","missing-probe":"PROBE_UNREADABLE","modified-probe":"PROBE_MISMATCH",
+                    "wrong-digest":"PROBE_MISMATCH","symlink-probe":"PROBE_UNREADABLE",
+                    "symlink-logs":"LOG_UNAVAILABLE_OR_EXISTS","missing-logs":"LOG_UNAVAILABLE_OR_EXISTS",
+                    "existing-log":"LOG_UNAVAILABLE_OR_EXISTS"})[which]
+                  got=check(root,version,digest)
+                  assert got==expected,(which,got)
+                  assert innocuous.read_bytes()==b"untouched" and not (outside/"preflight.json").exists()
+                  log=logs/"preflight.json"
+                  if extra: assert log.read_bytes()==b"prior kept"
+                  elif which=="ok": assert json.loads(log.read_text())=={"status":"OFFLINE_PREFLIGHT_OK","can_launch_on_vehicle":False}
+                  else: assert not log.exists()
+                  print("SD_PREFLIGHT_CASE",which,got)
+          for name in ("ok","wrong-target","missing-probe","modified-probe","wrong-digest","symlink-probe","symlink-logs","missing-logs","existing-log"):
+              run(name)
+          print("MU1005_SD_PREFLIGHT_PASS fixtures=9 actual_updater_tested=false vehicle_installable=false")
+          PY
