@@ -46,9 +46,10 @@ jobs:
           orig=io.BytesIO()
           with zipfile.ZipFile(orig,'w') as z:
               for k in range(1+case):
-                  i=LegacyInfo('resources/fixture-'+chr(0x2500+k%10)+'-'+str(k))
+                  i=LegacyInfo('resources/fixture-'+bytes([128+(k*7)%128]).decode('cp437')+'-'+str(k))
                   i.extra=b'\x99\x99\x02\x00ab'
                   z.writestr(i,bytes([k])*max(1,k*31))
+                  i.external_attr=0 if k%2==0 else i.external_attr
               z.writestr('rom.classes',b'fixture\x11\x01\x20\x4f')
               z.writestr('resources/system/images.chk',b'8001 10\r\n')
           out=io.BytesIO()
@@ -57,7 +58,9 @@ jobs:
                   data=a.read(i)
                   if i.filename=='rom.classes': data=data.replace(b'\x01\x20',b'\x02\x23')
                   if i.filename.endswith('images.chk'): data+=b'8962 123\r\n'
-                  b.writestr(legacy(i),data)
+                  n=legacy(i)
+                  b.writestr(n,data)
+                  n.external_attr=i.external_attr
           with zipfile.ZipFile(orig) as a,zipfile.ZipFile(out) as b:
               assert a.testzip() is None and b.testzip() is None
               assert metadata(a)==metadata(b)
