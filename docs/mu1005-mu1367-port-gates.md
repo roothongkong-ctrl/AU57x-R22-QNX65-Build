@@ -40,3 +40,7 @@
 - [原厂程序清点](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/47076083039) 和 [直接依赖核对](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/47081079036) 各用最多 20 个工作线程读取同一批 778 个 MU1005 ARM 文件。一个代理库里出现了相关名称，直接依赖核对未认出调用者或服务提供者。两轮文件数不能相加。
 - [启动配置检查](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/47086234837) 查看 1,030 份配置与脚本；没有找到该代理的显式启动配置。[原厂组件包检查](https://github.com/roothongkong-ctrl/AU57x-R22-QNX65-Build/actions/runs/47088477505) 读取 80 包中 6,426 个归档成员；只命中服务描述。旧脚本还会把正常目录条目标为“部分检查”，因此不能把日志里的 75 理解为 75 个包都漏了代码，也不能据此断言所有非目录成员都已覆盖。专用容器未做结构化解码。
 - 下一次静态增量只补真正没读到的非目录成员和嵌入的服务声明，分别记录目录、大小限制和解码失败，不重扫原有 ARM 文件。若仍是名字或描述而没有可用接口，留作未证实，不作为写介接程序的依据。运行时加载与真实 iPhone 的无线请求仍须单独验证。本轮未启动新的 Actions 或生成车载包。
+
+### AU57x 欧版音频项目对照
+
+[CPVOICE24 的作者记录](https://github.com/emelin2004/mib2-carplay-hq-nav-prompts)将 K3663_1/MU1425 的原厂 `libairplay.so` 限定为 694088 字节。已留存的 K1006_2/MU1005 原厂样本为 703688 字节，两者不是同一文件。该项目改的是 CarPlay 连上后的导航语音，不是无线蓝牙接入。此对照只用于排除直接套用该组件，不证明无线接口不存在；不做交叉刷写。
