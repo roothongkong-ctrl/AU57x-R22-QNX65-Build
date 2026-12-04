@@ -1,0 +1,116 @@
+name: MMI3G R12.89 independent runtime supervisor host faults
+on:
+  push:
+    branches: [mmi3g-qnx632-lab]
+    paths: ['.github/workflows/mmi3g-r1289-runtime-supervisor.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  supervisor:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    env:
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - name: Run actual isolated child-process supervisor fault injection (Linux host only)
+        run: |
+          cat > supervisor.py <<'PY'
+          """R12.89 Linux host research prototype. Never launch actual vehicle programs."""
+          import fcntl, os, selectors, signal, subprocess, time
+          
+          def supervise(root, trial, stock, exclusive, startup=.35, silence=.22, grace=.12, limit=1.2, stop=lambda:False):
+              events=[]
+              with open(root+'/owner.lock','a') as lock:
+                  try: fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                  except BlockingIOError: return ['BUSY']
+                  if not exclusive(): return ['OWNER_UNVERIFIED']
+                  p=subprocess.Popen(trial,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
+                  events.append('TRIAL_STARTED')
+                  start=time.monotonic(); last=start; ready=False; pending=b''; seq=-1; reason=None
+                  with selectors.DefaultSelector() as sel:
+                      sel.register(p.stdout,selectors.EVENT_READ)
+                      while reason is None:
+                          now=time.monotonic()
+                          if stop(): reason='SHUTDOWN';break
+                          if p.poll() is not None: reason='TRIAL_EXIT';break
+                          if now-start>=limit: reason='TEST_END';break
+                          if not ready and now-start>=startup: reason='STARTUP_TIMEOUT';break
+                          if ready and now-last>=silence: reason='RENDER_TIMEOUT';break
+                          for key,_ in sel.select(.015):
+                              chunk=os.read(key.fd,4096)
+                              if not chunk: sel.unregister(key.fileobj);continue
+                              pending+=chunk
+                              if len(pending)>8192: reason='BAD_EVIDENCE';break
+                              while b'\n' in pending:
+                                  line,pending=pending.split(b'\n',1)
+                                  fields=line.split()
+                                  if len(fields)==2 and fields[0]==b'FRAME' and fields[1].isdigit() and len(fields[1])<=12:
+                                      s=int(fields[1])
+                                      if s>seq: seq=s;ready=True;last=time.monotonic()
+                                  elif line==b'FATAL': reason='FATAL';break
+                  events.append(reason)
+                  if p.poll() is None:
+                      p.terminate()
+                      try:p.wait(timeout=grace)
+                      except subprocess.TimeoutExpired:events.append('ESCALATE');p.kill();p.wait(timeout=grace)
+                  p.wait();p.stdout.close();events.append('TRIAL_REAPED')
+                  if reason in ('SHUTDOWN','TEST_END'):return events
+                  if not exclusive():return events+['OWNER_UNVERIFIED']
+                  # Host fixture only. No retry loop and no launch before successful reap.
+                  s=subprocess.Popen(stock,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                  events.append('STOCK_STARTED')
+                  try:rc=s.wait(timeout=2)
+                  except subprocess.TimeoutExpired:s.kill();s.wait();return events+['STOCK_TIMEOUT']
+                  return events+['STOCK_EXIT_'+str(rc)]
+          PY
+          cat > test.py <<'PY'
+          import fcntl, os, pathlib, sys, tempfile, time
+          from supervisor import supervise
+          n=int(sys.argv[1]); py=sys.executable
+          modes=['exit0','exit7','hang','framehang','duplicate','noise','fatal','ignore','partial','old','healthy','healthy','hang','exit0','exit0','exit0','hang','oversize','slow','frameexit']
+          child='''import sys,time,signal
+          m=sys.argv[1]
+          def send(x):print(x,flush=True)
+          if m=='exit0':sys.exit(0)
+          if m=='exit7':sys.exit(7)
+          if m=='ignore':signal.signal(signal.SIGTERM,signal.SIG_IGN)
+          if m=='framehang':send('FRAME 1')
+          if m=='duplicate':
+           for i in range(100):send('FRAME 1');time.sleep(.03)
+          if m=='noise':
+           for i in range(100):send('alive');time.sleep(.03)
+          if m=='fatal':send('FATAL')
+          if m=='partial':sys.stdout.write('FRAME 1');sys.stdout.flush()
+          if m=='old':
+           send('FRAME 2')
+           for i in range(100):send('FRAME 1');time.sleep(.03)
+          if m=='healthy':
+           for i in range(100):send('FRAME '+str(i));time.sleep(.04)
+          if m=='oversize':send('x'*12000)
+          if m=='slow':time.sleep(2.6);send('FRAME 1')
+          if m=='frameexit':send('FRAME 1');time.sleep(.05);sys.exit(4)
+          time.sleep(10)
+          '''
+          with tempfile.TemporaryDirectory() as d:
+           marker=pathlib.Path(d)/'stock'; c=[0]; started=time.monotonic()
+           def exclusive():
+            c[0]+=1;return n!=12 and not(n==13 and c[0]>1)
+           stock=[py,'-S','-c',"import pathlib,sys,time;p=pathlib.Path(sys.argv[1]);p.write_text('stock');time.sleep(3) if sys.argv[2]=='16' else None;sys.exit(9 if sys.argv[2]=='15' else 0)",str(marker),str(n)]
+           if n==14:
+            with open(d+'/owner.lock','a') as lock:
+             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB);out=supervise(d,[py,'-S','-c',child,modes[n]],stock,exclusive)
+           else:out=supervise(d,[py,'-S','-c',child,modes[n]],stock,exclusive,limit=3.5,startup=2.0,silence=.65,grace=.3,stop=lambda:n==11 and time.monotonic()-started>.5)
+           expected=['TRIAL_EXIT','TRIAL_EXIT','STARTUP_TIMEOUT','RENDER_TIMEOUT','RENDER_TIMEOUT','STARTUP_TIMEOUT','FATAL','STARTUP_TIMEOUT','STARTUP_TIMEOUT','RENDER_TIMEOUT','TEST_END','SHUTDOWN','OWNER_UNVERIFIED','OWNER_UNVERIFIED','BUSY','STOCK_EXIT_9','STOCK_TIMEOUT','BAD_EVIDENCE','STARTUP_TIMEOUT','TRIAL_EXIT'][n]
+           assert expected in out,(n,out)
+           if n==7:assert 'ESCALATE' in out,out
+           should_stock=n not in (10,11,12,13,14)
+           assert marker.exists()==should_stock,(n,out)
+           if should_stock:assert out.index('TRIAL_REAPED')<out.index('STOCK_STARTED'),out
+           print('PASS',n,' '.join(out))
+          PY
+          python3 -S test.py "$SHARD"
