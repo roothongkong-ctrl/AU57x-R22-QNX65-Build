@@ -1,0 +1,109 @@
+name: MU1005 independent program reuse stage (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/mu1005-independent-reuse-stage.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  reuse-validated-arm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Reuse previously validated ARM artifact, no recompilation or execution
+        run: |
+          set -euo pipefail
+          mkdir -p evidence inputs
+          gh run download 46033436233 --repo "$GITHUB_REPOSITORY" --name R105195-COMBINED-DONOR-ARM-NO-INSTALL --dir inputs
+          python3 - <<'PY'
+          import pathlib,hashlib,struct,json,subprocess
+          rows=[]
+          for p in sorted(pathlib.Path("inputs").rglob("*")):
+              if not p.is_file() or p.is_symlink():continue
+              b=p.read_bytes()
+              row={"path":str(p.relative_to("inputs")),"bytes":len(b),"sha256":hashlib.sha256(b).hexdigest()}
+              if b.startswith(b"\x7fELF") and len(b)>=20:
+                  row.update({"elf32":b[4]==1,"little_endian":b[5]==1,"machine":int.from_bytes(b[18:20],"little" if b[5]==1 else "big")})
+                  row["arm32"]=row["elf32"] and row["little_endian"] and row["machine"]==40
+              rows.append(row)
+          result={"source_run":46033436233,"source_artifact":15215267512,"files":rows,"arm32_files":sum(r.get("arm32",False) for r in rows),"scope":"previously built donor artifact staging manifest only; no new build, ABI or live session proof","installable":False}
+          assert result["arm32_files"]>0,"No actual ARM executable in archived artifact"
+          pathlib.Path("evidence/reuse-manifest.json").write_text(json.dumps(result,indent=2)+"\n");print(json.dumps(result,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MU1005-reuse-ARM-manifest-NO-INSTALL
+          path: evidence/
+  donor-launch-compatibility:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/cache/restore@v4
+        id: stock
+        with:
+          path: |
+            ${{ runner.temp }}/si-start/startup-tree/filesystems
+            ${{ runner.temp }}/si-start/startup-tree/metadata
+            ${{ runner.temp }}/si-start/app-tree/filesystems
+            ${{ runner.temp }}/si-start/app-tree/metadata
+          key: mu1005-native-startup-source-6946216d1f87f073-r582-v1
+      - name: Compare exact utility fingerprints for donor process supervisor reuse
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          test "${{ steps.stock.outputs.cache-hit }}" = true
+          python3 - <<'PY'
+          import pathlib,hashlib,json,os
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"si-start/startup-tree/filesystems"
+          expected={"pidin":"f01eca8910b939417575f64709d22e703d13d535f1b6504c45791344910ac14d","sleep":"1c8a3144b089b241355588a134051af14af7724716485166eca05d332b071394"}
+          rows=[]
+          for name,sha in expected.items():
+              matches=[]
+              for p in root.rglob(name):
+                  if p.is_file() and not p.is_symlink():
+                      b=p.read_bytes()
+                      matches.append({"path":str(p.relative_to(root)),"sha256":hashlib.sha256(b).hexdigest()})
+              rows.append({"utility":name,"donor_sha256":sha,"target_candidates":matches,"exact_donor_match":any(m["sha256"]==sha for m in matches)})
+          result={"scope":"only utility binary identity for donor lifecycle-tool compatibility; no execution or OEM changes","donor_commit":"fda1104067d1ed653a194c50c222ba3fecde375f","rows":rows,"installable":False}
+          pathlib.Path("evidence/utility-compatibility.json").write_text(json.dumps(result,indent=2)+"\n");print(json.dumps(result,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MU1005-reuse-utility-compatibility-NO-INSTALL
+          path: evidence/
+  diagnostics-source-integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply tested diagnostic diff to isolated source staging, not production
+        run: |
+          set -euo pipefail
+          mkdir -p evidence prior staging
+          gh run download 47238008741 --repo "$GITHUB_REPOSITORY" --name MU1005-C-diagnostic-candidate-NO-INSTALL --dir prior
+          cp project/source/src/cp_wcp_autoconnect.c staging/original
+          cp project/source/src/cp_wcp_autoconnect.h staging/cp_wcp_autoconnect.h
+          test "$(git hash-object staging/original)" = 355a763556a2d067480e2a36fea836d2a03f098b
+          patch --batch --fuzz=0 -o staging/candidate.c staging/original prior/diagnostic-only.diff
+          python3 - <<'PY'
+          import pathlib,hashlib,json
+          p=pathlib.Path("staging/candidate.c")
+          b=p.read_bytes()
+          assert all(x in b for x in (b"STOCK_OWNER_NOT_READY",b"WIRED_NOT_IDLE",b"PAIRED_ACL_NOT_READY"))
+          result={"scope":"reuse exact host-tested diagnostic candidate as separate source input, not activation or repeated host tests","prior_run":47238008741,"candidate_sha256":hashlib.sha256(b).hexdigest(),"production_changed":False,"installable":False}
+          pathlib.Path("evidence/diagnostic-source.json").write_text(json.dumps(result,indent=2)+"\n");print(json.dumps(result,indent=2))
+          PY
+          cp staging/candidate.c staging/cp_wcp_autoconnect.h evidence/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MU1005-independent-diagnostic-source-NO-INSTALL
+          path: evidence/
