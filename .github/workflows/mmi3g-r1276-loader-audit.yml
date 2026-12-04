@@ -1,0 +1,78 @@
+name: MMI3G R12.76 renderer and image loader audit
+on:
+  push:
+    branches: [mmi3g-qnx632-lab]
+    paths: ['.github/workflows/mmi3g-r1276-loader-audit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  loader-audit:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    env:
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - name: Validate extracted renderer and image-loader instruction spans
+        run: |
+          python3 - <<'PY'
+          import os,struct
+          rows="""AbstractWidget.setBitmaps 93aa4c 2a2bb5c500ac b5c500
+          AbstractWidget.getBitmap 93bbe4 b45800b6590015061c1d1504d7b46e00b69500b69600 b45800,b65900,b46e00,b69500,b69600
+          DecoratorWidget.getCurrentBitmap 949177 d7b4300004a013002a1cd7b43400100804b675004ca70d002a1cd7b43400b676004c2bad b43000,b43400,b67500,b43400,b67600
+          DecoratorWidget.render_path 948ea8 d7b42700b78e00b59100d7b42600c60c00d7b426003a05a72200b21d0012021204d7b42700e700b9af002ab65e003a05a709002ab65e00 b42700,b78e00,b59100,b42600,b42600,b21d00,b42700,b9af00,b65e00,b65e00
+          DecoratorWidget.render_scale 94900f b4300004a013001905d7b42b00d7b42c00b66a00a70f002cd7b42b00d7b42c00b66a00 b43000,b42b00,b42c00,b66a00,b42b00,b42c00,b66a00
+          DecoratorWidget.load_path 9491b0 d7b43d00b65300b65500d7b434002b03b67700 b43d00,b65300,b65500,b43400,b67700
+          DecoratorWidget.updateValue 949271 d7b44500c02400e700b9b500b59200 b44500,b9b500,b59200
+          DecoratorWidget.setScaleFactor 9492fc 2a23b597002a24b59800ac b59700,b59800
+          DecoratorWidget.setBitmapFormat 9493b8 2a1bb5a000ac b5a000
+          AbstractWidget.getBitmapTextDirection 93c490 2ab668009a15002a1b1c1d1504b6b400593a05c606001905ad2a1b1c1d1504b69400ad b66800,b6b400,b69400
+          HWGManager.getBitmap 924448 1504990d002a1b1c1d1505b78a01adb2b8001bd7b400011c1d1505e700b9d601c0b700ad b78a01,b2b800,b40001,b9d601
+          FwHMI.getImage 17d38d4 2a1b1c041d15041505b7a102ad b7a102
+          FwHMI.resolve_path 17d3999 b2b10199410019081b1ce700b95303593a09c61f001cb84c01e700b950031b19091d150515061ce700b95403 b2b101,b95303,b84c01,b95003,b95403
+          FwHMI.bundle_index 17cf880 1b1110276c3d -
+          AbstractHMIActivator.getImagePath 1856258 2ab620001b1cb62300ad b62000,b62300
+          AbstractScreenFactory.getImagePath 187cf58 bb420059b737002ab62c00b624001204b624001bb625001205b62400b62600ad b73700,b62c00,b62400,b62400,b62500,b62400,b62600
+          ImageLoader.loadHybridImageViaFileName 928048 2a1bbba90059b79400b25200b677002cb67700b678001d150415051506b68000ad b79400,b25200,b67700,b67700,b67800,b68000
+          ImageLoader.autoFormat 9286dc 1bb85500593d02a0160004 b85500
+          TargetImageInfo.getImageType 191270c b204001a1110276c321a1110277011401f642ead b20400
+          ImageLoader.imageRoot 928769 1234b86900594bc62000bba90059b794002ab677001235b67700b67800b39500 b86900,b79400,b67700,b67700,b67800,b39500""".splitlines()
+          assert len(rows)==20
+          name,addr,raw,refs=rows[int(os.environ["SHARD"])].split()
+          b=bytes.fromhex(raw)
+          p=0; actual=[]
+          while p<len(b):
+              op=b[p]
+              if 0xb2<=op<=0xb9:
+                  n=3
+                  actual.append(b[p:p+n].hex())
+                  assert struct.unpack_from("<H",b,p+1)[0]>0
+              elif op in (0xbb,0xbd,0xc0,0xc1,0x11,0xc6,0xc7) or 0x99<=op<=0xa8:
+                  n=3
+              elif op in (0x10,0x12,0xe7,0xbc) or 0x15<=op<=0x19 or 0x36<=op<=0x3a:
+                  n=2
+                  if op==0xe7: assert b[p+2]==0xb9
+              else:
+                  assert op<0xca or op==0xd7,hex(op)
+                  n=1
+              assert p+n<=len(b)
+              p+=n
+          assert actual==([] if refs=="-" else refs.split(","))
+          if name=="FwHMI.bundle_index":
+              assert b==bytes.fromhex("1b1110276c3d")
+              assert struct.unpack_from("<h",b,2)[0]==10000
+          if name=="TargetImageInfo.getImageType":
+              assert b[4:7]==bytes.fromhex("111027")
+              assert b[10:13]==bytes.fromhex("111027")
+              assert b[14:17]==bytes.fromhex("11401f")
+          if name=="DecoratorWidget.render_path":
+              # The fallback getCurrentBitmap call follows the custom-path call.
+              assert actual.index("b78e00")<actual.index("b65e00")
+          print(name,"ROM offset",addr,"verified instruction boundaries and CP operand sequence")
+          print("Local-source excerpts only; no full JXE or runtime proof.")
+          
+          PY
