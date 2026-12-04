@@ -1,4 +1,4 @@
-name: HN R9 legacy ELF compatibility
+name: HN R10 SH4 ISA and relocation audit
 on:
   push:
     branches: [vin-hn-sh4-r8-lab]
@@ -7,11 +7,19 @@ permissions:
 jobs:
   sh4:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        isa: [m4, m4-nofpu]
     steps:
       - name: Install cross tools
         run: sudo apt-get update && sudo apt-get install -y gcc-sh4-linux-gnu binutils-sh4-linux-gnu
-      - name: Relink against stock ELF layout (no QNX execution)
+      - name: Audit explicit SH4 ISA and dynamic relocations (no QNX execution)
         shell: bash
+        env:
+          ISA: ${{ matrix.isa }}
         run: |
           set -eux
           mkdir build
@@ -60,9 +68,9 @@ jobs:
           int write(int f,const void*p,unsigned n){return -1;}
           void _exit(int c){for(;;){}}
           EOF
-          sh4-linux-gnu-gcc -shared -nostdlib -fPIC -Wl,-soname,libc.so.2 stub.c -o libc.so.2
-          sh4-linux-gnu-gcc -c -Os -fno-stack-protector -ffreestanding -fno-builtin vinread.c -o vinread.o
-          sh4-linux-gnu-gcc -c crt.S -o crt.o
+          sh4-linux-gnu-gcc -"$ISA" -shared -nostdlib -fPIC -Wl,-soname,libc.so.2 stub.c -o libc.so.2
+          sh4-linux-gnu-gcc -"$ISA" -c -Os -fno-stack-protector -ffreestanding -fno-builtin vinread.c -o vinread.o
+          sh4-linux-gnu-gcc -"$ISA" -c crt.S -o crt.o
           sh4-linux-gnu-ld -o vinread-research -e _start --dynamic-linker=/usr/lib/ldqnx.so.2 --hash-style=sysv -z max-page-size=0x1000 -z common-page-size=0x1000 -z norelro -z noexecstack -z noseparate-code -Ttext-segment=0x08040000 crt.o vinread.o libc.so.2
           readelf -h -l -d --dyn-syms vinread-research | tee elf-report.txt
           grep -q 'Renesas / SuperH SH' elf-report.txt
@@ -83,6 +91,36 @@ jobs:
           assert 4 in tags and 0x6ffffef5 not in tags
           assert not any(s[0]==0x6474e552 for s in segments)
           print('R9_STOCK_LAYOUT_PASS: 4K loads, stock base, SysV hash, no GNU RELRO')
+          PY
+          readelf -rW vinread-research | tee reloc-report.txt
+          sh4-linux-gnu-objdump -d vinread-research > disassembly.txt
+          python3 - <<'PY'
+          import re,struct,os
+          b=open('vinread-research','rb').read()
+          flags=struct.unpack_from('<I',b,36)[0]
+          print('R10_ISA_FLAGS',os.environ['ISA'],hex(flags))
+          report=open('elf-report.txt').read()
+          assert re.search(r'Flags:.*sh4',report,re.I), 'ELF does not declare SH4 family'
+          needed=re.findall(r'Shared library: \[([^]]+)\]',report)
+          assert needed==['libc.so.2'],needed
+          imports=set(re.findall(r'\bUND\s+(\w+)\s*
+          echo 'Cross-link only. Not validated in QNX. NO INSTALL.'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vin-hn-r10-research-${{ matrix.isa }}
+          path: |
+            build/vinread-research
+            build/elf-report.txt
+            build/reloc-report.txt
+            build/disassembly.txt
+            build/SHA256SUMS
+,report,re.M))
+          expected={'open','read','close','write','_exit'}
+          assert imports==expected,imports
+          rel=open('reloc-report.txt').read()
+          slots=set(re.findall(r'R_SH_JMP_SLOT\s+[0-9a-fA-F]+\s+(\w+)',rel))
+          assert slots==expected,slots
+          print('R10_IMPORT_RELOCATION_PASS',sorted(slots))
           PY
           sha256sum vinread-research | tee SHA256SUMS
           echo 'Cross-link only. Not validated in QNX. NO INSTALL.'
