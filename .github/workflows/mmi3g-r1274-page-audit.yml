@@ -1,0 +1,75 @@
+name: MMI3G R12.74 exact method and opcode audit
+on:
+  push:
+    branches: [mmi3g-qnx632-lab]
+    paths: ['.github/workflows/mmi3g-r1274-page-audit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  method-evidence:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    env:
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - name: Decode source-pinned method snippets and reject stale operands
+        run: |
+          python3 - <<'PY'
+          import os, json, struct
+          # Source-pinned extracts, NOT a full OEM image or runtime emulator.
+          # SHA256 68073bf073205d858f0607088e8bb2e5a37cba7d765e9c057866f4a10f3c30e4.
+          rows = """8088 TunerScreenBag1 tunFuncFMText af3b39 04bc0a590311981f4fb64400
+          8088 TunerScreenBag1 tunSelectFM afa5f9 04bc0a590311981f4fb64400
+          8732 ToneScreenBag1 toneMainWizard b2aac5 07bc0a5903111c224f5904024f5905024f5906024fb6c000
+          8732 ToneScreenBag2 toneMainWizardRSE b3c4ef 07bc0a5903111c224f5904024f5905024f5906024fb68a00
+          8732 SystemScreenBag1 mainGroupsWizard b5e26f 07bc0a5903111c224f5904024f5905024f5906024fb64700
+          8732 SystemScreenBag2 mainGroupsWizardRSE b6e247 07bc0a5903111c224f5904024f5905024f5906024fb63900
+          8732 SystemScreenBag6 cnMainGroupsWizardRSE ba3ec0 07bc0a5903111c224f5904024f5905024f5906024fb63000
+          8732 PhoneScreenBag1 telMenuMain d313f7 07bc0a5903111c224f5904024f5905024f5906024fb6e500
+          8732 NavAsiaScreenBag3 cnNavDestForm e7a347 07bc0a5903111c224f5904024f5905024f5906024fb64a01
+          8732 NavAsiaScreenBag4 jpNavDestForm e88ec7 07bc0a5903111c224f5904024f5905024f5906024fb61501
+          8732 NavAsiaScreenBag11 krNavDestForm f015d5 07bc0a5903111c224f5904024f5905024f5906024fb61b01
+          8088 MediaScreenBag1 cdaMain fb09a0 04bc0a590311981f4fb65200
+          8088 MediaScreenBag2 mediaMvFileinfo1 fd50f5 04bc0a590311981f4fb64500
+          8088 MediaScreenBag2 mediaMvFileinfo2 fd5df1 04bc0a590311981f4fb64500
+          8088 MediaScreenBag4 cdaMainNoSubtitle ffe500 04bc0a590311981f4fb64c00
+          8088 MediaScreenBag5 mediaMvExtA2DP10 100282b 04bc0a590311981f4fb63d00
+          8088 MediaScreenBag5 mediaMvFileinfoA2DP13 100ef82 04bc0a590311981f4fb63d00
+          8732 CarScreenBag1 carMainWizard 1105abc 07bc0a5903111c224f5904024f5905024f5906024fb6fd01
+          8732 CarScreenBag2 charismaMain 1118c7a 07bc0a5903111c224f5904024f5905024f5906024fb62403
+          8732 CarScreenBag7 airsuspensionMain 1181c82 07bc0a5903111c224f5904024f5905024f5906024fb6e502""".splitlines()
+          assert len(rows) == 20
+          assert len({r.split()[3] for r in rows}) == 20
+          rid, cls, method, off, context = rows[int(os.environ["SHARD"])].split()
+          rid, off = int(rid), int(off,16)
+          b = bytes.fromhex(context)
+          # Independently parse array allocation, sipush immediate, iastore, optional
+          # three -1 entries, then invokevirtual and its little-endian CP index.
+          assert b[:5] == bytes.fromhex("07bc0a5903" if rid == 8732 else "04bc0a5903")
+          assert b[5] == 0x11 and struct.unpack_from("<H",b,6)[0] == rid
+          assert b[8] == 0x4f
+          p = 9
+          if rid == 8732:
+              assert b[p:p+12] == bytes.fromhex("5904024f5905024f5906024f")
+              p += 12
+          assert b[p] == 0xb6 and p+3 == len(b)
+          cp = struct.unpack_from("<H",b,p+1)[0]
+          assert cp > 0 and off+1 < 27618926
+          # Prior candidate had operand offsets 0x30 too early. Reject those.
+          old = {"mainGroupsWizard":0xb5e240,"tunSelectFM":0xafa5ca,"cdaMain":0xfb0971,"mediaMvFileinfo1":0xfd50c6,"mediaMvFileinfo2":0xfd5dc2,"cdaMainNoSubtitle":0xffe4d1,"mediaMvExtA2DP10":0x10027fc,"mediaMvFileinfoA2DP13":0x100ef53}
+          if method in old:
+              assert off+1-old[method] == 0x30
+              assert old[method] != off+1
+          # Only explicitly selected methods may be separation candidates.
+          allowed=set(old)
+          result={"method":method,"class":cls,"id":rid,"opcode_offset":hex(off),"operand_offset":hex(off+1),"invoke_cp":cp,"policy":"candidate only" if method in allowed else "preserve stock","evidence":"extracted bytes; method and resolved CP labels from local static parser; not independently checking OEM binary or runtime"}
+          print(json.dumps(result))
+          with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:
+              f.write("### "+method+"\n\n```json\n"+json.dumps(result,indent=2)+"\n```\n")
+          
+          PY
