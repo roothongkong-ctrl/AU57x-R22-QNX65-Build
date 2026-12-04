@@ -28,7 +28,7 @@ jobs:
             ${{ runner.temp }}/si-start/app-tree/filesystems
             ${{ runner.temp }}/si-start/app-tree/metadata
           key: mu1005-native-startup-source-6946216d1f87f073-r582-v1
-      - name: Inspect only new framework structure or unresolved system library aliases
+      - name: Parse bounded exact original service records
         run: |
           set -euo pipefail
           test "${{ steps.stock.outputs.cache-hit }}" = true
@@ -45,30 +45,38 @@ jobs:
           if task=="framework-compare":
               base=root/"startup-tree/filesystems/MMX2/efs-sys/70/default/efs-system.img/etc/eso/production"
               sources={"framework.json":"b4d2139f4f94ca33df19819c2b531dfd46904922657540f30dd7319dd27f973d","framework_tcpip.json":"a7dc80c03bca4afe7fc4b102fde92b6999e0d8910583cbb64a2746903aade86c"}
-              def walk(obj,path=()):
-                  if isinstance(obj,dict):
-                      if any(isinstance(v,str) and "persistenceTNG_mibhigh" in v for v in obj.values()):
-                          yield path,obj
-                      for k,v in obj.items():yield from walk(v,path+(k,))
-                  elif isinstance(obj,list):
-                      for i,v in enumerate(obj):yield from walk(v,path+(i,))
-              actual={}
-              public=[]
+              import json5
+              # Tokenize quoted strings and comments before brace matching.
+              # The original file is never rewritten; only a bounded object
+              # around the known exact executable reference is considered.
+              token=re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//[^\n]*|/\*[\s\S]*?\*/|[{}]')
+              def extract(raw):
+                  stack=[]; spans=[]
+                  for m in token.finditer(raw):
+                      t=m.group()
+                      if t=="{":stack.append(m.start())
+                      elif t=="}" and stack:
+                          start=stack.pop()
+                          if m.end()-start<=32768:spans.append((start,m.end()))
+                  hits=[m.start() for m in re.finditer("persistenceTNG_mibhigh",raw)]
+                  records={}
+                  for hit in hits:
+                      for start,end in sorted((x for x in spans if x[0]<=hit<x[1]),key=lambda x:x[1]-x[0]):
+                          try:obj=json5.loads(raw[start:end],allow_duplicate_keys=False)
+                          except ValueError:continue
+                          if isinstance(obj,dict) and any(isinstance(v,str) and "persistenceTNG_mibhigh" in v for v in obj.values()):
+                              records[(start,end)]=obj
+                              break
+                  return records
+              actual={}; public=[]
               for name,sha in sources.items():
                   p=base/name
                   assert digest(p)==sha,"configuration identity mismatch"
                   raw=p.read_text()
-                  try:
-                      doc=json.loads(raw)
-                      parser="strict-json"
-                  except json.JSONDecodeError:
-                      import json5
-                      doc=json5.loads(raw)
-                      parser="json5-read-only"
-
-                  found=list(walk(doc))
+                  records=extract(raw)
+                  found=list(records.items())
                   actual[name]=found
-                  public.append({"file":name,"parser":parser,"records":[{"object_path":list(k),"field_names":sorted(v),"executable_reference_fields":sorted(f for f,x in v.items() if isinstance(x,str) and "persistenceTNG_mibhigh" in x)} for k,v in found]})
+                  public.append({"file":name,"parser":"bounded-object-json5","reference_count":raw.count("persistenceTNG_mibhigh"),"records":[{"start_line":raw.count("\n",0,k[0])+1,"field_names":sorted(v),"executable_reference_fields":sorted(f for f,x in v.items() if isinstance(x,str) and "persistenceTNG_mibhigh" in x)} for k,v in found]})
               a,b=actual.values()
               comparison={"uniquely_matched":len(a)==len(b)==1}
               if comparison["uniquely_matched"]:
@@ -77,7 +85,7 @@ jobs:
                   comparison["different_fields"]=sorted(k for k in x.keys()&y.keys() if x[k]!=y[k])
                   comparison["only_first"]=sorted(x.keys()-y.keys())
                   comparison["only_second"]=sorted(y.keys()-x.keys())
-              report={"scope":"original framework record structure and field equality only; no raw parameters","sources":public,"comparison":comparison}
+              report={"scope":"original framework record structure and field equality only; no raw parameters","sources":public,"comparison":comparison,"status":"UNIQUE_RECORDS" if comparison["uniquely_matched"] else "UNRESOLVED_STOP"}
           else:
               # Prior run found no exact regular file with these four names.
               # Check only newly relevant aliases and extraction metadata.
