@@ -1,0 +1,103 @@
+name: MU1005 first connection preflight delta (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/mu1005-first-connection-preflight-delta.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  delta:
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        task: [framework-compare, libsocket.so.3, libm.so.2, libecpp-ne.so.4, libc.so.3]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      TASK: ${{ matrix.task }}
+    steps:
+      - uses: actions/cache/restore@v4
+        id: stock
+        with:
+          path: |
+            ${{ runner.temp }}/si-start/startup-tree/filesystems
+            ${{ runner.temp }}/si-start/startup-tree/metadata
+            ${{ runner.temp }}/si-start/app-tree/filesystems
+            ${{ runner.temp }}/si-start/app-tree/metadata
+          key: mu1005-native-startup-source-6946216d1f87f073-r582-v1
+      - name: Inspect only new framework structure or unresolved system library aliases
+        run: |
+          set -euo pipefail
+          test "${{ steps.stock.outputs.cache-hit }}" = true
+          mkdir -p evidence
+          python3 - <<'PY'
+          import hashlib,json,os,pathlib,re,subprocess
+          P=pathlib.Path
+          root=P(os.environ["RUNNER_TEMP"])/"si-start"
+          task=os.environ["TASK"]
+          def digest(p):return hashlib.sha256(p.read_bytes()).hexdigest()
+          def rel(p):return str(p.relative_to(root))
+          if task=="framework-compare":
+              base=root/"startup-tree/filesystems/MMX2/efs-sys/70/default/efs-system.img/etc/eso/production"
+              sources={"framework.json":"b4d2139f4f94ca33df19819c2b531dfd46904922657540f30dd7319dd27f973d","framework_tcpip.json":"a7dc80c03bca4afe7fc4b102fde92b6999e0d8910583cbb64a2746903aade86c"}
+              def walk(obj,path=()):
+                  if isinstance(obj,dict):
+                      if any(isinstance(v,str) and "persistenceTNG_mibhigh" in v for v in obj.values()):
+                          yield path,obj
+                      for k,v in obj.items():yield from walk(v,path+(k,))
+                  elif isinstance(obj,list):
+                      for i,v in enumerate(obj):yield from walk(v,path+(i,))
+              actual={}
+              public=[]
+              for name,sha in sources.items():
+                  p=base/name
+                  assert digest(p)==sha,"configuration identity mismatch"
+                  doc=json.loads(p.read_text())
+                  found=list(walk(doc))
+                  actual[name]=found
+                  public.append({"file":name,"records":[{"object_path":list(k),"field_names":sorted(v),"executable_reference_fields":sorted(f for f,x in v.items() if isinstance(x,str) and "persistenceTNG_mibhigh" in x)} for k,v in found]})
+              a,b=actual.values()
+              comparison={"uniquely_matched":len(a)==len(b)==1}
+              if comparison["uniquely_matched"]:
+                  x,y=a[0][1],b[0][1]
+                  comparison["equal_fields"]=sorted(k for k in x.keys()&y.keys() if x[k]==y[k])
+                  comparison["different_fields"]=sorted(k for k in x.keys()&y.keys() if x[k]!=y[k])
+                  comparison["only_first"]=sorted(x.keys()-y.keys())
+                  comparison["only_second"]=sorted(y.keys()-x.keys())
+              report={"scope":"original framework record structure and field equality only; no raw parameters","sources":public,"comparison":comparison}
+          else:
+              # Prior run found no exact regular file with these four names.
+              # Check only newly relevant aliases and extraction metadata.
+              base_name=re.sub(r"\.so\..*$",".so",task)
+              metadata=[]
+              for d in (root/"startup-tree/metadata",root/"app-tree/metadata"):
+                  for p in d.rglob("*.json"):
+                      obj=json.loads(p.read_text())
+                      if not isinstance(obj,dict):continue
+                      for e in obj.get("entries",[]):
+                          if not isinstance(e,dict):continue
+                          name=str(e.get("path",""))
+                          fields={k:v for k,v in e.items() if k in ("path","type","target","link_target","link","destination") and isinstance(v,str)}
+                          if P(name).name.startswith(base_name) or any(P(v).name==task for k,v in fields.items() if k!="path"):
+                              metadata.append({"metadata":rel(p),"entry":fields})
+              candidates=[]
+              for p in (root/"startup-tree/filesystems").rglob(base_name+"*"):
+                  if not p.is_file() or p.is_symlink() or p.name==task or p.name.startswith(task+"."):continue
+                  b=p.read_bytes()
+                  if not b.startswith(b"\x7fELF"):continue
+                  r=subprocess.run(["readelf","-dW",str(p)],capture_output=True,text=True,timeout=15)
+                  soname=re.findall(r"\(SONAME\).*?\[([^\]]+)\]",r.stdout)
+                  candidates.append({"path":rel(p),"soname":soname,"sha256":hashlib.sha256(b).hexdigest(),"exact_soname":soname==[task]})
+              report={"scope":"new aliases and metadata only; absence is not a runtime loader error","library":task,"metadata_matches":metadata,"alternate_file_candidates":candidates,"verified_exact_soname":sum(x["exact_soname"] for x in candidates)}
+          report.update({"prior_run":47232254970,"firmware_write":False,"runtime_proven":False,"installable":False})
+          P("evidence/delta.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MU1005-preflight-delta-${{ matrix.task }}-NO-INSTALL
+          path: evidence/
