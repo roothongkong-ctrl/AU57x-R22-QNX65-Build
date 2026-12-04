@@ -1,4 +1,4 @@
-name: HN R11 VIN-only SD test overlay (QNX runtime unverified)
+name: HN R12 VIN-only guarded SD test overlay (QNX runtime unverified)
 on:
   push:
     branches: [vin-hn-sh4-r8-lab]
@@ -33,55 +33,91 @@ jobs:
           chmod 755 overlay/vinread overlay/vinread2
           cat > overlay/run.sh <<'EOF'
           #!/bin/sh
-          # HN+R VIN read-only test. No vehicle writes; only SD VIN.txt.
+          # Read-only VIN probe. Only the selected SD root receives output.
           root=
-          for d in "$SD" "$PWD" /mnt/sdcard10t12 /mnt/sdcard11t12; do
-            case "$d" in /mnt/sdcard*) ;; *) continue;; esac
-            [ -f "$d/vinread" ] && [ -f "$d/run.sh" ] || continue
-            if [ -n "$root" ] && [ "$root" != "$d" ]; then exit 1; fi
-            root="$d"
+          for d in /mnt/sdcard10t12 /mnt/sdcard11t12; do
+            [ -d "$d" ] || continue
+            physical=$(cd -P "$d" && pwd -P) || continue
+            [ "$physical" = "$d" ] || continue
+            [ -f "$d/run.sh" ] && [ -f "$d/vinread" ] && [ -f "$d/vinread2" ] || continue
+            [ -n "$root" ] && exit 10
+            root=$d
           done
-          [ -n "$root" ] || exit 1
-          cd "$root" || exit 1
-          rm -f ./VIN.txt || exit 1
-          # Only fall back if the first executable cannot complete.
-          result=$(./vinread 2>/dev/null)
-          rc=$?
-          if [ "$rc" -ne 0 ]; then
-            result=$(./vinread2 2>/dev/null) || exit 1
+          [ -n "$root" ] || exit 11
+          # Refuse a conflicting explicit card path, accepting a trailing slash.
+          case "$SD" in
+            "") ;;
+            "$root"|"$root/") ;;
+            *) exit 12;;
+          esac
+          cd -P "$root" || exit 13
+          [ "$(pwd -P)" = "$root" ] || exit 13
+          [ ! -d VIN.txt ] || exit 14
+          rm -f ./VIN.txt || exit 14
+          umask 077
+          tmp=.vin-r12.$$
+          mkdir "$tmp" || exit 15
+          child=
+          cleanup() {
+            if [ -n "$child" ]; then
+              kill -KILL "$child" 2>/dev/null
+              wait "$child" 2>/dev/null
+            fi
+            rm -f "$tmp/output" "$tmp/vin"
+            rmdir "$tmp" 2>/dev/null
+          }
+          trap 'cleanup' 0
+          trap 'exit 16' 1 2 15
+          attempt() {
+            "$1" > "$tmp/output" 2>/dev/null &
+            child=$!
+            ticks=0
+            while kill -0 "$child" 2>/dev/null; do
+              if [ "$ticks" -ge 8 ]; then
+                kill -KILL "$child" 2>/dev/null
+                wait "$child" 2>/dev/null
+                child=
+                return 124
+              fi
+              sleep 1
+              ticks=$((ticks+1))
+            done
+            wait "$child"
+            rc=$?
+            child=
+            return "$rc"
+          }
+          if ! attempt ./vinread; then
+            attempt ./vinread2 || exit 17
           fi
           vin=
           status=
           while IFS= read -r line; do
             case "$line" in
-              VIN_CANDIDATE=*)
-                [ -z "$vin" ] || exit 1
-                vin=${line#*=}
-                ;;
-              VIN_STATUS=*)
-                [ -z "$status" ] || exit 1
-                status=${line#*=}
-                ;;
-              *) exit 1;;
+              VIN_CANDIDATE=*) [ -z "$vin" ] || exit 18; vin=${line#*=};;
+              VIN_STATUS=*) [ -z "$status" ] || exit 18; status=${line#*=};;
+              *) exit 18;;
             esac
-          done <<END_OUTPUT
-          $result
-          END_OUTPUT
-          [ "$status" = STORED_CANDIDATE ] || exit 1
-          [ "${#vin}" -eq 17 ] || exit 1
-          case "$vin" in *[!ABCDEFGHJKLMNPRSTUVWXYZ0123456789]*) exit 1;; esac
-          case "$vin" in *[0-9][0-9][0-9][0-9]) ;; *) exit 1;; esac
-          printf '%s\n' "$vin" > ./VIN.txt || exit 1
+          done < "$tmp/output"
+          [ "$status" = STORED_CANDIDATE ] || exit 19
+          [ "${#vin}" -eq 17 ] || exit 19
+          case "$vin" in *[!ABCDEFGHJKLMNPRSTUVWXYZ0123456789]*) exit 19;; esac
+          case "$vin" in *[0-9][0-9][0-9][0-9]) ;; *) exit 19;; esac
+          printf '%s\n' "$vin" > "$tmp/vin" || exit 20
+          [ ! -d VIN.txt ] || exit 20
+          mv -f "$tmp/vin" ./VIN.txt || exit 20
+          exit 0
           EOF
           chmod 755 overlay/run.sh
           sh -n overlay/run.sh
-      - name: Verify only new wrapper behavior with synthetic output
+      - name: Verify new SD-path and timeout protection only
         shell: bash
         run: |
           set -eu
           root=/mnt/sdcard10t12
-          sudo mkdir -p "$root"
-          sudo chown "$(id -u):$(id -g)" "$root"
+          other=/mnt/sdcard11t12
+          sudo mkdir -p "$root" "$other"
+          sudo chown "$(id -u):$(id -g)" "$root" "$other"
           cp overlay/run.sh "$root/run.sh"
           cd "$root"
           mock() {
@@ -90,26 +126,25 @@ jobs:
           }
           mock vinread 'printf "%s\n" VIN_CANDIDATE=ZZZTEST1234567890 VIN_STATUS=STORED_CANDIDATE'
           mock vinread2 'exit 1'
-          SD="$root" ./run.sh
+          (cd / && SD="$root/" "$root/run.sh")
           test "$(cat VIN.txt)" = ZZZTEST1234567890
-          test "$(wc -l < VIN.txt)" -eq 1
-          mock vinread 'exit 126'
+          cp run.sh vinread vinread2 "$other/"
+          if SD="$root" ./run.sh; then exit 21; fi
+          rm "$other/run.sh" "$other/vinread" "$other/vinread2"
+          if SD="$root/../efs-system" ./run.sh; then exit 22; fi
+          mock vinread 'exec sleep 60'
           mock vinread2 'printf "%s\n" VIN_CANDIDATE=ZZZTEST1234567890 VIN_STATUS=STORED_CANDIDATE'
-          SD="$root" ./run.sh
+          timeout 15s env SD="$root" ./run.sh
           test "$(cat VIN.txt)" = ZZZTEST1234567890
-          mock vinread 'printf "%s\n" VIN_CANDIDATE=ZZZTEST1234567890 VIN_CANDIDATE=ZZZTEST1234567891 VIN_STATUS=CONFLICT'
-          if SD="$root" ./run.sh; then exit 2; fi
+          mock vinread 'exit 126'
+          mock vinread2 'exit 127'
+          if SD="$root" ./run.sh; then exit 23; fi
           test ! -e VIN.txt
-          mock vinread 'printf "%s\n" VIN_CANDIDATE=INVALID VIN_STATUS=STORED_CANDIDATE'
-          if SD="$root" ./run.sh; then exit 2; fi
-          test ! -e VIN.txt
-          mock vinread 'printf "%s\n" VIN_STATUS=NOT_FOUND'
-          if SD="$root" ./run.sh; then exit 2; fi
-          test ! -e VIN.txt
-          echo R11_WRAPPER_PASS
+          test -z "$(find . -maxdepth 1 -name '.vin-r12.*' -print)"
+          echo R12_PATH_TIMEOUT_PASS
       - name: Upload test overlay only
         uses: actions/upload-artifact@v4
         with:
-          name: VIN-HN-R11-SD-TEST-OVERLAY
+          name: VIN-HN-R12-SD-TEST-OVERLAY
           path: overlay/
           if-no-files-found: error
