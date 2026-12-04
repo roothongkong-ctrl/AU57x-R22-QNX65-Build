@@ -1,0 +1,62 @@
+name: MU1005 original framework selection provenance (NO INSTALL)
+on:
+  push:
+    branches: [mu1005-si-cprx-real-review]
+    paths: ['.github/workflows/mu1005-framework-selection-provenance.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  selector:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/cache/restore@v4
+        id: stock
+        with:
+          path: |
+            ${{ runner.temp }}/si-start/startup-tree/filesystems
+            ${{ runner.temp }}/si-start/startup-tree/metadata
+            ${{ runner.temp }}/si-start/app-tree/filesystems
+            ${{ runner.temp }}/si-start/app-tree/metadata
+          key: mu1005-native-startup-source-6946216d1f87f073-r582-v1
+      - name: Find references selecting the alternate original framework without modifying it
+        run: |
+          set -euo pipefail
+          test "${{ steps.stock.outputs.cache-hit }}" = true
+          mkdir -p evidence
+          python3 - <<'PY'
+          import pathlib,os,json,hashlib,re
+          from concurrent.futures import ThreadPoolExecutor
+          P=pathlib.Path
+          root=P(os.environ["RUNNER_TEMP"])/"si-start"
+          bases=[root/"startup-tree/filesystems",root/"app-tree/filesystems/MMX2/app/70/default/app.img"]
+          # Previous jobs located/parsed both config records. Do not reopen
+          # those two files or repeat provider dependency/decompiler analysis.
+          # New question: which stock startup program/script references
+          # the alternate framework filename?
+          target=b"framework_tcpip.json"
+          names=re.compile(r"(servicemgr|framework|launcher|startup|start|boot|eso|rc\.local)",re.I)
+          items=[]
+          for base in bases:
+              for p in base.rglob("*"):
+                  if not p.is_file() or p.is_symlink() or p.name in ("framework.json","framework_tcpip.json"):continue
+                  if not names.search(p.name):continue
+                  if p.stat().st_size>16*1024*1024:continue
+                  items.append(p)
+          def inspect(p):
+              b=p.read_bytes()
+              count=b.count(target)
+              if not count:return None
+              return {"path":str(p.relative_to(root)),"sha256":hashlib.sha256(b).hexdigest(),"exact_filename_references":count,"elf":b.startswith(b"\x7fELF")}
+          with ThreadPoolExecutor(max_workers=20) as pool:
+              matches=[x for x in pool.map(inspect,items) if x]
+          report={"scope":"static alternate framework filename references in targeted stock startup components; no config values, no runtime loader inference","prior_run":47236214443,"checked":len(items),"matches":matches,"worker_ceiling":20,"status":"REFERENCES_FOUND" if matches else "NO_NEW_REFERENCE_STOP","installable":False}
+          P("evidence/framework-selection.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: MU1005-framework-selection-provenance-NO-INSTALL
+          path: evidence/
