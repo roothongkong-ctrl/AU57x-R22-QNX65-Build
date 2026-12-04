@@ -1,0 +1,181 @@
+name: NAS 3.723 R09 candidate reproducibility and bitmap reservation
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/nas723-resource-reservation-r09.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        image: [stage2, app70]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 86baa108ec490e0863f49bf15eb7a8b95cbb311d
+          sparse-checkout: tools
+          persist-credentials: false
+      - name: Reuse retained firmware artifact
+        run: |
+          mkdir -p firmware report
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          test -s firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          7z t firmware/*.7z > /dev/null
+      - name: Prepare previously used read-only extraction tools
+        run: |
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv /tmp/extract-venv
+          /tmp/extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+          git clone --depth 1 https://github.com/tfourj/MIB2-Patcher.git jxe-tools
+      - name: Extract the selected stock image in runner temporary storage
+        run: |
+          set -euo pipefail
+          src=firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          if [ "$IMAGE" = app70 ]; then
+            python3 tools/mu1005_extract_app70.py "$src" "$RUNNER_TEMP/app70/app.img"
+            /tmp/extract-venv/bin/python extractor/tools/extract_firmware.py --source "$RUNNER_TEMP/app70/app.img" --output "$RUNNER_TEMP/hmi-tree" --variant 70 --qnxmount-root "$PWD/qnxmount" >/dev/null
+          else
+            /tmp/extract-venv/bin/python tools/mu1005_extract_stage2.py "$src" "$RUNNER_TEMP/hmi-tree" --toolkit extractor --qnxmount qnxmount --report "$RUNNER_TEMP/stage2-summary.json"
+          fi
+      - name: Audit numeric image IDs across the original app70 filesystem
+        if: matrix.image == 'app70'
+        run: |
+          python3 - <<'PY'
+          import pathlib,os,json,re
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])/'hmi-tree'/'filesystems'
+          files=[p for p in root.rglob('*') if p.is_file() and not p.is_symlink()]
+          dirs={'02':'HMISystemMIBHigh3D','05':'HMITunerMIBHigh3D','08':'HMICarMIBHigh3D'}
+          rows=[]
+          for feature,n in [('02',29001),('05',29002),('08',29003)]:
+              found=[str(p.relative_to(root)) for p in files if re.fullmatch(str(n)+r'(?:\..*)?',p.name,re.I)]
+              paths=sorted({str(p.parent.relative_to(root)) for p in files if p.parent.name==dirs[feature] and p.suffix.lower()=='.png'})
+              rows.append({'feature':feature,'id':n,'stock_filename_collisions':found,'stock_image_dirs':paths,'filename_unused':not found,'loader_verified':False})
+          pathlib.Path('report/resource-reservation.json').write_text(json.dumps({'files_scanned':len(files),'rows':rows,'install_authorized':False},indent=2))
+          print('RESOURCE_RESERVATION',json.dumps(rows))
+          assert files and all(x['filename_unused'] and x['stock_image_dirs'] for x in rows)
+          PY
+      - name: Build three actual candidate modules using proven drawing sequence
+        if: matrix.image == 'stage2'
+        run: |
+          set -euo pipefail
+          gh run download 46286746589 --repo "$GITHUB_REPOSITORY" --name nas723-r05-background-target-evidence --dir previous
+          git init converter
+          git -C converter remote add origin https://github.com/luka-dev/jxe2jar.git
+          git -C converter fetch --depth 1 origin 9eeb45bbf14bf8afe3452c7be96a4d1f0206a286
+          git -C converter checkout --detach FETCH_HEAD
+          JXE=$(find "$RUNNER_TEMP/hmi-tree/filesystems" -type f -name lsd.jxe -print -quit)
+          test -n "$JXE"
+          test "$(sha256sum "$JXE" | cut -d' ' -f1)" = a5979e98eb765c942f8b2e2beca36c74ad4b4db31a08c1bf64e4b4f1da3d2787
+          python3 converter/src/jxe2jar.py "$JXE" "$RUNNER_TEMP/stock.jar" >/dev/null
+          cat > Candidate.java <<'JAVA'
+          import java.nio.file.*;
+          import java.util.*;
+          import jdk.internal.org.objectweb.asm.*;
+          public class Candidate implements Opcodes {
+            static final String S="de/audi/atip/hmi/view/Screen", W="de/audi/tghu/hmi/view/ScreenWidget", D="de/audi/tghu/hmi/view/DecoratorWidget", A="de/audi/tghu/hmi/view/AbstractWidget", H="de/audi/tghu/hmi/view/NasBackground723";
+            static final String HOOK="(L"+S+";II)V";
+            static void must(boolean b,String s){if(!b)throw new IllegalArgumentException(s);}
+            static void put(String dir,String name,byte[] b)throws Exception{Path p=Path.of(dir,name+".class");Files.createDirectories(p.getParent());Files.write(p,b);}
+            public static void main(String[] a)throws Exception{
+              String owner=a[2],sig="(L"+a[3]+";I)L"+S+";";
+              int bitmap=Integer.parseInt(a[4]);
+              Set<String> targets=new HashSet<>(Arrays.asList(a).subList(5,a.length));
+              Map<String,Integer> hits=new TreeMap<>();
+              ClassReader cr=new ClassReader(Files.readAllBytes(Path.of(a[0])));
+              must(cr.getClassName().equals(owner)&&cr.readUnsignedShort(6)==46,"stock class mismatch");
+              ClassWriter cw=new ClassWriter(cr,ClassWriter.COMPUTE_MAXS);
+              cr.accept(new ClassVisitor(ASM8,cw){
+                public MethodVisitor visitMethod(int acc,String n,String d,String s,String[] ex){
+                  MethodVisitor v=super.visitMethod(acc,n,d,s,ex);
+                  if(!targets.contains(n)||!sig.equals(d))return v;
+                  must((acc&(ACC_NATIVE|ACC_ABSTRACT))==0&&!hits.containsKey(n),"bad target");
+                  hits.put(n,0);
+                  return new MethodVisitor(ASM8,v){
+                    public void visitInsn(int op){
+                      if(op==ARETURN){super.visitInsn(DUP);super.visitIntInsn(SIPUSH,bitmap);super.visitIntInsn(SIPUSH,500);super.visitMethodInsn(INVOKESTATIC,H,"add",HOOK,false);hits.put(n,hits.get(n)+1);}
+                      super.visitInsn(op);
+                    }
+                  };
+                }
+              },0);
+              must(hits.keySet().equals(targets)&&hits.values().stream().allMatch(x->x>0),"missing target return");
+              put(a[1],owner,cw.toByteArray());
+              ClassWriter h=new ClassWriter(ClassWriter.COMPUTE_MAXS);
+              h.visit(V1_2,ACC_PUBLIC|ACC_FINAL|ACC_SUPER,H,null,"java/lang/Object",null);
+              MethodVisitor m=h.visitMethod(ACC_PUBLIC|ACC_STATIC,"add",HOOK,null,null);
+              m.visitCode();Label begin=new Label(),end=new Label(),handler=new Label(),done=new Label();
+              m.visitTryCatchBlock(begin,end,handler,"java/lang/RuntimeException");m.visitTryCatchBlock(begin,end,handler,"java/lang/LinkageError");
+              m.visitLabel(begin);m.visitVarInsn(ALOAD,0);m.visitJumpInsn(IFNULL,done);
+              m.visitVarInsn(ALOAD,0);m.visitTypeInsn(CHECKCAST,W);
+              m.visitTypeInsn(NEW,D);m.visitInsn(DUP);m.visitInsn(ICONST_0);m.visitInsn(ICONST_0);m.visitIntInsn(SIPUSH,800);m.visitIntInsn(SIPUSH,480);
+              m.visitMethodInsn(INVOKESPECIAL,D,"<init>","(IIII)V",false);
+              m.visitInsn(DUP);m.visitLdcInsn("NasBackground723");m.visitMethodInsn(INVOKEVIRTUAL,D,"setWidgetName","(Ljava/lang/String;)V",false);
+              m.visitInsn(DUP);m.visitInsn(FCONST_1);m.visitInsn(FCONST_1);m.visitMethodInsn(INVOKEVIRTUAL,D,"setScaleFactor","(FF)V",false);
+              m.visitInsn(DUP);m.visitInsn(ICONST_1);m.visitMethodInsn(INVOKEVIRTUAL,D,"setDecoratorType","(I)V",false);
+              m.visitInsn(DUP);m.visitInsn(ICONST_1);m.visitIntInsn(NEWARRAY,T_INT);m.visitInsn(DUP);m.visitInsn(ICONST_0);m.visitVarInsn(ILOAD,1);m.visitInsn(IASTORE);m.visitMethodInsn(INVOKEVIRTUAL,D,"setBitmaps","([I)V",false);
+              m.visitInsn(DUP);m.visitVarInsn(ILOAD,2);m.visitMethodInsn(INVOKEVIRTUAL,D,"setDepth","(I)V",false);
+              m.visitMethodInsn(INVOKEVIRTUAL,W,"add","(L"+A+";)V",false);
+              m.visitLabel(end);m.visitJumpInsn(GOTO,done);m.visitLabel(handler);m.visitInsn(POP);m.visitLabel(done);m.visitInsn(RETURN);m.visitMaxs(0,0);m.visitEnd();h.visitEnd();
+              put(a[1],H,h.toByteArray());System.out.println("HOOK_COUNTS "+owner+" "+hits);
+            }
+          }
+          JAVA
+          javac --add-exports java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED Candidate.java
+          export JXE
+          python3 - <<'PY'
+          import pathlib,os,hashlib,json,subprocess,zipfile,sys
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])
+          previous={x['class']:x['sha256'] for x in json.load(open('previous/converted-targets.json'))}
+          plan=[('02','system','SystemScreenBag1',29001,['mainGroupsWizard']),('05','tuner','TunerScreenBag1',29002,['tunWizardFM','tunWizardAM']),('05','tuner','TunerScreenBag3',29002,['tunListFavoriteMain']),('08','car','CarScreenBag1',29003,['carMainWizard']),('08','car','CarScreenBag6',29003,['carMainWizard3D'])]
+          rows=[]
+          with zipfile.ZipFile(root/'stock.jar') as z:
+            for f,domain,bag,bitmap,methods in plan:
+              prefix='de/audi/tghu/'+domain+'/hmi/mibhigh3d/'
+              name=prefix+bag;b=z.read(name+'.class')
+              assert hashlib.sha256(b).hexdigest()==previous[name], 'stock class fingerprint mismatch'
+              src=root/'input.class';src.write_bytes(b)
+              out=root/('candidate-'+f)
+              p=subprocess.run(['java','--add-exports','java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED','Candidate',str(src),str(out),name,prefix+bag.split('ScreenBag')[0]+'ScreenFactory',str(bitmap)]+methods,check=True,capture_output=True,text=True)
+              print(p.stdout.strip())
+              result=out/(name+'.class')
+              rows.append({'feature':f,'class':name,'methods':methods,'bytes':result.stat().st_size,'sha256':hashlib.sha256(result.read_bytes()).hexdigest(),'trial_bitmap':bitmap})
+          helpers=[]
+          checks=[]
+          for f in ['02','05','08']:
+            out=root/('candidate-'+f);jar=root/('review-'+f+'.jar')
+            with zipfile.ZipFile(jar,'w',zipfile.ZIP_DEFLATED) as z:
+              for c in sorted(out.rglob('*.class')):z.write(c,c.relative_to(out).as_posix())
+            p=subprocess.run([sys.executable,'jxe-tools/tools/jxe/checkrefs.py',os.environ['JXE'],str(jar)],capture_output=True,text=True)
+            pathlib.Path('report',f+'-abi.txt').write_text(p.stdout+'\n'+p.stderr)
+            helper=out/'de/audi/tghu/hmi/view/NasBackground723.class'
+            helpers.append(hashlib.sha256(helper.read_bytes()).hexdigest())
+            checks.append({'feature':f,'abi_exit':p.returncode,'jar_bytes':jar.stat().st_size,'jar_sha256':hashlib.sha256(jar.read_bytes()).hexdigest(),'helper_sha256':helpers[-1]})
+            print('ABI_RESULT',f,p.returncode)
+          assert len(set(helpers))==1
+          pathlib.Path('report/build.json').write_text(json.dumps({'candidates':rows,'checks':checks,'production_ids_verified':False,'install_authorized':False},indent=2))
+          if any(x['abi_exit'] for x in checks):raise SystemExit('ABI discrepancies require review')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nas723-r09-${{ matrix.image }}-evidence
+          path: report/
+          if-no-files-found: warn
+          retention-days: 14

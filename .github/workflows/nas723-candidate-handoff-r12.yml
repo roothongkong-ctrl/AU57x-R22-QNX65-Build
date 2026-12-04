@@ -1,0 +1,205 @@
+name: NAS 3.723 R12 encrypted candidate handoff
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/nas723-candidate-handoff-r12.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        image: [stage2]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 86baa108ec490e0863f49bf15eb7a8b95cbb311d
+          sparse-checkout: tools
+          persist-credentials: false
+      - name: Reuse retained firmware artifact
+        run: |
+          mkdir -p firmware report
+          gh run download 45923122041 --repo "$GITHUB_REPOSITORY" --name mu1005-nas-firmware-archive --dir firmware
+          test -s firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          7z t firmware/*.7z > /dev/null
+      - name: Prepare previously used read-only extraction tools
+        run: |
+          git init extractor
+          git -C extractor remote add origin https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git
+          git -C extractor fetch --depth 1 origin 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C extractor checkout --detach FETCH_HEAD
+          git init qnxmount
+          git -C qnxmount remote add origin https://github.com/NetherlandsForensicInstitute/qnxmount.git
+          git -C qnxmount fetch --depth 1 origin 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C qnxmount checkout --detach FETCH_HEAD
+          python3 -m venv /tmp/extract-venv
+          /tmp/extract-venv/bin/pip install kaitaistruct==0.11 crcmod==1.7
+          git clone --depth 1 https://github.com/tfourj/MIB2-Patcher.git jxe-tools
+      - name: Extract the selected stock image in runner temporary storage
+        run: |
+          set -euo pipefail
+          src=firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z
+          if [ "$IMAGE" = app70 ]; then
+            python3 tools/mu1005_extract_app70.py "$src" "$RUNNER_TEMP/app70/app.img"
+            /tmp/extract-venv/bin/python extractor/tools/extract_firmware.py --source "$RUNNER_TEMP/app70/app.img" --output "$RUNNER_TEMP/hmi-tree" --variant 70 --qnxmount-root "$PWD/qnxmount" >/dev/null
+          else
+            /tmp/extract-venv/bin/python tools/mu1005_extract_stage2.py "$src" "$RUNNER_TEMP/hmi-tree" --toolkit extractor --qnxmount qnxmount --report "$RUNNER_TEMP/stage2-summary.json"
+          fi
+      - name: Build three actual candidate modules using proven drawing sequence
+        run: |
+          set -euo pipefail
+          gh run download 46286746589 --repo "$GITHUB_REPOSITORY" --name nas723-r05-background-target-evidence --dir previous
+          git init converter
+          git -C converter remote add origin https://github.com/luka-dev/jxe2jar.git
+          git -C converter fetch --depth 1 origin 9eeb45bbf14bf8afe3452c7be96a4d1f0206a286
+          git -C converter checkout --detach FETCH_HEAD
+          JXE=$(find "$RUNNER_TEMP/hmi-tree/filesystems" -type f -name lsd.jxe -print -quit)
+          test -n "$JXE"
+          test "$(sha256sum "$JXE" | cut -d' ' -f1)" = a5979e98eb765c942f8b2e2beca36c74ad4b4db31a08c1bf64e4b4f1da3d2787
+          python3 converter/src/jxe2jar.py "$JXE" "$RUNNER_TEMP/stock.jar" >/dev/null
+          cat > Candidate.java <<'JAVA'
+          import java.nio.file.*;
+          import java.util.*;
+          import jdk.internal.org.objectweb.asm.*;
+          public class Candidate implements Opcodes {
+            static final String S="de/audi/atip/hmi/view/Screen", W="de/audi/tghu/hmi/view/ScreenWidget", D="de/audi/tghu/hmi/view/DecoratorWidget", A="de/audi/tghu/hmi/view/AbstractWidget", H="de/audi/tghu/hmi/view/NasBackground723";
+            static final String HOOK="(L"+S+";II)V";
+            static void must(boolean b,String s){if(!b)throw new IllegalArgumentException(s);}
+            static void put(String dir,String name,byte[] b)throws Exception{Path p=Path.of(dir,name+".class");Files.createDirectories(p.getParent());Files.write(p,b);}
+            public static void main(String[] a)throws Exception{
+              String owner=a[2],sig="(L"+a[3]+";I)L"+S+";";
+              int bitmap=Integer.parseInt(a[4]);
+              Set<String> targets=new HashSet<>(Arrays.asList(a).subList(5,a.length));
+              Map<String,Integer> hits=new TreeMap<>();
+              ClassReader cr=new ClassReader(Files.readAllBytes(Path.of(a[0])));
+              must(cr.getClassName().equals(owner)&&cr.readUnsignedShort(6)==46,"stock class mismatch");
+              ClassWriter cw=new ClassWriter(cr,ClassWriter.COMPUTE_MAXS);
+              cr.accept(new ClassVisitor(ASM8,cw){
+                public MethodVisitor visitMethod(int acc,String n,String d,String s,String[] ex){
+                  MethodVisitor v=super.visitMethod(acc,n,d,s,ex);
+                  if(!targets.contains(n)||!sig.equals(d))return v;
+                  must((acc&(ACC_NATIVE|ACC_ABSTRACT))==0&&!hits.containsKey(n),"bad target");
+                  hits.put(n,0);
+                  return new MethodVisitor(ASM8,v){
+                    public void visitInsn(int op){
+                      if(op==ARETURN){super.visitInsn(DUP);super.visitIntInsn(SIPUSH,bitmap);super.visitIntInsn(SIPUSH,500);super.visitMethodInsn(INVOKESTATIC,H,"add",HOOK,false);hits.put(n,hits.get(n)+1);}
+                      super.visitInsn(op);
+                    }
+                  };
+                }
+              },0);
+              must(hits.keySet().equals(targets)&&hits.values().stream().allMatch(x->x>0),"missing target return");
+              put(a[1],owner,cw.toByteArray());
+              ClassWriter h=new ClassWriter(ClassWriter.COMPUTE_MAXS);
+              h.visit(V1_2,ACC_PUBLIC|ACC_FINAL|ACC_SUPER,H,null,"java/lang/Object",null);
+              MethodVisitor m=h.visitMethod(ACC_PUBLIC|ACC_STATIC,"add",HOOK,null,null);
+              m.visitCode();Label begin=new Label(),end=new Label(),handler=new Label(),done=new Label();
+              m.visitTryCatchBlock(begin,end,handler,"java/lang/RuntimeException");m.visitTryCatchBlock(begin,end,handler,"java/lang/LinkageError");
+              m.visitLabel(begin);m.visitVarInsn(ALOAD,0);m.visitJumpInsn(IFNULL,done);
+              m.visitVarInsn(ALOAD,0);m.visitTypeInsn(CHECKCAST,W);
+              m.visitTypeInsn(NEW,D);m.visitInsn(DUP);m.visitInsn(ICONST_0);m.visitInsn(ICONST_0);m.visitIntInsn(SIPUSH,800);m.visitIntInsn(SIPUSH,480);
+              m.visitMethodInsn(INVOKESPECIAL,D,"<init>","(IIII)V",false);
+              m.visitInsn(DUP);m.visitLdcInsn("NasBackground723");m.visitMethodInsn(INVOKEVIRTUAL,D,"setWidgetName","(Ljava/lang/String;)V",false);
+              m.visitInsn(DUP);m.visitInsn(FCONST_1);m.visitInsn(FCONST_1);m.visitMethodInsn(INVOKEVIRTUAL,D,"setScaleFactor","(FF)V",false);
+              m.visitInsn(DUP);m.visitInsn(ICONST_1);m.visitMethodInsn(INVOKEVIRTUAL,D,"setDecoratorType","(I)V",false);
+              m.visitInsn(DUP);m.visitInsn(ICONST_1);m.visitIntInsn(NEWARRAY,T_INT);m.visitInsn(DUP);m.visitInsn(ICONST_0);m.visitVarInsn(ILOAD,1);m.visitInsn(IASTORE);m.visitMethodInsn(INVOKEVIRTUAL,D,"setBitmaps","([I)V",false);
+              m.visitInsn(DUP);m.visitVarInsn(ILOAD,2);m.visitMethodInsn(INVOKEVIRTUAL,D,"setDepth","(I)V",false);
+              m.visitMethodInsn(INVOKEVIRTUAL,W,"add","(L"+A+";)V",false);
+              m.visitLabel(end);m.visitJumpInsn(GOTO,done);m.visitLabel(handler);m.visitInsn(POP);m.visitLabel(done);m.visitInsn(RETURN);m.visitMaxs(0,0);m.visitEnd();h.visitEnd();
+              put(a[1],H,h.toByteArray());System.out.println("HOOK_COUNTS "+owner+" "+hits);
+            }
+          }
+          JAVA
+          javac --add-exports java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED Candidate.java
+          export JXE
+          python3 - <<'PY'
+          import pathlib,os,hashlib,json,subprocess,zipfile,sys
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])
+          previous={x['class']:x['sha256'] for x in json.load(open('previous/converted-targets.json'))}
+          plan=[('02','system','SystemScreenBag1',29001,['mainGroupsWizard']),('05','tuner','TunerScreenBag1',29002,['tunWizardFM','tunWizardAM']),('05','tuner','TunerScreenBag3',29002,['tunListFavoriteMain']),('08','car','CarScreenBag1',29003,['carMainWizard']),('08','car','CarScreenBag6',29003,['carMainWizard3D'])]
+          rows=[]
+          with zipfile.ZipFile(root/'stock.jar') as z:
+            for f,domain,bag,bitmap,methods in plan:
+              prefix='de/audi/tghu/'+domain+'/hmi/mibhigh3d/'
+              name=prefix+bag;b=z.read(name+'.class')
+              assert hashlib.sha256(b).hexdigest()==previous[name], 'stock class fingerprint mismatch'
+              src=root/'input.class';src.write_bytes(b)
+              out=root/('candidate-'+f)
+              p=subprocess.run(['java','--add-exports','java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED','Candidate',str(src),str(out),name,prefix+bag.split('ScreenBag')[0]+'ScreenFactory',str(bitmap)]+methods,check=True,capture_output=True,text=True)
+              print(p.stdout.strip())
+              result=out/(name+'.class')
+              rows.append({'feature':f,'class':name,'methods':methods,'bytes':result.stat().st_size,'sha256':hashlib.sha256(result.read_bytes()).hexdigest(),'trial_bitmap':bitmap})
+          checks=[]
+          for f in ['02','05','08']:
+            out=root/('candidate-'+f);jar=root/('review-'+f+'.jar')
+            with zipfile.ZipFile(jar,'w',zipfile.ZIP_DEFLATED) as z:
+              for c in sorted(out.rglob('*.class')):z.write(c,c.relative_to(out).as_posix())
+            p=subprocess.run([sys.executable,'jxe-tools/tools/jxe/checkrefs.py',os.environ['JXE'],str(jar)],capture_output=True,text=True)
+            pathlib.Path('report',f+'-abi.txt').write_text(p.stdout+'\n'+p.stderr)
+            checks.append({'feature':f,'abi_exit':p.returncode})
+            print('ABI_RESULT',f,p.returncode)
+          pathlib.Path('report/build.json').write_text(json.dumps({'candidates':rows,'checks':checks,'production_ids_verified':False,'install_authorized':False},indent=2))
+          if any(x['abi_exit'] for x in checks):raise SystemExit('ABI discrepancies require review')
+          PY
+      - name: Validate repeat build and seal candidate handoff
+        run: |
+          set -euo pipefail
+          gh run download 46290942911 --repo "$GITHUB_REPOSITORY" --name nas723-r09-stage2-evidence --dir r09
+          python3 - <<'PY'
+          import pathlib,os,json,zipfile,hashlib
+          a=json.load(open('r09/build.json')); b=json.load(open('report/build.json'))
+          assert a['candidates']==b['candidates']
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])
+          with zipfile.ZipFile(root/'candidate-review.zip','w',zipfile.ZIP_DEFLATED) as z:
+              for x in a['checks']:
+                  f=x['feature']; p=root/('review-'+f+'.jar')
+                  with zipfile.ZipFile(p) as j:
+                      assert hashlib.sha256(j.read('de/audi/tghu/hmi/view/NasBackground723.class')).hexdigest()==x['helper_sha256']
+                  z.write(p,p.name)
+              z.write('report/build.json','build.json')
+          PY
+          cat > "$RUNNER_TEMP/review-recipient.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIENzCCAp+gAwIBAgIUOXQoNoc1YEymXqRUVcWpjbyDfOswDQYJKoZIhvcNAQEL
+          BQAwKzEpMCcGA1UEAwwgTkFTNzIzIGNhbmRpZGF0ZSByZXZpZXcgZGVsaXZlcnkw
+          HhcNMjYxMTI5MTgwMDEzWhcNMjYxMjI5MTgwMDEzWjArMSkwJwYDVQQDDCBOQVM3
+          MjMgY2FuZGlkYXRlIHJldmlldyBkZWxpdmVyeTCCAaIwDQYJKoZIhvcNAQEBBQAD
+          ggGPADCCAYoCggGBAIv9x+8kZIMzVEo7rYfxOYWDNfmgmhI2ooM34yrL8ZfORIHO
+          +5IZxb69ru2HrGKyuvWfdQPLzzvQ0IcasIWEm+IhAEOAPKKTlMEa9VHzoPuw1yRG
+          6gTFBMrXwpS2T4+yubBAOab3m3Zl4Y/j83XpVZfgKl8e+9ADCx9TjEwJ7BZEJImA
+          MtQ1OwVfDIIcrpEF9JSG5fE0vmuJ9owmPjybA93fqvCaRqzfR5PDLi59Z3kbumOi
+          Z6rkUYPGB+JhdZeYjVLCv3URxnx9fq1t2lYMTRHAkElYjD+Qg5l3UNHKsLeR74cH
+          XuxeYku1GO2zRt2RV35ErXJCU56dYd6Gn8BqQ6q4PhRcQBb4tv/NUpFsjYTSYUCY
+          AFm07MI2Irk3fOmH8K46H0C02OyzH7a4ocm3fQ5lctfsECXhC8+dYZb8VTOL0CVe
+          /H5QV5G+Ob/Wf/l3XEuOWIjNNF1bStflvlQfybFHT2Zwx0xFO/wHVigY6HPk7AS4
+          dnQkOTxDDA6rSbZNhwIDAQABo1MwUTAdBgNVHQ4EFgQUWODqk/vW+EJGbZqcUJeu
+          atkKH7kwHwYDVR0jBBgwFoAUWODqk/vW+EJGbZqcUJeuatkKH7kwDwYDVR0TAQH/
+          BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAYEAXD+FWtsVIPjEp3EQ1/jt/yPIuo4v
+          56xx0q6Xe4bZVY+WaLKbT8xGrvDDc5l62nrvq4JdCXIy/H+wR6IhMYWQMr3K4YTD
+          bxvvQLGpJxzoLLND/bWPWKEgnBsMOUJbZf+tBYOOsVlb+xWTxBQGAbT1wqxGPKn/
+          2nQEuVzCXHLzPJNjZPNJyHwkpeiEDldmnDECthfDfbZ61buKtx62j1nDwopfL0xt
+          H3R4MOIdmQ3i5zbZAqdxqPw6hpKooJXW2Y2yvsq236bAdAoA90MIHLaKskPUEuP3
+          Zw15rVwqIybIxEpKcQ3WtrcSOwW5en7LOgIoq0Jpcsxkbq83bebdpCAOxLRkMGMP
+          tGr3B7Jswovh8a2kZcyTXED6OcgxRC8Ofs6SQCnmKjqT0Rq/Fs6wAiuaMQZYTlOn
+          uDkRGPsnyt19aFgBqZZXI40DHTpNgh32SG1DWYPBzv/rk0rutjKQDPQF4a3BR1ZM
+          kvUMrurEQleTBn3QwgcCyCSOcd5xrowzeYs3
+          -----END CERTIFICATE-----
+          CERT
+          openssl cms -encrypt -binary -aes256 -in "$RUNNER_TEMP/candidate-review.zip" -outform DER -out report/candidate-review.cms "$RUNNER_TEMP/review-recipient.pem"
+          sha256sum report/candidate-review.cms
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nas723-r12-encrypted-review
+          path: report/
+          if-no-files-found: warn
+          retention-days: 14
