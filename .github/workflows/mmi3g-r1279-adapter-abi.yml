@@ -1,0 +1,72 @@
+name: MMI3G R12.79 adapter ABI witness audit
+on:
+  push:
+    branches: [mmi3g-qnx632-lab]
+    paths: ['.github/workflows/mmi3g-r1279-adapter-abi.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  abi:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    env:
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - name: Check ROM-relative name and descriptor witnesses against adapter references
+        run: |
+          python3 - <<'PY'
+          import os,struct
+          # Original ROM SHA256 parent JXE 68073bf073205d858f0607088e8bb2e5a37cba7d765e9c057866f4a10f3c30e4.
+          # Extracted headers and strings plus compiled adapter reference names; not the whole ROM, not a native link.
+          rows="""Methodref DecoratorWidget <init> (IIII)V 948ac4 881171ff3ae971ff01000000 59c4c 67402 06003c696e69743e 070028494949492956
+          Methodref AbstractWidget getBitmapIndices ()[I 93c278 dca474ff300c73ff01000100 86754 6ceac 10006765744269746d6170496e6469636573 040028295b49
+          Methodref AbstractWidget getWidth ()I 93b264 3cb574ff06ba72ff01020100 867a0 66c6e 08006765745769647468 0300282949
+          Methodref AbstractWidget getHeight ()I 93ae84 10b974ffe6bd72ff01020100 86794 66c6e 0900676574486569676874 0300282949
+          Methodref AbstractWidget getDepth ()I 93c100 8aa674ff6aab72ff01020100 8678a 66c6e 08006765744465707468 0300282949
+          Methodref AbstractWidget getModelID ()I 93b064 96b674ff06bc72ff01020100 866fa 66c6e 0a006765744d6f64656c4944 0300282949
+          Fieldref AbstractWidget model Lde/audi/atip/hmi/modelaccess/HMIModelGUI; 939c70 d6dc72ff624877ff04000200 67946 ae4d6 05006d6f64656c 2a004c64652f617564692f617469702f686d692f6d6f64656c6163636573732f484d494d6f64656c4755493b
+          Methodref InitializationContext getTerminalID ()I 92b664 2c9975ff06b673ff01000100 84f90 66c6e 0d006765745465726d696e616c4944 0300282949
+          Methodref InitializationContext getScreenID ()I 92b5f4 f0c875ff76b673ff01020100 87ee4 66c6e 0b0067657453637265656e4944 0300282949
+          Methodref InitializationContext getHWGManager ()Lde/audi/tghu/hmi/view/HWGManager; 92b680 c0b180ff96b180ff01000100 136840 13681a 0d006765744857474d616e61676572 240028294c64652f617564692f746768752f686d692f766965772f4857474d616e616765723b
+          Methodref HWGManager getGraphicsHWG ()Lfi/hybrid/hwg/Graphics; 92451c 1e6281ff0a2281ff01000100 13a73a 13672a 0e006765744772617068696373485747 1a0028294c66692f6879627269642f6877672f47726170686963733b
+          Methodref DecoratorWidget connected (Lde/audi/tghu/hmi/view/InitializationContext;)V 948b54 824774ff88007fff01000100 8d2d6 138be0 0900636f6e6e6563746564 3000284c64652f617564692f746768752f686d692f766965772f496e697469616c697a6174696f6e436f6e746578743b2956
+          Methodref Graphics createBitmap (ILjava/lang/String;Z)Lfi/hybrid/hwg/Bitmap; 73f82c 98a59fff66a59fff01000300 139dc4 139d96 0c006372656174654269746d6170 2c0028494c6a6176612f6c616e672f537472696e673b5a294c66692f6879627269642f6877672f4269746d61703b
+          Methodref Bitmap getWidth ()I 739ce4 bcca94ff86cf92ff01000300 867a0 66c6e 08006765745769647468 0300282949
+          Methodref Bitmap getHeight ()I 739d5c 38ca94ff0ecf92ff01000300 86794 66c6e 0900676574486569676874 0300282949
+          Methodref Graphics destroyDrawable (Lfi/hybrid/hwg/Drawable;)V 73ffd4 44679fff22679fff01000300 136718 1366fa 0f0064657374726f794472617761626c65 1b00284c66692f6879627269642f6877672f4472617761626c653b2956
+          Methodref DecoratorWidget setScaleFactor (FF)V 9492e8 605af4fffe198fff01000100 88ed48 23acea 0e007365745363616c65466163746f72 05002846462956
+          Methodref DecoratorWidget getCurrentBitmap ()Lfi/hybrid/hwg/Bitmap; 949130 5e34feff3c9eecff04000100 92c58e 812f70 100067657443757272656e744269746d6170 180028294c66692f6879627269642f6877672f4269746d61703b
+          Methodref DecoratorWidget disconnecting ()V 948c58 8a4674ffea0f71ff01000100 8d2e2 59c46 0d00646973636f6e6e656374696e67 0300282956
+          Superclass AbstractWidget DecoratorWidget de/audi/tghu/hmi/view/AbstractWidget 947a88 a01c00000700000062ef6dff3af36dff21000000 269f2 26dce 250064652f617564692f746768752f686d692f766965772f4465636f7261746f72576964676574 240064652f617564692f746768752f686d692f766965772f4162737472616374576964676574
+          Superclass Drawable Bitmap fi/hybrid/hwg/Drawable 739870 5809000008000000e26b8ffff46b8fff21000000 3045a 30470 140066692f6879627269642f6877672f4269746d6170 160066692f6879627269642f6877672f4472617761626c65
+          Override DecoratorWidget connected (Lde/audi/tghu/hmi/view/InitializationContext;)V 948b54 824774ff88007fff01000100 8d2d6 138be0 0900636f6e6e6563746564 3000284c64652f617564692f746768752f686d692f766965772f496e697469616c697a6174696f6e436f6e746578743b2956
+          Override DecoratorWidget getCurrentBitmap ()Lfi/hybrid/hwg/Bitmap; 949130 5e34feff3c9eecff04000100 92c58e 812f70 100067657443757272656e744269746d6170 180028294c66692f6879627269642f6877672f4269746d61703b
+          Override DecoratorWidget disconnecting ()V 948c58 8a4674ffea0f71ff01000100 8d2e2 59c46 0d00646973636f6e6e656374696e67 0300282956""".splitlines()
+          assert len(rows)==24
+          def decode(h):
+              b=bytes.fromhex(h)
+              assert len(b)==2+struct.unpack_from('<H',b)[0]
+              return b[2:].decode('ascii')
+          for row in rows[int(os.environ['SHARD'])::20]:
+              kind,owner,name,descriptor,p,head,a,b,an,bn=row.split()
+              p,a,b=map(lambda x:int(x,16),(p,a,b))
+              header=bytes.fromhex(head)
+              k=8 if kind=='Superclass' else 0
+              assert p+k+struct.unpack_from('<i',header,k)[0]==a
+              assert p+k+4+struct.unpack_from('<i',header,k+4)[0]==b
+              actual_name,actual_desc=decode(an),decode(bn)
+              if kind=='Superclass':
+                  assert actual_name.split('/')[-1]==name
+                  assert actual_desc==descriptor
+              else:
+                  assert actual_name==name and actual_desc==descriptor
+                  access=struct.unpack_from('<I',header,8)[0]
+                  assert access&5 and not access&2
+                  if kind=='Override': assert not access&0x12
+              print(kind,owner,name,descriptor,'PASS source-derived metadata audit; native linkage untested')
+          PY
