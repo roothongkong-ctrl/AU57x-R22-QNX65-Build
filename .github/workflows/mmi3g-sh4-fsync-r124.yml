@@ -1,0 +1,92 @@
+name: MMI3G SH4 fsync ABI research
+on:
+  push:
+    branches: [mmi3g-sh4-fsync-r124]
+permissions:
+  contents: read
+jobs:
+  cross-build:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        opt: [O0, O2, Os]
+    steps:
+      - name: Install SH4 tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-sh4-linux-gnu binutils-sh4-linux-gnu
+      - name: Compile SD-only research probe
+        shell: bash
+        run: |
+          set -eux
+          mkdir build
+          cd build
+          cat > probe.c <<'EOF'
+          /* Generic ABI research, no content writes. Only use on controlled scratch paths. */
+          extern int open(const char*,int,...);
+          extern int close(int);
+          extern int fsync(int);
+          extern int write(int,const void*,unsigned);
+          static int eq(const char*a,const char*b){while(*a&&*a==*b){++a;++b;}return *a==*b;}
+          static void say(const char*s){unsigned n=0;while(s[n])++n;write(1,s,n);}
+          int main(int argc,char**argv){
+            int fd,rc,cl;
+            if(argc!=3||(!eq(argv[1],"file")&&!eq(argv[1],"dir"))){say("USAGE\n");return 2;}
+            /* No create/truncate. QNX open flags 0 read-only, 2 read/write. */
+            fd=open(argv[2],eq(argv[1],"dir")?0:2);
+            if(fd<0){say("OPEN_FAIL\n");return 3;}
+            rc=fsync(fd);cl=close(fd);
+            if(rc!=0){say("FSYNC_FAIL\n");return 4;}
+            if(cl!=0){say("CLOSE_FAIL\n");return 5;}
+            say("FSYNC_OK\n");return 0;
+          }
+          EOF
+          cat > crt.S <<'EOF'
+          .text
+          .global _start
+          _start:
+            mov.l @r15,r4
+            mov r15,r5
+            add #4,r5
+            mov.l .Lm,r0
+            jsr @r0
+            nop
+            mov r0,r4
+            mov.l .Le,r0
+            jsr @r0
+            nop
+          1: bra 1b
+            nop
+          .align 2
+          .Lm: .long main
+          .Le: .long _exit
+          EOF
+          cat > stub.c <<'EOF'
+          /* Link only. Never deploy this stub. */
+          int open(const char*p,int f,...){return -1;}
+          int close(int f){return -1;}
+          int fsync(int f){return -1;}
+          int write(int f,const void*p,unsigned n){return -1;}
+          void _exit(int c){for(;;){}}
+          EOF
+          sh4-linux-gnu-gcc -shared -nostdlib -fPIC -Wl,-soname,libc.so.2 stub.c -o libc.so.2
+          sh4-linux-gnu-gcc -c -${{ matrix.opt }} -fno-stack-protector -ffreestanding -fno-builtin probe.c -o probe.o
+          sh4-linux-gnu-gcc -c crt.S -o crt.o
+          sh4-linux-gnu-ld -o ccnn-fsync-probe -e _start --dynamic-linker=/usr/lib/ldqnx.so.2 crt.o probe.o libc.so.2
+          readelf -h -l -d --dyn-syms ccnn-fsync-probe | tee elf-report.txt
+          grep -q 'Renesas / SuperH SH' elf-report.txt
+          grep -q 'little endian' elf-report.txt
+          grep -q '/usr/lib/ldqnx.so.2' elf-report.txt
+          grep -q 'libc.so.2' elf-report.txt
+          grep -q 'UND.*fsync' elf-report.txt
+          sha256sum ccnn-fsync-probe | tee SHA256SUMS
+          echo 'Cross-link only; no QNX runtime or flash safety claim.'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sh4-fsync-research-${{ matrix.opt }}
+          path: |
+            build/ccnn-fsync-probe
+            build/elf-report.txt
+            build/SHA256SUMS
