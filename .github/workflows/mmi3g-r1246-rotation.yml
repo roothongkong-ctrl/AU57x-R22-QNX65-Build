@@ -1,0 +1,63 @@
+name: R12.46 rotation integration property checks
+on:
+  push:
+    branches: [mmi3g-qnx632-lab]
+    paths: ['.github/workflows/mmi3g-r1246-rotation.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  properties:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]
+    env:
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - name: Check host policy under extended timing and plan permutations
+        run: |
+          python3 - <<'PY'
+          import os,itertools,random
+          INTERVALS = {3:180,60:3600,1440:86400,43200:2592000}
+          def select(count,elapsed,interval=3,*,admin=False,fixed=False,demo=0):
+              if type(count) is not int or not 1<=count<=5: raise ValueError('1–5 sets required')
+              if type(elapsed) is not int or elapsed<0: raise ValueError('invalid elapsed time')
+              if type(demo) is not int or demo<0: raise ValueError('invalid preview offset')
+              if type(interval) is not int or interval not in INTERVALS and not (admin and interval==1): raise ValueError('invalid interval')
+              return ((0 if fixed else elapsed//(60 if interval==1 else INTERVALS[interval]))+demo)%count
+          def ordered_ops(new,replace,*,restore=False):
+              all_ids=list(new)+list(replace)
+              if len(set(all_ids))!=len(all_ids) or any(type(i) is not int or i<=0 for i in all_ids): raise ValueError('bad resource IDs')
+              if set(all_ids)&{9366,9420,9173,8088}: raise ValueError('protected resource')
+              if restore: return [('restore','jxe'),*[('restore',i) for i in replace],*[('remove-owned',i) for i in reversed(new)]]
+              return [*[('add',i) for i in new],*[('replace',i) for i in replace],('activate','jxe')]
+          shard=int(os.environ['SHARD'])
+          rng=random.Random(shard)
+          n=0
+          for _ in range(1000):
+              count=rng.randrange(1,6)
+              interval=rng.choice([1,3,60,1440,43200])
+              period=60 if interval==1 else INTERVALS[interval]
+              cycles=rng.randrange(10**6)
+              t=cycles*period+rng.randrange(period)
+              demo=rng.randrange(1000)
+              a=select(count,t,interval,admin=True,demo=demo)
+              assert 0<=a<count
+              assert select(count,t+period*count,interval,admin=True,demo=demo)==a
+              assert select(count,t+period,interval,admin=True,demo=demo)==(a+1)%count
+              assert select(count,t,interval,admin=True,fixed=True,demo=demo)==demo%count
+              ids=rng.sample(range(100,200),rng.randrange(1,33))
+              k=rng.randrange(len(ids)+1)
+              new,replace=ids[:k],ids[k:]
+              installed=ordered_ops(new,replace)
+              recovered=ordered_ops(new,replace,restore=True)
+              assert installed[-1]==('activate','jxe') and recovered[0]==('restore','jxe')
+              assert {v for op,v in installed if op=='add'}=={v for op,v in recovered if op=='remove-owned'}
+              assert {v for op,v in installed if op=='replace'}=={v for op,v in recovered[1:] if op=='restore'}
+              n+=1
+          print('PASS',shard,n,'extended host policy scenarios; no QNX runtime')
+          PY
