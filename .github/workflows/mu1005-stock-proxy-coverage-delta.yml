@@ -1,0 +1,137 @@
+name: MU1005 stock archive coverage delta (read only)
+on:
+  push:
+    branches: [mu1005-stock-service-inventory]
+    paths: ['.github/workflows/mu1005-stock-proxy-coverage-delta.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@v4
+        id: startup
+        with:
+          path: |
+            ${{ runner.temp }}/si-start/startup-tree/filesystems
+            ${{ runner.temp }}/si-start/startup-tree/metadata
+            ${{ runner.temp }}/si-start/app-tree/filesystems
+          key: mu1005-native-startup-source-6946216d1f87f073-r582-v1
+      - name: If needed recover pinned original files from retained firmware
+        if: steps.startup.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/si-start"
+          mkdir -p "$work" firmware
+          gh run download 46358199533 --repo "$GITHUB_REPOSITORY" --name Audi-K1006-2-original --dir firmware
+          archive="$PWD/firmware/MHI2_CN_AU57x_K1006_2_MU1005_4M0906961EJ.7z"
+          echo "6946216d1f87f073aefc873a4252b9b952d261e3b9fd2fedf403d26ea2f2db94  $archive" | sha256sum -c -
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq p7zip-full liblzo2-2 binutils
+          git init -q "$work/toolkit"
+          git -C "$work/toolkit" fetch --depth 1 https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit.git 64a44fe23dbaa08771440d69642d2874d7028295
+          git -C "$work/toolkit" checkout -q --detach FETCH_HEAD
+          git init -q "$work/qnxmount"
+          git -C "$work/qnxmount" fetch --depth 1 https://github.com/NetherlandsForensicInstitute/qnxmount.git 0379c064975d5bbe3595ac7e3d149ea789406794
+          git -C "$work/qnxmount" checkout -q --detach FETCH_HEAD
+          python3 -m venv "$work/venv"
+          "$work/venv/bin/pip" install kaitaistruct==0.11 crcmod==1.7
+          "$work/venv/bin/python" tools/mu1005_extract_stage2.py "$archive" "$work/startup-tree" --toolkit "$work/toolkit" --qnxmount "$work/qnxmount" --report "$work/startup.json"
+            python3 tools/mu1005_extract_app70.py "$archive" "$work/app70/app.img"
+            "$work/venv/bin/python" "$work/toolkit/tools/extract_firmware.py" --source "$work/app70/app.img" --output "$work/app-tree" --variant 70 --qnxmount-root "$work/qnxmount" > "$work/app-extraction.json"
+      - name: Audit only the prior size-skipped archive members
+        run: |
+          set -euo pipefail
+          mkdir -p report-only
+          python3 - "$RUNNER_TEMP/si-start" <<'PY'
+          import collections, concurrent.futures, json, re, stat, sys, zipfile
+          from pathlib import Path
+          base=Path(sys.argv[1])
+          roots=[base/"app-tree/filesystems",base/"startup-tree/filesystems"]
+          assert all(x.is_dir() and any(x.iterdir()) for x in roots)
+          kinds={".jar",".zip",".jxe",".class",".war",".bundle"}
+          paths=sorted(p for root in roots for p in root.rglob("*") if not p.is_symlink() and p.is_file() and p.suffix.lower() in kinds)
+          assert paths
+          markers={
+              "bluetooth proxy": rb"libasimmxconnectivity_bluetooth_iapproxy|bluetooth[_.-]iapproxy",
+              "service declaration": rb"IapDeviceServices|/dev/iapDevice|updIapDevicePath",
+              "wireless capability": rb"isWirelessCarPlaySupported|WirelessCarPlayService|wirelessCarPlaySupported"
+          }
+          pats={k:re.compile(v,re.I) for k,v in markers.items()}
+          known_methods={0,8,12,14}
+          def one(p):
+              counts=collections.Counter()
+              hits=set()
+              if p.stat().st_size>96_000_000:
+                  counts["outer archive above original limit; not opened"]=1
+                  return counts,hits
+              if not zipfile.is_zipfile(p):
+                  counts["non-ZIP container; not decoded"]=1
+                  return counts,hits
+              would_have_read=delta_bytes=0
+              try:
+                  with zipfile.ZipFile(p) as z:
+                      for m in z.infolist():
+                          if m.is_dir():
+                              counts["directory, not a file"]+=1
+                              continue
+                          old_selected=(m.file_size<=5_000_000 and would_have_read+m.file_size<=110_000_000)
+                          if old_selected: would_have_read+=m.file_size
+                          if m.flag_bits&1:
+                              counts["encrypted; not opened"]+=1
+                              continue
+                          if m.compress_type not in known_methods:
+                              counts["unsupported compression; not opened"]+=1
+                              continue
+                          if stat.S_ISLNK(m.external_attr>>16):
+                              counts["symlink; not followed"]+=1
+                              continue
+                          if old_selected:
+                              counts["within previous read limits; no replay"]+=1
+                              continue
+                          if m.file_size>128_000_000 or delta_bytes+m.file_size>192_000_000:
+                              counts["over new bounded read limit"]+=1
+                              continue
+                          delta_bytes+=m.file_size
+                          found=set()
+                          try:
+                              with z.open(m) as member:
+                                  tail=b""
+                                  while block:=member.read(1024*1024):
+                                      window=tail+block
+                                      found.update(k for k,q in pats.items() if q.search(window))
+                                      tail=window[-256:]
+                              hits.update(found)
+                              counts["new non-directory members read"]+=1
+                          except (OSError,EOFError,ValueError,zipfile.BadZipFile,RuntimeError,NotImplementedError):
+                              counts["new read failed"]+=1
+              except (OSError,EOFError,ValueError,zipfile.BadZipFile):
+                  counts["archive open failed"]+=1
+              return counts,hits
+          with concurrent.futures.ThreadPoolExecutor(max_workers=20) as pool:
+              out=list(pool.map(one,paths))
+          total=collections.Counter()
+          hits=[]
+          for p,(q,h) in zip(paths,out):
+              total.update(q)
+              if h: hits.append({"archive":p.name,"marker_categories":sorted(h)})
+          report={"archives":len(paths),"counts":dict(total),"new_marker_matches":hits,
+                  "workers_max":20,"runtime_verified":False,"installable":False,
+                  "limits":"Static marker pass on size-skipped members; does not replay earlier-selected members or decode non-ZIP containers. Marker matches do not establish a callable interface."}
+          print("MU1005_COVERAGE_DELTA",json.dumps(report,sort_keys=True))
+          Path("report-only/archive-coverage.json").write_text(json.dumps(report,indent=2)+"\n")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MU1005-archive-coverage-delta-NO-INSTALL
+          path: report-only/archive-coverage.json
+          if-no-files-found: error
+          retention-days: 14
