@@ -1,0 +1,73 @@
+name: MMI3G R12.85 relocated class rebuild witness audit
+on:
+  push:
+    branches: [mmi3g-qnx632-lab]
+    paths: ['.github/workflows/mmi3g-r1285-rebuild.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  rebuild-witness:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    env:
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - name: Verify local virtual relocation and instruction witnesses
+        run: |
+          python3 - <<'PY'
+          import os,struct
+          # Small derived witnesses from local actual-source virtual rebuild only.
+          # No whole ROM uploaded. This is evidence consistency checking, not JXE boot.
+          C=[(r.split()[0],*[int(v) for v in r.split()[1:]]) for r in """MediaScreenBag1 16444528 26566656 74936 75448 252 255 485 24 71128 2
+          MediaScreenBag2 16519464 26642104 93016 93528 248 251 510 24 89160 4
+          MediaScreenBag4 16698928 26735632 81656 82360 258 261 502 24 77568 4
+          MediaScreenBag5 16780584 26817992 67224 67664 210 213 446 24 63840 4
+          SystemScreenBag1 11913448 26885656 58080 58480 190 193 385 26 54988 2
+          TunerScreenBag1 11469280 26944136 76360 76824 233 236 473 21 72800 4""".splitlines()]
+          S=[r.split() for r in """cdaMain 20204 229 188 252 254 bbe50059035911200311e001b7bc00593a0f12011202b66a00190f04b66b00190f04bc0a590311981f4fb65200190f11f401b66c00 bbfc0059035911200311e001b7fe00593a0f12011202b66a00190f04b66b00190f04bc0a590311981f4fb65200190f11f401b66c00
+          mediaMvFileinfo1 20045 221 182 248 250 bbdd0059035911200311e001b7b600593a1212011202b65d00191204b65e00191204bc0a590311981f4fb64500191211f401b65f00 bbf80059035911200311e001b7fa00593a1212011202b65d00191204b65e00191204bc0a590311981f4fb64500191211f401b65f00
+          mediaMvFileinfo2 20231 221 182 248 250 bbdd0059035911200311e001b7b600593a1212011202b65d00191204b65e00191204bc0a590311981f4fb64500191211f401b65f00 bbf80059035911200311e001b7fa00593a1212011202b65d00191204b65e00191204bc0a590311981f4fb64500191211f401b65f00
+          cdaMainNoSubtitle 20109 226 193 258 260 bbe20059035911200311e001b7c100593a0912021203b65c00190904b65d00190904bc0a590311981f4fb64c00190911f401b65e00 bb020159035911200311e001b70401593a0912021203b65c00190904b65d00190904bc0a590311981f4fb64c00190911f401b65e00
+          mediaMvExtA2DP10 20115 183 156 210 212 bbb70059035911200311e001b79c00593a0812011202b64700190804b64800190804bc0a590311981f4fb63d00190811f401b64900 bbd20059035911200311e001b7d400593a0812011202b64700190804b64800190804bc0a590311981f4fb63d00190811f401b64900
+          mediaMvFileinfoA2DP13 20136 183 156 210 212 bbb70059035911200311e001b79c00593a0b12011202b64700190b04b64800190b04bc0a590311981f4fb63d00190b11f401b64900 bbd20059035911200311e001b7d400593a0b12011202b64700190b04b64800190b04bc0a590311981f4fb63d00190b11f401b64900
+          mainGroupsWizard 59 169 145 190 192 bba90059035911200311e001b79100593a0f04b65100190f07bc0a5903111c224f5904024f5905024f5906024fb64700190f11f401b64500 bbbe0059035911200311e001b7c000593a0f04b65100190f07bc0a5903111c224f5904024f5905024f5906024fb64700190f11f401b64500
+          tunFuncFMText 10004 203 170 233 235 bbcb0059035911200311e001b7aa00593a0b12011202b65200190b04b65300190b04bc0a590311981f4fb64400190b11f401b64200 bbe90059035911200311e001b7eb00593a0b12011202b65200190b04b65300190b04bc0a590311981f4fb64400190b11f401b64200
+          tunSelectFM 10012 203 170 233 235 bbcb0059035911200311e001b7aa00593a1512011202b65200191504b65300191504bc0a590311981f4fb64400191511f401b64200 bbe90059035911200311e001b7eb00593a1512011202b65200191504b65300191504bc0a590311981f4fb64400191511f401b64200""".splitlines()]
+          n=int(os.environ["SHARD"])
+          def check_site(row):
+              page,id,oldnew,oldinit,newnew,newinit,before,after=row
+              a,b=bytes.fromhex(before),bytes.fromhex(after)
+              oldnew,oldinit,newnew,newinit=map(int,(oldnew,oldinit,newnew,newinit))
+              assert a[0]==b[0]==0xbb and a[12]==b[12]==0xb7
+              assert struct.unpack_from('<H',a,1)[0]==oldnew and struct.unpack_from('<H',a,13)[0]==oldinit
+              assert newinit==newnew+2 and max(oldnew,oldinit)<newnew
+              p=bytearray(a)
+              struct.pack_into('<H',p,1,newnew);struct.pack_into('<H',p,13,newinit)
+              assert bytes(p)==b
+              assert newnew in [c[5] for c in C]
+              return sum(x!=y for x,y in zip(a,b))
+          if n<6:
+              name,ob,vb,osz,vsz,old,new,ptr,methods,byte_count,changed=C[n]
+              assert new==old+3 and vb>=26565344 and vsz>osz and vb%8==vsz%8==0
+              assert ptr>old and methods>0 and byte_count<osz and changed>0
+          elif n<15:
+              check_site(S[n-6])
+          elif n==15:
+              assert len({int(s[1]) for s in S})==9
+              assert {int(s[1]) for s in S}=={59,10004,10012,20045,20109,20115,20136,20204,20231}
+          elif n==16:
+              assert all(a[2]+a[4]<=b[2] for a,b in zip(C,C[1:]))
+          elif n==17:
+              assert sum(check_site(s) for s in S)==sum(c[10] for c in C)==20
+          elif n==18:
+              assert sum(c[7] for c in C)==2801 and sum(c[8] for c in C)==143
+          else:
+              assert sum(c[9] for c in C)==429484
+              assert 60303 not in {int(s[1]) for s in S} and 110203 not in {int(s[1]) for s in S}
+          print("PASS",n,"local rebuild witness consistency, not native execution")
+          PY
