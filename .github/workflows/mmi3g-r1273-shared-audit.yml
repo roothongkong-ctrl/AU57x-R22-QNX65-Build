@@ -1,0 +1,132 @@
+name: MMI3G R12.73 shared-background evidence audit
+on:
+  push:
+    branches: [mmi3g-qnx632-lab]
+    paths: ['.github/workflows/mmi3g-r1273-shared-audit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  shared-audit:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    env:
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - name: Audit original JXE derived class references (no install)
+        run: |
+          python3 - <<'PY'
+          import os, json, re, collections
+          # Local extraction from original car JXE SHA256 68073bf073205d858f0607088e8bb2e5a37cba7d765e9c057866f4a10f3c30e4.
+          # Only derived class bounds and match counts are included, NOT OEM firmware.
+          # Static opcode candidates, not distinct visible pages or runtime confirmation.
+          data = """TunerScreenBag1 af01e0 b02c28 - 17
+          TunerScreenBag2 b02c28 b106f8 - 18
+          TunerScreenBag3 b106f8 b182e8 - 12
+          ToneScreenBag1 b29340 b36838 1755 16
+          ToneScreenBag2 b36838 b3fa10 5c87 11
+          SystemScreenFactory b3ffa0 b5c8e8 - 1
+          SystemScreenBag1 b5c8e8 b6abc8 1957 21
+          SystemScreenBag2 b6abc8 b764b0 364f 17
+          SystemScreenBag3 b764b0 b84878 - 25
+          SystemScreenBag4 b84878 b92bc8 - 24
+          SystemScreenBag5 b92bc8 ba1c28 - 18
+          SystemScreenBag6 ba1c28 baa7e0 2268 5
+          SettingsScreenBag1 bcc528 bdc4d0 - 22
+          SettingsScreenBag2 bdc4d0 bec8c8 - 23
+          SettingsScreenBag3 bec8c8 bfd090 - 23
+          SettingsScreenBag4 bfd090 c0fa38 - 23
+          SettingsScreenBag5 c0fa38 c21d00 - 23
+          SettingsScreenBag6 c21d00 c2c968 - 16
+          SWDLScreenBag1 c31348 c3c938 - 24
+          SWDLScreenBag2 c3c938 c48490 - 24
+          SWDLScreenBag3 c48490 c553e0 - 24
+          SWDLScreenBag4 c553e0 c606f0 - 24
+          SWDLScreenBag5 c606f0 c6a550 - 19
+          PhoneScreenBag1 d2f898 d43288 1b2f 20
+          PhoneScreenBag2 d43288 d56a90 - 23
+          PhoneScreenBag3 d56a90 d693d8 - 25
+          PhoneScreenBag4 d693d8 d7cba8 - 25
+          PhoneScreenBag5 d7cba8 d8f348 - 25
+          PhoneScreenBag6 d8f348 da2880 - 25
+          PhoneScreenBag7 da2880 db5d08 - 25
+          PhoneScreenBag8 db5d08 dc9c80 - 20
+          PhoneScreenBag9 dc9c80 dddeb0 - 15
+          PhoneScreenBag10 dddeb0 df36f8 - 23
+          PhoneScreenBag11 df36f8 e07d10 - 25
+          PhoneScreenBag12 e07d10 e1b890 - 22
+          NavAsiaScreenBag1 e4adc0 e5ce60 - 23
+          NavAsiaScreenBag2 e5ce60 e71318 - 25
+          NavAsiaScreenBag3 e71318 e83c40 8fff 22
+          NavAsiaScreenBag4 e83c40 e963c8 5257 24
+          NavAsiaScreenBag5 e963c8 ea7cd8 - 25
+          NavAsiaScreenBag6 ea7cd8 ebc638 - 25
+          NavAsiaScreenBag7 ebc638 ed0588 - 25
+          NavAsiaScreenBag8 ed0588 ee4ad0 - 25
+          NavAsiaScreenBag9 ee4ad0 eef018 - 25
+          NavAsiaScreenBag10 eef018 efc0b8 - 23
+          NavAsiaScreenBag11 efc0b8 f11908 54ed 23
+          NavAsiaScreenBag12 f11908 f27320 - 25
+          NavAsiaScreenBag13 f27320 f3c240 - 25
+          NavAsiaScreenBag14 f3c240 f4f5d8 - 23
+          NavAsiaScreenBag15 f4f5d8 f59688 - 20
+          NavAsiaScreenBag16 f59688 f66d50 - 13
+          NavAsiaScreenBag17 f66d50 f7a7c8 - 19
+          MediaScreenBag1 faec70 fc1128 - 14
+          MediaScreenBag2 fc1128 fd7c80 - 20
+          MediaScreenBag3 fd7c80 fece30 - 21
+          MediaScreenBag4 fece30 1000d28 - 22
+          MediaScreenBag5 1000d28 10113c0 - 21
+          MediaScreenBag6 10113c0 10212c0 - 15
+          MediaScreenBag7 10212c0 102f570 - 8
+          MediaScreenBag8 102f570 1034a80 - 5
+          InfoAsiaScreenBag1 1046bc0 1057d58 - 20
+          InfoAsiaScreenBag2 1057d58 10650f0 - 12
+          InfoAsiaScreenBag3 10650f0 1071e88 - 21
+          InfoAsiaScreenBag4 1071e88 1080250 - 12
+          InfoAsiaScreenBag5 1080250 1091330 - 20
+          CarScreenBag1 10f8e78 11100e8 cc14 22
+          CarScreenBag2 11100e8 112cea0 8b62 17
+          CarScreenBag3 112cea0 1145448 - 22
+          CarScreenBag4 1145448 114ce08 - 1
+          CarScreenBag5 114ce08 116aa88 - 22
+          CarScreenBag6 116aa88 117e540 - 25
+          CarScreenBag7 117e540 119d020 3712 7
+          AddressBookScreenBag1 11b1e08 11c6590 - 23
+          AddressBookScreenBag2 11c6590 11d83f0 - 24
+          AddressBookScreenBag3 11d83f0 11ea2a8 - 24
+          AddressBookScreenBag4 11ea2a8 11fe798 - 24
+          AddressBookScreenBag5 11fe798 120f6e0 - 22"""
+          rows=[]
+          for line in data.splitlines():
+              name, a, b, offset, count = line.split()
+              a,b=int(a,16),int(b,16)
+              hit=[] if offset=="-" else [a+int(offset,16)]
+              group=re.split("Screen",name)[0]
+              rows.append(dict(name=name,start=a,end=b,group=group,refs8732=hit,refs8088=int(count)))
+          assert len(rows)==77
+          assert len({r["name"] for r in rows})==77
+          assert all(a["end"]<=b["start"] for a,b in zip(rows,rows[1:]))
+          assert sum(len(r["refs8732"]) for r in rows)==12
+          assert sum(r["refs8088"] for r in rows)==1537
+          shard=int(os.environ["SHARD"])
+          selected=rows[shard::20]
+          assert selected
+          for r in selected:
+              assert 0<=r["start"]<r["end"]<=26565344
+              assert all(r["start"]<=p and p+4<=r["end"] for p in r["refs8732"])
+              assert 0<r["refs8088"]<=(r["end"]-r["start"])//4
+              r["classification"]="shared candidate; preserve stock outside explicit wallpaper targets"
+          print(json.dumps({"shard":shard,"input":"locally extracted original-JXE class evidence","raw_firmware_available":False,"runtime_verified":False,"rows":selected},indent=2))
+          with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:
+              f.write("### Static shared-resource evidence shard "+str(shard)+"\n\n")
+              f.write("| Class | 8732 candidates | 8088 candidates |\n|---|---:|---:|\n")
+              for r in selected:
+                  f.write("| "+r["name"]+" | "+str(len(r["refs8732"]))+" | "+str(r["refs8088"])+" |\n")
+              f.write("\nDerived evidence only; no OEM binary or vehicle runtime.\n")
+          
+          PY
