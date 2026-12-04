@@ -1,0 +1,76 @@
+name: MMI3G R12.80 per-site factory linkage simulation
+on:
+  push:
+    branches: [mmi3g-qnx632-lab]
+    paths: ['.github/workflows/mmi3g-r1280-factory-link.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  link-model:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    env:
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - name: Simulate isolated constructor reference redirection and reject unsafe linkage
+        run: |
+          python3 - <<'PY'
+          import os,struct
+          # Real factory excerpts from locally verified JXE; the CP additions below are SYNTHETIC.
+          # Does not modify the OEM ROM, nor prove that the legacy VM can load a new class.
+          rows=[r.split() for r in """10004 tunFuncFMText 8088 203 170 bbcb0059035911200311e001b7aa00593a0b12011202b65200190b04b65300190b04bc0a590311981f4fb64400190b11f401b64200
+          10012 tunSelectFM 8088 203 170 bbcb0059035911200311e001b7aa00593a1512011202b65200191504b65300191504bc0a590311981f4fb64400191511f401b64200
+          59 mainGroupsWizard 8732 169 145 bba90059035911200311e001b79100593a0f04b65100190f07bc0a5903111c224f5904024f5905024f5906024fb64700190f11f401b64500
+          20204 cdaMain 8088 229 188 bbe50059035911200311e001b7bc00593a0f12011202b66a00190f04b66b00190f04bc0a590311981f4fb65200190f11f401b66c00
+          20045 mediaMvFileinfo1 8088 221 182 bbdd0059035911200311e001b7b600593a1212011202b65d00191204b65e00191204bc0a590311981f4fb64500191211f401b65f00
+          20231 mediaMvFileinfo2 8088 221 182 bbdd0059035911200311e001b7b600593a1212011202b65d00191204b65e00191204bc0a590311981f4fb64500191211f401b65f00
+          20109 cdaMainNoSubtitle 8088 226 193 bbe20059035911200311e001b7c100593a0912021203b65c00190904b65d00190904bc0a590311981f4fb64c00190911f401b65e00
+          20115 mediaMvExtA2DP10 8088 183 156 bbb70059035911200311e001b79c00593a0812011202b64700190804b64800190804bc0a590311981f4fb63d00190811f401b64900
+          20136 mediaMvFileinfoA2DP13 8088 183 156 bbb70059035911200311e001b79c00593a0b12011202b64700190b04b64800190b04bc0a590311981f4fb63d00190b11f401b64900""".splitlines()]
+          def patch(buf,offset,expected,cp,new_cls,new_init,desc,attested):
+              if not attested or desc!="(IIII)V" or new_cls==new_init or new_cls in cp or new_init in cp:
+                  raise ValueError("unverified or colliding replacement")
+              if buf[offset:offset+len(expected)]!=expected: raise ValueError("site fingerprint mismatch")
+              if expected[0]!=0xbb or expected[11]!=0xb7:raise ValueError("invalid constructor site")
+              result=bytearray(buf)
+              struct.pack_into("<H",result,offset+1,new_cls)
+              struct.pack_into("<H",result,offset+12,new_init)
+              return bytes(result)
+          n=int(os.environ["SHARD"])
+          sid,name,rid,cls,init,raw=rows[n%9]
+          b=bytes.fromhex(raw); oldclass,oldinit=int(cls),int(init)
+          assert b[0]==0xbb and b[11]==0xb7
+          assert struct.unpack_from("<H",b,1)[0]==oldclass and struct.unpack_from("<H",b,12)[0]==oldinit
+          # Two identical construction sites intentionally share old CP entries.
+          buf=b+b
+          cp={oldclass:"DecoratorWidget",oldinit:"DecoratorWidget.<init>(IIII)V"}
+          if n<9:
+              changed=patch(buf,0,b,cp,0x400,0x401,"(IIII)V",True)
+              assert len(changed)==len(buf)
+              assert changed[len(b):]==b and changed[14:len(b)]==b[14:]
+              assert changed[0]==b[0] and changed[3:12]==b[3:12]
+              assert cp=={oldclass:"DecoratorWidget",oldinit:"DecoratorWidget.<init>(IIII)V"}
+              assert struct.unpack_from("<H",changed,1)[0]==0x400
+              assert struct.unpack_from("<H",changed,12)[0]==0x401
+          elif n<18:
+              wrong=bytearray(buf); wrong[9]^=1
+              try:patch(bytes(wrong),0,b,cp,0x400,0x401,"(IIII)V",True)
+              except ValueError:pass
+              else:raise AssertionError("accepted wrong source")
+          elif n==18:
+              # R12.79 adapter is (III)V, so direct substitution MUST be refused.
+              try:patch(buf,0,b,cp,0x400,0x401,"(III)V",True)
+              except ValueError:pass
+              else:raise AssertionError("constructor mismatch accepted")
+          else:
+              for args in [(oldclass,0x401,"(IIII)V",True),(0x400,0x401,"(IIII)V",False)]:
+                  try:patch(buf,0,b,cp,*args)
+                  except ValueError:pass
+                  else:raise AssertionError("unsafe substitution accepted")
+          print("PASS",n,name,"synthetic per-site redirection model; no native link")
+          PY
