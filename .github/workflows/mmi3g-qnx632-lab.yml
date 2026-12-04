@@ -1,0 +1,70 @@
+name: MMI3G QNX 6.3.2 isolated lab
+on:
+  push:
+    branches: [mmi3g-qnx632-lab]
+    paths:
+      - 'mmi3g-qnx632-lab/**'
+      - '.github/workflows/mmi3g-qnx632-lab.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host-model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        case: [baseline, cp-p-fails, cp-fails, mv-f-fails, mv-fails, cat-fails, cksum-fails, cksum-corrupt, rm-fails, rmdir-fails, ls-ln-fails, mount-list-fails, df-header, df-wrong-root, df-invalid-free, df-low-space, flush-ok, flush-enosys, flush-eio, flush-eintr]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run independent host scenario
+        env:
+          CASE: ${{ matrix.case }}
+        run: python3 mmi3g-qnx632-lab/host_matrix.py "$CASE"
+  sh4-link-probe:
+    needs: host-model
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Install cross compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-sh4-linux-gnu binutils-sh4-linux-gnu
+      - name: Fetch pinned public reference toolchain
+        run: |
+          git init ref
+          git -C ref remote add origin https://github.com/dspl1236/PCM-Forge.git
+          git -C ref fetch --depth=1 origin 4a43754a863b8f2ec3078fa985219fe2ef5c975a
+          git -C ref checkout --detach FETCH_HEAD
+      - name: Link-only ABI experiment (not deployable)
+        run: |
+          set -eu
+          mkdir -p scratch
+          cd scratch
+          tc=../ref/tools/sh4-toolchain
+          cp "$tc/stub_libc.c" stub.c
+          echo 'int fsync(int fd) { (void)fd; return -1; }' >> stub.c
+          cat > probe.c <<'EOF'
+          extern int fsync(int);
+          int main(void) { return fsync(3) == 0 ? 0 : 1; }
+          EOF
+          sh4-linux-gnu-gcc -shared -nostdlib -fPIC -Wl,-soname,libc.so.2 stub.c -o libc.so.2
+          sh4-linux-gnu-gcc -c -O2 -fno-stack-protector -ffreestanding -fno-builtin probe.c -o probe.o
+          sh4-linux-gnu-gcc -c "$tc/crt.S" -o crt.o
+          sh4-linux-gnu-ld -o probe -e _start --dynamic-linker=/usr/lib/ldqnx.so.2 crt.o probe.o ./libc.so.2
+          readelf -h -l -d --dyn-syms probe > link-report.txt
+          cat link-report.txt
+          grep -q 'little endian' link-report.txt
+          grep -q 'Renesas / SuperH SH' link-report.txt
+          grep -q '/usr/lib/ldqnx.so.2' link-report.txt
+          grep -q 'Shared library: \[libc.so.2\]' link-report.txt
+          grep -Eq 'UND +fsync' link-report.txt
+          echo 'Link-only experiment; no QNX runtime, no filesystem validation, no deployment.'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mmi3g-link-report-only
+          path: scratch/link-report.txt
+          retention-days: 14
