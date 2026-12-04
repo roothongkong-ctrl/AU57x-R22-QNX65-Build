@@ -82,3 +82,8 @@
 - B公开方案：本轮5个并发关键词查询、Tomasz三个精确文件读取；stable README blob a746dfc63e3470fd8f3ac54905ad1c39efb6f480，PIDIN-COMPATIBILITY blob 0a4b0f019c5b218204178b6f9a5455a2870ef490，PROVENANCE blob da532c560b944e336470dbffdf31c5305408d10a。确认MU1367 stable与作者实车版运行文件一致，仍依赖异代组件，不能直接刷MU1005；复用已有LuKa适配与恢复实现，不重复构建。
 - C独立软件接入：复核已存在native_binding.h、stock_iap2_request.c、donor README，现有连接管理/接收器适配仍缺实际原厂owner及同一会话合法认证；不能声称独立接入已完成。不重复已验收协议模拟或制造虚假owner。
 - 用户要求三路并行，最多20路，能独立推进的尽量满载；当前实际新增1个云端专项，线程池上限20非20个活跃runner。B/C缺新兼容证据和真实会话；本轮不修改生产代码、不发布安装包。最终验收一次真实手机主屏、音频及原厂有线/仪表保留。
+
+## 独立接入主线：已验证成果及云端调度阻塞
+- run47237143014/job144719020061 SUCCESS，95个启动组件，alternate framework文件名引用0，artifact15788078799。结束该静态支线。
+- run47238008741 三路SUCCESS。A job144721982557：两个framework各5个服务记录唯一匹配，btstack 0，同transport完整对象相等的服务对0；不代表传输协议不同或运行失败。B job144721983047：Tomasz tag MU1367-v1.6.1 commit fda1104067d1ed653a194c50c222ba3fecde375f，GPL3，v161共62个源码相关文件（12 C/22 H/18 Java/10 Python），stable目录5个Python，build-components.py已定位；无MU1005 ABI证明。C job144721982897：诊断候选主机测试3/3，保持回调短路顺序和blocked状态，artifact15789787445，生产代码未改。
+- 用户批准C独立程序主攻、尽量复用现成组件。复用R105195 run46033436233 artifact15215267512 ARM成品，保持原厂认证、原厂有线及仪表，不移植异代二进制。新阶段60ecf747c19a1e74ed0c6e8acea5e9f0f75d5ae9（3任务）和b1b10e6ae27c9cdc09e97ca7dec08ea68ee7478b（1任务）已确认提交存在；本轮按commit查询push run均为空，combined status亦为空。不能认定已进入队列或成功；没有确认错误原因。当前可用连接器无workflow dispatch接口，优先查Actions网页是否注册/启动这些工作流，避免重复触发。没有新增真实无线证据、没有安装包。20路为上限。
