@@ -1,0 +1,56 @@
+name: MU1005 sidecar startup order (fixture only)
+on:
+  push:
+    branches: [mu1005-stock-service-inventory]
+    paths: ['.github/workflows/mu1005-sidecar-start-order.yml']
+permissions:
+  contents: read
+jobs:
+  lab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify startup order against the existing isolated lab
+        run: |
+          set -euo pipefail
+          exe="$RUNNER_TEMP/mu1005-ingress-lab"
+          cc -std=c99 -Wall -Wextra -Werror -pedantic integration/mu1005_ingress_lab/mu1005_ingress_lab.c -o "$exe"
+          python3 - "$exe" <<'PY'
+          import pathlib, subprocess, sys
+          child=pathlib.Path(sys.argv[1]).resolve()
+          # Fixture events only: there is intentionally no implementation of a live
+          # OEM readiness probe and no installation or service registration.
+          def start_after_ready(events, start):
+              for event in events:
+                  if event == "wait":
+                      continue
+                  if event == "ready":
+                      return ("started" if start() else "child_failed")
+                  return "blocked"
+              return "no_ready"
+          
+          def check(name, states, expected, expected_calls, fail_child=False):
+              called=0
+              def launch():
+                  nonlocal called
+                  called+=1
+                  result=subprocess.run([str(child)]+(["--fixture","invalid-case"] if fail_child else []),
+                                        capture_output=True,text=True,timeout=3,check=False)
+                  if fail_child and result.returncode != 2:
+                      raise RuntimeError("invalid-child control did not fail as expected")
+                  return result.returncode==0 and result.stdout.strip()=="WAITING: no MU1005 Bluetooth adapter; not connected"
+              result=start_after_ready(states,launch)
+              if (result,called)!=(expected,expected_calls):
+                  raise RuntimeError(f"{name}: {(result,called)}")
+              print("START_ORDER_OK", name, result, called)
+          check("ready-after-wait",["wait","ready"],"started",1)
+          check("duplicate-ready",["ready","ready"],"started",1)
+          check("no-ready",["wait","wait"],"no_ready",0)
+          check("unknown-not-ready",["wait","link_connected","ready"],"blocked",0)
+          check("provider-failed",["failed","ready"],"blocked",0)
+          check("sidecar-error-no-restart",["ready","ready"],"child_failed",1,True)
+          print("MU1005_START_ORDER_PASS tests=6 real_oem_probe=false installable=false")
+          PY
