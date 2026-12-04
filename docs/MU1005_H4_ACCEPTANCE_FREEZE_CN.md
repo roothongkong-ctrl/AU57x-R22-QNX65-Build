@@ -64,3 +64,8 @@
 - run47229556887：persistenceTNG_mibhigh 2246函数，26生命周期候选，实际20/20；注册调用3个。
 - run47230086916：libirc_mmx_adapter.so 827函数、0生命周期候选，0反编译；不重跑相同过滤。run47230307861 app70中两个库实体0，已纠正；run47230911400两路SUCCESS，stage2/eso/lib/libcomm.so SHA256 4b2247438d50e34e34f62054f1fe94ff7d1e72b8194ca94a07dfd074cc7faa3f，2002函数，45候选，20/20；libservmngt.so SHA256 82ad4ab2e0393f208ef9b5bfc3058f06a4e04dfd18f45af7aefbcd56291c33b3，496函数，65候选，20/20。两库静态调用关系明确，但未证实实际运行加载身份或服务接入。共60函数真实反编译，不重复。
 - 下阶段首连目标：真实手机与原厂接收器建立合法会话并在主屏出现可操作CarPlay画面及声音。自动重连/优先级/稳定性后置；有线和仪表不得回归。缺原厂运行证据时明确标记未通过，不模拟授权、不伪造设备身份、不猜车辆参数。原厂服务框架发现仅在能解决具体运行阻塞时继续；优先复用已存在的连接管理/恢复代码。没有新的适用代码或合法接口时停该支线，不宣称安装可用。
+
+## 2026-12-04 首连集成预检增量
+- run47232254970，两路SUCCESS：job144702120621识别11个直接DT_NEEDED中的7个唯一静态文件；未定位libsocket.so.3、libm.so.2、libecpp-ne.so.4、libc.so.3。不是实际加载失败证明。job144702121106核对1038配置，准确匹配MMX efs-system的etc/eso/production/framework.json第180行及framework_tcpip.json第148行；原厂启动实参及真实服务就绪未证明。
+- 28c8af4c91b945daee8cc393b3bd6ef92a27e601 提交5路增量专项：两个已知原厂framework对象结构及字段相等性对比；四个未定位系统库的提取元数据、别名和SONAME核验。仅新范围，不重新匹配7个已知库、不启动重复QNX VM、不输出原厂配置值。此为静态集成预检，不是无线首连测试。
+- 已复核stock_iap2_request.c、native_binding.h、cp_step04_stock_mfi.h现有保护边界，仍缺真实运行会话证据；本轮不修改生产接口、不制作安装包。待增量证据明确后才追加有新增差异的验证。
