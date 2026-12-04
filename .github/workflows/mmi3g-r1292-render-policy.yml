@@ -1,0 +1,87 @@
+name: MMI3G R12.92 render request recovery eligibility
+on:
+  push:
+    branches: [mmi3g-qnx632-lab]
+    paths: ['.github/workflows/mmi3g-r1292-render-policy.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  policy:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    env:
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - name: Verify new request-correlated recovery policy (offline fixtures, no physical display claim)
+        run: |
+          cat > render_policy.py <<'PY'
+          """Offline recovery eligibility only; does not control the car or assert panel visibility."""
+          class Monitor:
+              def __init__(self, session, trusted=False, recovery_verified=False, timeout=5):
+                  self.session=session;self.trusted=trusted;self.recovery_verified=recovery_verified
+                  self.timeout=timeout;self.pending=None;self.sequence=-1;self.now=0;self.stopped=False
+              def assess(self, kind, now, session, terminal=0, seq=None):
+                  if session!=self.session or terminal!=0:return 'IGNORE_FOREIGN'
+                  if now<self.now:return 'IGNORE_STALE_TIME'
+                  self.now=now
+                  if self.stopped:return 'STOP_NO_RESTART'
+                  if kind=='shutdown':self.pending=None;self.stopped=True;return 'STOP_NO_RESTART'
+                  if kind=='exit':self.pending=None;return self.eligible('PROCESS_EXIT')
+                  if not self.trusted:return 'OBSERVE_UNVERIFIED'
+                  if kind=='request':
+                      if type(seq) is not int or seq<=self.sequence:return 'IGNORE_STALE_SEQUENCE'
+                      self.sequence=seq
+                      # Further requests cannot indefinitely postpone the oldest outstanding deadline.
+                      since=now if self.pending is None else self.pending[1]
+                      self.pending=(seq,since);return 'PENDING'
+                  if kind in ('submit_ok','submit_error'):
+                      if self.pending is None or seq!=self.pending[0]:return 'IGNORE_UNMATCHED'
+                      self.pending=None
+                      if kind=='submit_error':return self.eligible('SUBMIT_ERROR')
+                      return 'SUBMITTED_NOT_PANEL_PROOF'
+                  if kind=='tick' and self.pending and now-self.pending[1]>=self.timeout:
+                      return 'DRAW_REQUEST_STALLED_OBSERVE'
+                  return 'OBSERVE'
+              def eligible(self,reason):
+                  return ('RECOVERY_ELIGIBLE_' if self.recovery_verified else 'BLOCKED_RECOVERY_')+reason
+          PY
+          cat > test_render_policy.py <<'PY'
+          from render_policy import Monitor
+          import sys
+          cases=[
+          ([], 'tick',100,'s',0,None,'OBSERVE'),
+          ([('request',0,1)],'tick',4,'s',0,None,'OBSERVE'),
+          ([('request',0,1)],'tick',5,'s',0,None,'DRAW_REQUEST_STALLED_OBSERVE'),
+          ([('request',0,1),('request',4,2)],'tick',5,'s',0,None,'DRAW_REQUEST_STALLED_OBSERVE'),
+          ([('request',0,1),('submit_ok',1,1)],'tick',100,'s',0,None,'OBSERVE'),
+          ([('request',0,1)],'submit_ok',1,'s',0,1,'SUBMITTED_NOT_PANEL_PROOF'),
+          ([('request',0,1)],'submit_error',1,'s',0,1,'RECOVERY_ELIGIBLE_SUBMIT_ERROR'),
+          ([('request',0,1)],'submit_ok',1,'s',0,0,'IGNORE_UNMATCHED'),
+          ([('request',0,2)],'submit_error',1,'s',0,1,'IGNORE_UNMATCHED'),
+          ([('request',0,1)],'request',1,'s',0,1,'IGNORE_STALE_SEQUENCE'),
+          ([('request',0,1)],'submit_error',1,'other',0,1,'IGNORE_FOREIGN'),
+          ([('request',0,1)],'submit_error',1,'s',2,1,'IGNORE_FOREIGN'),
+          ([('request',2,1)],'tick',1,'s',0,None,'IGNORE_STALE_TIME'),
+          ([('request',0,1)],'screenWasPainted',1,'s',0,None,'OBSERVE'),
+          ([('request',0,1),('shutdown',1,None)],'exit',2,'s',0,None,'STOP_NO_RESTART'),
+          ([], 'exit',1,'s',0,None,'RECOVERY_ELIGIBLE_PROCESS_EXIT'),
+          ([], 'exit',1,'s',0,None,'BLOCKED_RECOVERY_PROCESS_EXIT'),
+          ([], 'submit_error',1,'s',0,1,'IGNORE_UNMATCHED'),
+          ([], 'request',1,'s',0,1,'OBSERVE_UNVERIFIED'),
+          ([], 'submit_error',1,'s',0,1,'OBSERVE_UNVERIFIED'),
+          ]
+          for n in ([int(sys.argv[1])] if len(sys.argv)>1 else range(20)):
+              prior,kind,now,session,terminal,seq,want=cases[n]
+              m=Monitor('s',trusted=n not in (18,19),recovery_verified=n!=16)
+              for k,t,q in prior:m.assess(k,t,'s',seq=q)
+              got=m.assess(kind,now,session,terminal,seq);assert got==want,(n,got,want)
+              print('PASS',n,got)
+          PY
+          echo '330b3a43065b3897445711cd930c7c8f079c390ce106097abb20b34de43eae82  render_policy.py' | sha256sum -c -
+          echo 'c8ecbc0b182843e8b82a3d205231a2d06dc6b060fae3aec27e11bb597df34a7b  test_render_policy.py' | sha256sum -c -
+          python3 test_render_policy.py "$SHARD"
