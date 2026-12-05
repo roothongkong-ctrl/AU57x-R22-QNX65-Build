@@ -1,0 +1,96 @@
+name: MMI3G R12.97 P0352 identity gate (research only)
+on:
+  push:
+    branches: [mmi3g-qnx632-lab]
+    paths: ['.github/workflows/mmi3g-r1297-p0352-gate.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  identity:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        case: [0,1,2,3,4,5,6,7,8,9,10,11]
+    steps:
+      - name: P0352 read-only identity and fingerprint checks
+        env:
+          CASE: ${{ matrix.case }}
+        run: |
+          cat > gate.py <<'PY'
+          import argparse, hashlib, json, pathlib, re, struct
+          TARGET = 'HN+R_CN_AU_P0352'
+          def inspect(manifest, header, actual_jxe_sha, trusted_jxe_sha):
+              def result(status):
+                  return dict(target=TARGET,status=status,safe_to_flash=False,
+                              native_qnx_boot_verified=False,j9_executed=False)
+              try: txt=manifest.decode('utf-8-sig',errors='strict')
+              except UnicodeDecodeError: return result('REJECT_MANIFEST_ENCODING')
+              values=re.findall(r'(?mi)^\s*release\s*=\s*"([^"\r\n]+)"\s*$',txt)
+              keys=re.findall(r'(?mi)^\s*release\s*=',txt)
+              if len(values)!=1 or len(keys)!=1: return result('REJECT_AMBIGUOUS_RELEASE')
+              if values[0]!=TARGET: return result('REJECT_OTHER_RELEASE')
+              if len(header)<52 or header[:7]!=b'\x7fELF\x01\x01\x01':
+                  return result('REJECT_ELF_CLASS_ENDIAN')
+              typ,machine,version=struct.unpack_from('<HHI',header,16)
+              if machine!=42 or typ not in (2,3) or version!=1:
+                  return result('REJECT_SH4_HEADER')
+              if not trusted_jxe_sha or not re.fullmatch('[a-f0-9]{64}',trusted_jxe_sha):
+                  return result('BLOCKED_NO_TRUSTED_P0352_FINGERPRINT')
+              if actual_jxe_sha!=trusted_jxe_sha:
+                  return result('REJECT_JXE_FINGERPRINT')
+              return result('METADATA_MATCH_ONLY_NOT_QNX_ABI_PROOF')
+          def digest(path):
+              h=hashlib.sha256()
+              with open(path,'rb') as f:
+                  for b in iter(lambda:f.read(1024*1024),b''): h.update(b)
+              return h.hexdigest()
+          if __name__=='__main__':
+              p=argparse.ArgumentParser()
+              p.add_argument('manifest');p.add_argument('j9');p.add_argument('jxe')
+              p.add_argument('--trusted-jxe-sha',default='')
+              a=p.parse_args()
+              with open(a.manifest,'rb') as f: manifest=f.read(2*1024*1024+1)
+              if len(manifest)>2*1024*1024: p.error('manifest exceeds limit')
+              with open(a.j9,'rb') as f: header=f.read(52)
+              print(json.dumps(inspect(manifest,header,digest(a.jxe),a.trusted_jxe_sha),indent=2))
+          PY
+          cat > verify.py <<'PY'
+          import os,struct,hashlib,json
+          from gate import inspect,TARGET
+          n=int(os.environ['CASE'])
+          manifest=('release = "'+TARGET+'"\n').encode()
+          h=bytearray(52);h[:7]=b'\x7fELF\x01\x01\x01';struct.pack_into('<HHI',h,16,2,42,1)
+          actual=hashlib.sha256(b'synthetic JXE A').hexdigest();ref=actual
+          if n==1: manifest=manifest.replace(b'P0352',b'P0395')
+          if n==2: manifest=manifest.replace(b'_CN_',b'_EU_')
+          if n==3: manifest=b'release = "MHI2_CN_AU57x_K1006_2"\n'
+          if n==4: manifest+=b'release = "HN+R_CN_AU_P0395"\n'
+          if n==5: manifest=b'# release = "HN+R_CN_AU_P0352"\n'
+          if n==6: struct.pack_into('<H',h,18,40)
+          if n==7: h[5]=2
+          if n==8: h=h[:20]
+          if n==9: ref=''
+          if n==10: actual=hashlib.sha256(b'synthetic JXE B').hexdigest()
+          if n==11: manifest+=b'release = invalid\n'
+          expected=['METADATA_MATCH_ONLY_NOT_QNX_ABI_PROOF','REJECT_OTHER_RELEASE',
+                    'REJECT_OTHER_RELEASE','REJECT_OTHER_RELEASE','REJECT_AMBIGUOUS_RELEASE',
+                    'REJECT_AMBIGUOUS_RELEASE','REJECT_SH4_HEADER','REJECT_ELF_CLASS_ENDIAN',
+                    'REJECT_ELF_CLASS_ENDIAN','BLOCKED_NO_TRUSTED_P0352_FINGERPRINT',
+                    'REJECT_JXE_FINGERPRINT','REJECT_AMBIGUOUS_RELEASE'][n]
+          result=inspect(manifest,h,actual,ref)
+          assert result['status']==expected,result
+          assert result['safe_to_flash'] is False and result['j9_executed'] is False
+          result.update(case=n,evidence='SYNTHETIC_FIXTURE_ONLY')
+          print(json.dumps(result,indent=2))
+          open('result.json','w').write(json.dumps(result,indent=2))
+          PY
+          python3 verify.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R12.97-P0352-case-${{ matrix.case }}
+          path: |
+            gate.py
+            result.json
