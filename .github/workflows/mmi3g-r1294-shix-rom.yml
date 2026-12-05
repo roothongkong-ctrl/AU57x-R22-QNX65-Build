@@ -41,11 +41,20 @@ jobs:
            assert 'QMP' in recv()
            call('qmp_capabilities')
            assert call('query-cpus-fast')
+           before=call('human-monitor-command',{'command-line':'info registers'})
            call('cont');time.sleep(.2);call('stop')
            regs=call('human-monitor-command',{'command-line':'info registers'})
            print(regs)
-           assert re.search(r'\bR0\s*=\s*(?:0x)?0*2a\b',regs,re.I),regs
-           print('SHIX bare-metal CPU execution confirmed, R0=42. NOT QNX or OEM BIOS.')
+           def reg(text,name):
+            m=re.search(r'\b'+name+r'\s*=\s*0x([0-9a-f]+)\b',text,re.I)
+            assert m,(name,text)
+            return int(m[1],16)
+           # QEMU gregs[16] is R0_BANK1. Active bank selected by SR.MD and SR.RB.
+           sr=reg(regs,'sr')
+           active='r16' if sr&0x60000000==0x60000000 else 'r0'
+           assert reg(before,active)==0
+           assert reg(regs,active)==42 and reg(regs,'pc')==0xa0000002,regs
+           print('SHIX bare-metal CPU execution confirmed:',active,'=42, SR=',hex(sr),'NOT QNX or OEM BIOS.')
            call('quit')
           finally:
            if p.poll() is None:p.kill()
