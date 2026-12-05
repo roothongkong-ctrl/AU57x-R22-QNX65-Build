@@ -1,0 +1,356 @@
+name: MMI3G R12.94 emulator lab - SH4 J9 intake graphics
+on:
+  push:
+    branches: [mmi3g-qnx632-lab]
+    paths: ['.github/workflows/mmi3g-r1294-emulator.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sh4:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        case: [0, 1, 2, 3, 4, 5]
+    steps:
+      - name: Install real QEMU and SH4 cross tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-misc qemu-user binutils-sh4-linux-gnu
+      - name: Execute emulator probes
+        env:
+          CASE: ${{ matrix.case }}
+        run: |
+          cat > qmp.py <<'SRC'
+          import json,subprocess,sys
+          machine=sys.argv[1]
+          p=subprocess.Popen(['qemu-system-sh4','-M',machine,'-display','none','-serial','none','-monitor','none','-S','-qmp','stdio','-nodefaults'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+          def recv():
+           while True:
+            s=p.stdout.readline()
+            if not s:raise RuntimeError(p.stderr.read())
+            a=json.loads(s)
+            if 'event' not in a:return a
+          def call(cmd):
+           p.stdin.write(json.dumps({'execute':cmd})+'\n');p.stdin.flush()
+           a=recv();assert 'return' in a,a
+           return a['return']
+          try:
+           assert 'QMP' in recv()
+           call('qmp_capabilities')
+           state=call('query-status');assert not state['running'],state
+           cpus=call('query-cpus-fast');assert cpus
+           print('REAL QEMU machine instantiated (paused, no QNX boot)',machine,state,cpus,flush=True)
+           call('quit')
+          finally:
+           if p.poll() is None:p.kill()
+           p.wait()
+          SRC
+          cat > probe.S <<'SRC'
+          .text
+          .global _start
+          _start:
+           mov #7,r4
+           mov #5,r0
+           add r0,r4
+           mov #1,r3
+           trapa #0x10
+          SRC
+          cat > endian.S <<'SRC'
+          .text
+          .global _start
+          _start:
+           mov.l value,r1
+           mov.b @r1,r4
+           extu.b r4,r4
+           mov #1,r3
+           trapa #0x10
+           .align 2
+          value: .long data
+          data: .long 0x01020304
+          SRC
+          case "$CASE" in
+            0) qemu-system-sh4 --version; qemu-system-sh4 -machine help | tee machines.txt; grep -w r2d machines.txt; grep -w shix machines.txt;;
+            1) timeout 20 python3 qmp.py r2d;;
+            2) timeout 20 python3 qmp.py shix;;
+            3) sh4-linux-gnu-as -little -o probe.o probe.S; sh4-linux-gnu-ld -EL -static -o probe probe.o; readelf -h probe; rc=0; qemu-sh4 ./probe || rc=$?; test "$rc" -eq 12; echo "SH4 Linux syscall exit 12 verified";;
+            4) sh4-linux-gnu-as -little -o endian.o endian.S; sh4-linux-gnu-ld -EL -static -o endian endian.o; rc=0; qemu-sh4 ./endian || rc=$?; test "$rc" -eq 4; echo "SH4 little-endian memory load verified";;
+            5) sh4-linux-gnu-as -big -o endian.o endian.S; sh4-linux-gnu-ld -EB -static -o endian endian.o; rc=0; qemu-sh4eb ./endian || rc=$?; test "$rc" -eq 1; echo "SH4 big-endian comparison verified (not vehicle ABI)";;
+          esac
+  j9-intake:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        case: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - name: Verify J9 runtime prerequisites only (synthetic ELF headers)
+        run: |
+          cat > gate.py <<'SRC'
+          """No execution of candidate ELF. Only a minimal intake gate, not full ABI proof."""
+          import pathlib,struct
+          REQUIRED=('j9','libj9vm23.so','libj9bcv23.so','libj9dyn23.so','libj9gc23.so','libj9prt23.so','libj9thr23.so','libjclfoun10_23.so')
+          def inspect(root):
+           root=pathlib.Path(root)
+           absent=[n for n in REQUIRED if not (root/n).is_file()]
+           if absent:return 'BLOCKED_MISSING_RUNTIME'
+           for n in REQUIRED:
+            p=root/n
+            if p.is_symlink():return 'BLOCKED_SYMLINK'
+            b=p.read_bytes()[:52]
+            if len(b)<52 or b[:4]!=b'\x7fELF':return 'BLOCKED_NOT_ELF'
+            if b[4]!=1:return 'BLOCKED_NOT_ELF32'
+            if b[5]!=1:return 'BLOCKED_ENDIAN'
+            if struct.unpack_from('<H',b,18)[0]!=42:return 'BLOCKED_MACHINE'
+            if struct.unpack_from('<H',b,16)[0] not in (2,3):return 'BLOCKED_ELF_TYPE'
+           return 'HEADER_ONLY_QNX_ABI_UNVERIFIED'
+          SRC
+          cat > test_gate.py <<'SRC'
+          import pathlib,struct,sys,tempfile
+          from gate import inspect,REQUIRED
+          n=int(sys.argv[1])
+          with tempfile.TemporaryDirectory() as d:
+           r=pathlib.Path(d); h=bytearray(52);h[:7]=b'\x7fELF\x01\x01\x01'
+           struct.pack_into('<HH',h,16,3,42)
+           for f in REQUIRED:(r/f).write_bytes(h)
+           if n==0:(r/'j9').unlink()
+           if n==1:(r/'libj9vm23.so').unlink()
+           if n==2:(r/'j9').write_bytes(b'not elf')
+           if n in (3,4,5,6):
+            b=bytearray(h)
+            if n==3:b[4]=2
+            if n==4:b[5]=2
+            if n==5:struct.pack_into('<H',b,18,62)
+            if n==6:struct.pack_into('<H',b,16,1)
+            (r/'j9').write_bytes(b)
+           want=['BLOCKED_MISSING_RUNTIME','BLOCKED_MISSING_RUNTIME','BLOCKED_NOT_ELF','BLOCKED_NOT_ELF32','BLOCKED_ENDIAN','BLOCKED_MACHINE','BLOCKED_ELF_TYPE','HEADER_ONLY_QNX_ABI_UNVERIFIED'][n]
+           got=inspect(r);assert got==want,(got,want)
+           print('J9 intake fixture:',got,'(not actual J9)')
+          SRC
+          python3 test_gate.py "${{ matrix.case }}"
+  graphics:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        case: [0, 1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+      - name: Execute real adapter with PNG decoding and pixel fixtures
+        run: |
+          mkdir -p "$(dirname 'src/de/audi/tghu/hmi/view/PageWallpaper.java')"
+          cat > 'src/de/audi/tghu/hmi/view/PageWallpaper.java' <<'JAVA'
+          package de.audi.tghu.hmi.view;
+          import fi.hybrid.hwg.Bitmap;
+          import fi.hybrid.hwg.Graphics;
+          /** CCNN / 匆匆那年. R12.81 research only; no native class injection. */
+          public final class PageWallpaper extends DecoratorWidget {
+              private final boolean geometry;
+              private int original, page;
+              private String path;
+              private Graphics owner;
+              private Bitmap picture;
+              private boolean active, attempted, attached, scaleChanged;
+              public PageWallpaper(int x,int y,int w,int h) {
+                  super(x,y,w,h);
+                  geometry=x==0 && y==0 && w==800 && h==480;
+              }
+              private int identify() {
+                  int[] ids=getBitmapIndices();
+                  if(!geometry || getWidth()!=800 || getHeight()!=480 || getDepth()!=500 || getModelID()!=0 || model!=null || ids==null) return 0;
+                  if(ids.length==1 && ids[0]==8088) return 8088;
+                  if(ids.length==4 && ids[0]==8732 && ids[1]==-1 && ids[2]==-1 && ids[3]==-1) return 8732;
+                  return 0;
+              }
+              private String route(int p,int id) {
+                  if(p==59 && id==8732) return "/mnt/persistence/ccnn-wallpapers/main.png";
+                  if(id==8088) switch(p) {
+                      case 10004: case 10012: return "/mnt/persistence/ccnn-wallpapers/radio.png";
+                      case 20045: case 20109: case 20115: case 20136: case 20204: case 20231: return "/mnt/persistence/ccnn-wallpapers/music.png";
+                      default: break;
+                  }
+                  return null;
+              }
+              public void connected(InitializationContext c) {
+                  if(!attached) {
+                      attached=true;
+                      original=identify();
+                      try {
+                          if(c!=null && c.getTerminalID()==0) {
+                              page=c.getScreenID(); path=route(page,original);
+                              if(path!=null) { owner=c.getHWGManager().getGraphicsHWG(); active=owner!=null; }
+                          }
+                      } catch(RuntimeException e) { active=false; }
+                  } else {
+                      try { if(c==null || c.getTerminalID()!=0 || c.getScreenID()!=page || c.getHWGManager().getGraphicsHWG()!=owner) active=false; }
+                      catch(RuntimeException e) { active=false; }
+                  }
+                  try { super.connected(c); } catch(RuntimeException e) { active=false; throw e; }
+              }
+              protected Bitmap getCurrentBitmap() {
+                  if(active && identify()==original && owner!=null) {
+                      if(!attempted) {
+                          attempted=true;
+                          Bitmap loaded=null;
+                          try {
+                              loaded=owner.createBitmap(1,path,false);
+                              if(loaded!=null && loaded.getWidth()==800 && loaded.getHeight()==480) { picture=loaded; loaded=null; }
+                          } catch(RuntimeException e) { }
+                          if(loaded!=null) {
+                              try { owner.destroyDrawable(loaded); } catch(RuntimeException e) { picture=loaded; active=false; }
+                          }
+                      }
+                      if(active && picture!=null) { setScaleFactor(1.0f,1.0f); scaleChanged=true; return picture; }
+                  }
+                  restoreScale();
+                  return super.getCurrentBitmap();
+              }
+              private void restoreScale() {
+                  if(scaleChanged) { setScaleFactor(original==8088?800.0f:1.0f,original==8088?480.0f:1.0f); scaleChanged=false; }
+              }
+              public void disconnecting() {
+                  active=false;
+                  super.disconnecting();
+                  restoreScale();
+                  if(picture!=null && owner!=null) { owner.destroyDrawable(picture); picture=null; }
+                  owner=null; path=null; original=0; page=0; attempted=false; attached=false;
+              }
+          }
+          JAVA
+          mkdir -p "$(dirname 'fixtures/de/audi/atip/hmi/modelaccess/HMIModelGUI.java')"
+          cat > 'fixtures/de/audi/atip/hmi/modelaccess/HMIModelGUI.java' <<'JAVA'
+          package de.audi.atip.hmi.modelaccess; public interface HMIModelGUI {}
+          JAVA
+          mkdir -p "$(dirname 'fixtures/de/audi/tghu/hmi/view/HWGManager.java')"
+          cat > 'fixtures/de/audi/tghu/hmi/view/HWGManager.java' <<'JAVA'
+          package de.audi.tghu.hmi.view;
+          import fi.hybrid.hwg.Graphics;
+          public class HWGManager { Graphics g; public HWGManager(Graphics g){this.g=g;} public Graphics getGraphicsHWG(){return g;} }
+          JAVA
+          mkdir -p "$(dirname 'fixtures/de/audi/tghu/hmi/view/InitializationContext.java')"
+          cat > 'fixtures/de/audi/tghu/hmi/view/InitializationContext.java' <<'JAVA'
+          package de.audi.tghu.hmi.view;
+          public class InitializationContext { int screen,terminal; HWGManager manager; public InitializationContext(int s,int t,HWGManager m){screen=s;terminal=t;manager=m;} public int getTerminalID(){return terminal;} public int getScreenID(){return screen;} public HWGManager getHWGManager(){return manager;} }
+          JAVA
+          mkdir -p "$(dirname 'fixtures/de/audi/tghu/hmi/view/DecoratorWidget.java')"
+          cat > 'fixtures/de/audi/tghu/hmi/view/DecoratorWidget.java' <<'JAVA'
+          package de.audi.tghu.hmi.view;
+          import fi.hybrid.hwg.Bitmap;
+          public class DecoratorWidget { protected de.audi.atip.hmi.modelaccess.HMIModelGUI model; int w,h,depth=0,modelID,type; int[] ids; float sx=1,sy=1; boolean detached; boolean failDetach; Bitmap stock=new Bitmap(1,1); public DecoratorWidget(int x,int y,int w,int h){this.w=w;this.h=h;} public void setDepth(int d){depth=d;} public void setBitmaps(int[] a){ids=a;} public void setDecoratorType(int t){type=t;} public int getWidth(){return w;} public int getHeight(){return h;} public int getDepth(){return depth;} public int getModelID(){return modelID;} public int[] getBitmapIndices(){return ids;} public void setScaleFactor(float x,float y){sx=x;sy=y;} public void connected(InitializationContext c){detached=false;} protected Bitmap getCurrentBitmap(){return stock;} public void disconnecting(){if(failDetach)throw new RuntimeException();detached=true;} }
+          JAVA
+          mkdir -p "$(dirname 'fixtures/fi/hybrid/hwg/Drawable.java')"
+          cat > 'fixtures/fi/hybrid/hwg/Drawable.java' <<'JAVA'
+          package fi.hybrid.hwg; public class Drawable {}
+          JAVA
+          mkdir -p "$(dirname 'fixtures/fi/hybrid/hwg/Bitmap.java')"
+          cat > 'fixtures/fi/hybrid/hwg/Bitmap.java' <<'JAVA'
+          package fi.hybrid.hwg;
+          public class Bitmap extends Drawable { public final int w,h; public boolean freed; public Bitmap(int w,int h){this.w=w;this.h=h;} public int getWidth(){return w;} public int getHeight(){return h;} }
+          JAVA
+          mkdir -p "$(dirname 'fixtures/fi/hybrid/hwg/Graphics.java')"
+          cat > 'fixtures/fi/hybrid/hwg/Graphics.java' <<'JAVA'
+          package fi.hybrid.hwg;
+          public class Graphics { public int loads,releases,mode; public boolean failRelease; public String path; public Bitmap last; public Bitmap createBitmap(int f,String p,boolean flag){if(f!=1||flag)throw new AssertionError();loads++;path=p;if(mode==1)return null;if(mode==2)throw new RuntimeException();return last=new Bitmap(mode==3?1:800,480);} public void destroyDrawable(Drawable d){if(failRelease)throw new RuntimeException();Bitmap b=(Bitmap)d;if(b.freed)throw new AssertionError();b.freed=true;releases++;} }
+          JAVA
+          mkdir -p "$(dirname 'fixtures/de/audi/tghu/hmi/view/BridgeTest.java')"
+          cat > 'fixtures/de/audi/tghu/hmi/view/BridgeTest.java' <<'JAVA'
+          package de.audi.tghu.hmi.view;
+          import fi.hybrid.hwg.*;
+          public class BridgeTest {
+           static void ck(boolean x){if(!x)throw new AssertionError();}
+           public static void main(String[] a){
+            int n=Integer.parseInt(a[0]); int[] pages={59,10004,10012,20045,20109,20115,20136,20204,20231};
+            int page=pages[n%9], id=page==59?8732:8088, terminal=0, x=0;
+            if(n>=9&&n<=13)terminal=n-8;
+            if(n==14){page=60303;id=8732;} if(n==15)page=110203;
+            if(n==16)x=1; if(n==17)id=8732;
+            Graphics g=new Graphics(); HWGManager mgr=new HWGManager(g);
+            DecoratorWidget w=new PageWallpaper(x,0,800,480);
+            w.setDecoratorType(1);w.setBitmaps(id==8732?new int[]{8732,-1,-1,-1}:new int[]{id});w.setDepth(500);
+            if(id==8088)w.setScaleFactor(800,480);
+            if(n==18)g.mode=1;
+            boolean custom=n<9||n==19;
+            w.connected(new InitializationContext(page,terminal,mgr));
+            ck((w.getCurrentBitmap()!=w.stock)==custom);
+            ck(g.loads==(custom||n==18?1:0));
+            if(custom){ck(w.sx==1&&w.sy==1);ck(g.path.endsWith(page==59?"main.png":page<20000?"radio.png":"music.png"));}
+            if(n==19){w.connected(new InitializationContext(page,2,mgr));ck(w.getCurrentBitmap()==w.stock);ck(w.sx==800&&w.sy==480);}
+            w.disconnecting();ck(g.releases==(custom?1:0));
+            System.out.println("PASS R12.81 case "+n+" screen="+page+" terminal="+terminal+" host fixture");
+           }
+          }
+          JAVA
+          cat > fixtures/fi/hybrid/hwg/Graphics.java <<'SRC'
+          package fi.hybrid.hwg;
+          import java.awt.image.BufferedImage;
+          import javax.imageio.ImageIO;
+          import java.io.*;
+          public class Graphics {
+           public int loads,releases,mode; public boolean failRelease; public String path; public Bitmap last;
+           public Bitmap createBitmap(int f,String p,boolean flag){
+            if(f!=1||flag)throw new AssertionError(); loads++;path=p;
+            try { BufferedImage im=ImageIO.read(new File(System.getProperty("assets"),new File(p).getName()));
+              if(im==null)return null; last=new Bitmap(im.getWidth(),im.getHeight());last.image=im;return last;
+            }catch(IOException e){return null;}
+           }
+           public void destroyDrawable(Drawable d){Bitmap b=(Bitmap)d;if(b.freed)throw new AssertionError();b.freed=true;releases++;}
+          }
+          SRC
+          cat > fixtures/fi/hybrid/hwg/Bitmap.java <<'SRC'
+          package fi.hybrid.hwg;
+          public class Bitmap extends Drawable {
+           public final int w,h; public boolean freed; public java.awt.image.BufferedImage image;
+           public Bitmap(int w,int h){this.w=w;this.h=h;} public int getWidth(){return w;} public int getHeight(){return h;}
+          }
+          SRC
+          cat > fixtures/de/audi/tghu/hmi/view/PixelTest.java <<'SRC'
+          package de.audi.tghu.hmi.view;
+          import fi.hybrid.hwg.*;
+          import java.awt.image.BufferedImage;
+          import java.awt.Color;
+          import java.awt.Graphics2D;
+          import javax.imageio.ImageIO;
+          import java.io.*;
+          public class PixelTest {
+           public static void main(String[] args)throws Exception {
+            int n=Integer.parseInt(args[0]);File dir=new File("wallpaper-fixtures");dir.mkdirs();
+            System.setProperty("assets",dir.getAbsolutePath());
+            int[] pages={59,10012,20136,60303,10012,20136};
+            int p=pages[n], id=(p==59||p==60303)?8732:8088;
+            String[] names={"main.png","radio.png","music.png"};
+            Color[] colors={Color.RED,Color.GREEN,Color.BLUE};
+            for(int i=0;i<3;i++){BufferedImage img=new BufferedImage(n==4&&i==1?1:800,480,BufferedImage.TYPE_INT_RGB);
+              Graphics2D draw=img.createGraphics();draw.setColor(colors[i]);draw.fillRect(0,0,img.getWidth(),480);draw.dispose();ImageIO.write(img,"png",new File(dir,names[i]));}
+            if(n==5){FileOutputStream f=new FileOutputStream(new File(dir,"music.png"));f.write(0);f.close();}
+            fi.hybrid.hwg.Graphics g=new fi.hybrid.hwg.Graphics();
+            DecoratorWidget w=new PageWallpaper(0,0,800,480);w.setDepth(500);w.setBitmaps(id==8732?new int[]{8732,-1,-1,-1}:new int[]{8088});if(id==8088)w.setScaleFactor(800,480);
+            w.stock.image=new BufferedImage(1,1,BufferedImage.TYPE_INT_RGB);w.stock.image.setRGB(0,0,Color.GRAY.getRGB());
+            w.connected(new InitializationContext(p,0,new HWGManager(g)));Bitmap b=w.getCurrentBitmap();
+            BufferedImage screen=new BufferedImage(800,480,BufferedImage.TYPE_INT_RGB);Graphics2D draw=screen.createGraphics();
+            draw.drawImage(b.image,0,0,(int)(b.w*w.sx),id==8732&&b==w.stock?480:(int)(b.h*w.sy),null);
+            draw.setColor(Color.WHITE);draw.fillRect(0,0,80,30);draw.dispose();
+            int expected=n<3?colors[n].getRGB():Color.GRAY.getRGB();
+            if(n==3){if(g.loads!=0||b!=w.stock)throw new AssertionError("stock not preserved");}
+            else if(screen.getRGB(400,240)!=expected)throw new AssertionError("pixel mismatch "+n);
+            if(screen.getRGB(10,10)!=Color.WHITE.getRGB())throw new AssertionError("foreground overlay");
+            if(n<3 && (b==w.stock||w.sx!=1||w.sy!=1))throw new AssertionError("custom scale");
+            if(n>=4 && (b!=w.stock||w.sx!=800||w.sy!=480))throw new AssertionError("fallback");
+            w.disconnecting();ImageIO.write(screen,"png",new File("preview.png"));
+            System.out.println("PIXEL FIXTURE PASS "+n+"; host Java2D, not native HWG");
+           }
+          }
+          SRC
+          mkdir -p build
+          javac -encoding UTF-8 -d build $(find src fixtures -name '*.java' ! -name BridgeTest.java)
+          java -Djava.awt.headless=true -Xverify:all -cp build de.audi.tghu.hmi.view.PixelTest "${{ matrix.case }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R12.94-host-preview-${{ matrix.case }}
+          path: preview.png
