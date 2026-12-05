@@ -1,0 +1,131 @@
+name: NAS QNX complete manifest gate (synthetic fixtures only)
+on:
+  push:
+    branches: [nas-offline-signature-cloud-review]
+    paths: ['.github/workflows/nas-qnx-manifest-gate.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-qnx-probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 160
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare signed directory fixtures and host gate test
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p native-probe/report
+          cd native-probe
+          curl -fLsS --retry 3 https://www.bearssl.org/bearssl-0.6.tar.gz -o bearssl.tar.gz
+          echo '6705bba1714961b41a728dfc5debbe348d2966c117649392f8c8139efc83ff14  bearssl.tar.gz' | sha256sum -c -
+          tar xzf bearssl.tar.gz
+          cp ../nas-review/generic_manifest_gate.c gate.c
+          python3 - <<'PY'
+          import pathlib, subprocess, tempfile, hashlib
+          P=pathlib.Path
+          with tempfile.TemporaryDirectory() as tmp:
+              key=P(tmp)/'key'
+              subprocess.run(['openssl','genpkey','-algorithm','RSA','-pkeyopt','rsa_keygen_bits:3072','-out',str(key)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+              mod=subprocess.check_output(['openssl','rsa','-in',str(key),'-noout','-modulus']).decode().strip().split('=')[1]
+              with open('test_public.h','w') as f:
+                  for n,b in [('pub_n',bytes.fromhex(mod)),('pub_e',bytes.fromhex('010001'))]:
+                      f.write('static const unsigned char '+n+'[] = {'+','.join(str(x) for x in b)+'};\n')
+              original={'image.png':b'picture','sub/core.jar':b'compiled-fixture','config.txt':b'3888'}
+              cases=['valid','tamper','missing','extra','bad-signature','truncated','case-alias','duplicate','unsorted','empty-dir']
+              for case in cases:
+                  root=P('fixtures')/case
+                  root.mkdir(parents=True)
+                  rows=[hashlib.sha256(v).hexdigest()+' '+n+'\n' for n,v in sorted(original.items())]
+                  if case=='duplicate': rows.insert(1,rows[0])
+                  if case=='unsorted': rows[0],rows[1]=rows[1],rows[0]
+                  (root/'fixture.manifest').write_text('SIGNED-FIXTURE-V1\n'+''.join(rows))
+                  subprocess.run(['openssl','dgst','-sha256','-sign',str(key),'-out',str(root/'fixture.sig'),str(root/'fixture.manifest')],check=True)
+                  for n,v in original.items():
+                      if case=='missing' and n=='image.png':continue
+                      p=root/n;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(b'altered' if case=='tamper' and n=='image.png' else v)
+                  if case=='extra':(root/'extra.bin').write_bytes(b'extra')
+                  if case=='case-alias':(root/'IMAGE.PNG').write_bytes(b'alias')
+                  if case=='empty-dir':(root/'unexpected').mkdir()
+                  if case=='bad-signature':
+                      s=bytearray((root/'fixture.sig').read_bytes());s[0]^=1;(root/'fixture.sig').write_bytes(s)
+                  if case=='truncated':
+                      p=root/'fixture.sig';p.write_bytes(p.read_bytes()[:-1])
+          PY
+          cat > probe.c <<'C'
+          #include "gate.c"
+          int main(void) {
+              static const char *cases[]={"valid","tamper","missing","extra","bad-signature","truncated","case-alias","duplicate","unsorted","empty-dir"};
+              unsigned i;char path[512];char *args[2];int rc;
+              args[0]="gate";args[1]=path;
+              for(i=0;i<sizeof cases/sizeof cases[0];i++){
+              #ifdef __QNXNTO__
+                  snprintf(path,sizeof path,"/nas-fixtures/%s",cases[i]);
+              #else
+                  snprintf(path,sizeof path,"fixtures/%s",cases[i]);
+              #endif
+                  rc=gate_main(2,args);
+                  if((rc==0)!=(i==0)){printf("CASE_FAILED %s %d\n",cases[i],rc);return 1;}
+                  printf("CASE_OK %s %d\n",cases[i],rc);
+              }
+              puts("NAS_MANIFEST_GATE_10_CASES_OK");return 0;
+          }
+          C
+          make -C bearssl-0.6 -j2 build/libbearssl.a > report/host-library.log 2>&1
+          cc -std=c99 -O2 -Ibearssl-0.6/inc probe.c bearssl-0.6/build/libbearssl.a -o probe-host
+          ./probe-host | tee report/host.txt
+      - name: Reuse existing QNX 6.5 ARMv7 toolchain method
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth=1 https://github.com/luka-dev/qnx65-armv7-toolchain.git /tmp/qnx65-toolchain
+          git -C /tmp/qnx65-toolchain rev-parse HEAD | tee native-probe/report/toolchain-commit.txt
+          docker build --platform linux/amd64 --target base-env --build-arg BASE=base-8.5 -t au57x-qnx65-cc:8.5 /tmp/qnx65-toolchain 2>&1 | tee native-probe/report/toolchain.log
+          docker tag au57x-qnx65-cc:8.5 qnx65-armv7-toolchain:8.5
+      - name: Compile independent native verifier test
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --platform linux/amd64 -v "$GITHUB_WORKSPACE/native-probe":/src -w /src au57x-qnx65-cc:8.5 sh -ec '
+            CC=arm-unknown-nto-qnx6.5.0eabi-gcc
+            AR=arm-unknown-nto-qnx6.5.0eabi-ar
+            make -C bearssl-0.6 clean
+            make -C bearssl-0.6 -j2 CC="$CC" AR="$AR" CFLAGS="-O2 -fPIC -Wall -Wextra -DBR_USE_URANDOM=0 -DBR_USE_UNIX_TIME=0" build/libbearssl.a
+            "$CC" -std=c99 -D_QNX_SOURCE -O2 -march=armv7-a -mfpu=vfpv3-d16 -mfloat-abi=softfp -Ibearssl-0.6/inc probe.c bearssl-0.6/build/libbearssl.a -o probe-qnx
+          ' 2>&1 | tee native-probe/report/qnx-compile.log
+          file native-probe/probe-qnx | tee native-probe/report/file.txt
+      - name: Execute QNX QEMU independent RSA test, no OEM access
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-arm
+          python3 - /tmp/qnx65-toolchain/tests/qemu-run.sh /tmp/qnx65-toolchain/tests/qemu-run-nas.sh <<'PY'
+          from pathlib import Path
+          import sys
+          src=Path(sys.argv[1]).read_text()
+          a='cp "$BIN" "$WORK/$NAME"\n'
+          b=a+'cp -R "$NAS_FIXTURES" "$WORK/fixtures"\n'
+          assert src.count(a)==1
+          src=src.replace(a,b,1)
+          a='EOF\n\ndocker run --rm --platform=linux/amd64 -v "$WORK":/w'
+          b='EOF\n'
+          b+="printf '%s\\n' '[type=dir] /nas-fixtures' >> \"$WORK/test.build\"\n"
+          b+="(cd \"$WORK/fixtures\"; find . -mindepth 1 -type d | sort | cut -c3-) | while IFS= read -r p; do printf '[type=dir] /nas-fixtures/%s\\n' \"$p\"; done >> \"$WORK/test.build\"\n"
+          b+="(cd \"$WORK/fixtures\"; find . -type f | sort | cut -c3-) | while IFS= read -r p; do printf '[type=file perms=0444] /nas-fixtures/%s=fixtures/%s\\n' \"$p\" \"$p\"; done >> \"$WORK/test.build\"\n"
+          b+='\ndocker run --rm --platform=linux/amd64 -v "$WORK":/w'
+          assert src.count(a)==1
+          Path(sys.argv[2]).write_text(src.replace(a,b,1))
+          PY
+          chmod +x /tmp/qnx65-toolchain/tests/qemu-run-nas.sh
+          NAS_FIXTURES="$GITHUB_WORKSPACE/native-probe/fixtures" QEMU_RUN_SECS=25 QEMU_TIMEOUT=90 QEMU_KEEP_LOG="$GITHUB_WORKSPACE/native-probe/report/qnx-console.log" /tmp/qnx65-toolchain/tests/qemu-run-nas.sh "$GITHUB_WORKSPACE/native-probe/probe-qnx" 8.5 2>&1 | tee native-probe/report/runtime.txt
+          grep -Fq NAS_MANIFEST_GATE_10_CASES_OK native-probe/report/runtime.txt
+          echo 'QNX QEMU test only; not original J9 or vehicle integration' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nas-qnx-manifest-gate-logs-NO-INSTALL
+          path: native-probe/report/
+          if-no-files-found: warn
+          retention-days: 7
