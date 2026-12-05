@@ -1,0 +1,93 @@
+name: MMI3G R12.93 stock argument preservation
+on:
+  push:
+    branches: [mmi3g-qnx632-lab]
+    paths: ['.github/workflows/mmi3g-r1293-argv-plan.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  argv:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    env:
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - name: Test unchanged stock ImageRoot and exact bootpath replacement on fixture argv
+        run: |
+          cat > plan.py <<'PY'
+          """R12.93 offline argv planner, never launches J9 or writes vehicle files."""
+          STOCK='/lsd/lsd.jxe'
+          ROOT='/mnt/persistence/ccnn-wallpapers'
+          ADAPTER=ROOT+'/adapter.jar'
+          TRIAL=ROOT+'/trial.jxe'
+          APP='/lsd/AppDevelopment.jar'
+          TEXT='/lsd/texts.jar'
+          PREFIX='-Xbootclasspath:'
+          IMAGE='-DImageRoot=/lsd/images'
+          TICKET='TRIAL '+ADAPTER+' '+TRIAL
+          
+          def plan(argv,decision='',*,native_verified=False,recovery_verified=False):
+              # The caller must supply independently validated evidence, not user flags.
+              original=tuple(argv)
+              def stock(reason):return original,reason
+              if not(native_verified is True and recovery_verified is True):return stock('UNVERIFIED')
+              if decision!=TICKET:return stock('SKIP')
+              if len(original)<4 or original[0] not in ('j9','/j9/bin/j9') or original[-2:]!=('-jxe',STOCK):return stock('NOT_STOCK_NONMODULAR')
+              if original.count('-jxe')!=1:return stock('DUPLICATE_JXE')
+              paths=[i for i,a in enumerate(original) if a.startswith('-Xbootclasspath')]
+              if len(paths)!=1:return stock('BOOTPATH_COUNT')
+              idx=paths[0]
+              if idx!=len(original)-3 or not original[idx].startswith(PREFIX):return stock('BOOTPATH_POSITION')
+              cp=original[idx][len(PREFIX):].split(':')
+              if tuple(cp) not in ((STOCK,),(APP,STOCK),(TEXT,STOCK),(APP,TEXT,STOCK)):return stock('BOOTPATH_UNEXPECTED')
+              image=[a for a in original if a.startswith('-DImageRoot=')]
+              if image!=[IMAGE]:return stock('IMAGE_ROOT_UNEXPECTED')
+              # Preserve all original options and optional JARs, including ImageRoot.
+              changed=list(original);changed[idx]=PREFIX+':'.join(cp[:-1]+[ADAPTER,TRIAL]);changed[-1]=TRIAL
+              return tuple(changed),'TRIAL_PLAN_ONLY'
+          PY
+          cat > test_plan.py <<'PY'
+          from plan import *
+          import sys, json, pathlib
+          base=['j9','-DLOG=all=0','-Xmx13312k',IMAGE,PREFIX+STOCK,'-jxe',STOCK]
+          # local: use exact original startup script's intercepted argv if available
+          p=pathlib.Path('stock-argv.json')
+          if p.exists():base=json.loads(p.read_text())
+          n=int(sys.argv[1]);a=base[:];gate=TICKET;v=r=True;want='TRIAL_PLAN_ONLY'
+          idx=a.index(PREFIX+STOCK)
+          if n in (1,2,3):a[idx]=PREFIX+':'.join(({1:[APP],2:[TEXT],3:[APP,TEXT]}[n])+[STOCK])
+          if n==4:gate='STOCK MOUNT';want='SKIP'
+          if n==5:gate='';want='SKIP'
+          if n==6:gate=TICKET+'\nTRIAL evil';want='SKIP'
+          if n==7:v=False;want='UNVERIFIED'
+          if n==8:r=False;want='UNVERIFIED'
+          if n==9:a[-2:]=['de.dreisoft.lsd.LSD'];want='NOT_STOCK_NONMODULAR'
+          if n==10:a[idx]=PREFIX+'/lsd/DSITracer.jar:'+STOCK;want='BOOTPATH_UNEXPECTED'
+          if n==11:a[idx]=PREFIX+STOCK+':'+STOCK;want='BOOTPATH_UNEXPECTED'
+          if n==12:a[idx]=PREFIX+ADAPTER+':'+STOCK;want='BOOTPATH_UNEXPECTED'
+          if n==13:a.insert(1,'-Xbootclasspath/a:'+ADAPTER);want='BOOTPATH_COUNT'
+          if n==14:a.insert(1,PREFIX+STOCK);want='BOOTPATH_COUNT'
+          if n==15:a[a.index(IMAGE)]='-DImageRoot='+ROOT;want='IMAGE_ROOT_UNEXPECTED'
+          if n==16:a.insert(1,IMAGE);want='IMAGE_ROOT_UNEXPECTED'
+          if n==17:a.remove(IMAGE);want='IMAGE_ROOT_UNEXPECTED'
+          if n==18:a.insert(1,'-jxe');want='DUPLICATE_JXE'
+          if n==19:a.insert(-2,'-Dunexpected=true');want='BOOTPATH_POSITION'
+          before=tuple(a);out,reason=plan(a,gate,native_verified=v,recovery_verified=r)
+          assert reason==want,(n,reason,want)
+          assert tuple(a)==before
+          if want=='TRIAL_PLAN_ONLY':
+           assert out[-1]==TRIAL and out[idx]==a[idx].removesuffix(STOCK)+ADAPTER+':'+TRIAL
+           assert all(x==y for i,(x,y) in enumerate(zip(before,out)) if i not in (idx,len(a)-1))
+           assert IMAGE in out
+          else:assert out==before
+          assert plan(a,gate)[0]==before # production default is always original
+          print('PASS',n,reason)
+          PY
+          echo 'fb02312f4cd3e15c9003f450b04902c2acee275dbeb71e089ae3ebdcd776e89c  plan.py' | sha256sum -c -
+          echo '208375d4d1b2d3274c83265eb8adf5cd7296aa33c26d7a192591da2757274176  test_plan.py' | sha256sum -c -
+          python3 test_plan.py "$SHARD"
