@@ -1,0 +1,73 @@
+name: NAS K1006-2 exact firmware compatibility inventory
+on:
+  push:
+    branches: [nas-offline-signature-cloud-review]
+    paths: ['.github/workflows/nas-k1006-j9-inventory.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  exact-firmware-inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Reuse existing original K1006-2 firmware artifact (no redistribution)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p report original extracted
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15349102190" --jq '{id,name,expired,run_id:.workflow_run.id}' > report/input-artifact.json
+          python3 - <<'PY'
+          import json
+          m=json.load(open('report/input-artifact.json'))
+          assert m['name']=='Audi-K1006-2-original' and not m['expired'], m
+          PY
+          runid=$(python3 -c 'import json;print(json.load(open("report/input-artifact.json"))["run_id"])')
+          gh run download "$runid" -R "$GITHUB_REPOSITORY" -n Audi-K1006-2-original -D original
+          archive=$(find original -type f -name '*.7z' -print -quit)
+          test -n "$archive"
+          sha256sum "$archive" | awk '{print $1}' > report/firmware-archive.sha256
+          7z x "$archive" -oextracted 'MMX2/*.img' 'RCC/*.ifs' -r -y >/dev/null
+      - name: Scan runtime indicators with up to 20 workers, metadata only
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import concurrent.futures, pathlib, mmap, json, hashlib, re
+          root=pathlib.Path('extracted')
+          files=sorted(p for p in root.rglob('*') if p.is_file() and p.stat().st_size)
+          if not files: raise SystemExit('No original images extracted')
+          needles=['MHI2_CN_AU57x_K1006_2','QNX 6.5','libj9vm','libj9jit','libj9','j9vm','j9.exe','j9','java/lang/Object','java/math/BigInteger','java/security/MessageDigest','java/security/Signature','SHA256withRSA','SHA-256','SHA256','modPow','java.security','rt.jar','classes.zip','java.home','javax/crypto','libcrypto.so','libssl.so','OpenSSL','JXE','CVM']
+          def scan(p):
+              with p.open('rb') as f:
+                  with mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ) as m:
+                      found={}
+                      for token in needles:
+                          if token=='j9':
+                              # Avoid claiming arbitrary two-byte occurrences as runtime evidence.
+                              variants=[b'/j9\x00',b'/j9 ',b'/j9\n']
+                          else:
+                              variants=[token.encode('ascii'),token.encode('utf-16le')]
+                          count=sum(1 for v in variants if m.find(v)>=0)
+                          if count: found[token]=count
+                      # Header hints only: these do not prove file boundaries or executable compatibility.
+                      return {'image':str(p.relative_to(root)),'size':len(m),'sha256':hashlib.sha256(m).hexdigest(),'indicators':found}
+          with concurrent.futures.ThreadPoolExecutor(max_workers=20) as e:
+              rows=list(e.map(scan,files))
+          result={'target':'MHI2_CN_AU57x_K1006_2','source':'existing exact-named original archive; identity string checked separately','scope':'static raw-image indicator scan, compressed sections may hide indicators; no runtime or class library compatibility proof','workers':min(20,len(files)),'images':rows}
+          pathlib.Path('report/firmware-runtime-inventory.json').write_text(json.dumps(result,indent=2))
+          print('Images scanned:',len(rows))
+          print('Target image marker present:',any('MHI2_CN_AU57x_K1006_2' in r['indicators'] for r in rows))
+          print('J9-specific library indicators:',sum(any(k in r['indicators'] for k in ('libj9vm','libj9jit','libj9','j9vm')) for r in rows))
+          print('No OEM bytes exported; exact J9 execution remains unverified.')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nas-k1006-j9-indicator-report-NO-INSTALL
+          path: report/
+          if-no-files-found: warn
+          retention-days: 7
