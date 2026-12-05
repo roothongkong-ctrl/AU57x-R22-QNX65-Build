@@ -1,0 +1,45 @@
+name: NAS QNX stage compile retry only
+on:
+  push:
+    branches: [nas-offline-signature-cloud-review]
+    paths: ['.github/workflows/nas-native-stage-retry.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  qnx-compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 160
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reuse previous successful test inputs, only update fixed stage source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download 47463790160 -R "$GITHUB_REPOSITORY" -n native-stage-test-input -D stage-review
+          cp nas-review/native_stage_probe.c stage-review/native_stage_probe.c
+      - name: Reuse QNX ARMv7 toolchain and compile actual new native stage
+        run: |
+          set -euo pipefail
+          mkdir -p stage-review/report
+          tar xzf stage-review/bearssl.tar.gz -C stage-review
+          git clone --depth=1 https://github.com/luka-dev/qnx65-armv7-toolchain.git /tmp/qnx65-toolchain
+          git -C /tmp/qnx65-toolchain rev-parse HEAD > stage-review/report/toolchain-commit.txt
+          docker build --platform linux/amd64 --target base-env --build-arg BASE=base-8.5 -t au57x-qnx65-cc:8.5 /tmp/qnx65-toolchain 2>&1 | tee stage-review/report/toolchain.log
+          docker run --rm --platform linux/amd64 -v "$GITHUB_WORKSPACE/stage-review":/src -w /src au57x-qnx65-cc:8.5 sh -ec '
+            CC=arm-unknown-nto-qnx6.5.0eabi-gcc
+            AR=arm-unknown-nto-qnx6.5.0eabi-ar
+            make -C bearssl-0.6 -j2 CC="$CC" AR="$AR" CFLAGS="-O2 -fPIC -Wall -Wextra -DBR_USE_URANDOM=0 -DBR_USE_UNIX_TIME=0" build/libbearssl.a
+            "$CC" -std=c99 -D_QNX_SOURCE -Wall -Wextra -Werror -O2 -march=armv7-a -mfpu=vfpv3-d16 -mfloat-abi=softfp -Ibearssl-0.6/inc main.c native_stage_probe.c generic_manifest_gate.c bearssl-0.6/build/libbearssl.a -o stage-qnx
+          ' 2>&1 | tee stage-review/report/compile.log
+          file stage-review/stage-qnx | tee stage-review/report/file.txt
+          echo 'COMPILE ONLY. Writable QNX private staging filesystem and actual entry still unverified.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nas-native-stage-qnx-compile-log
+          path: stage-review/report
+          if-no-files-found: warn
+          retention-days: 7
