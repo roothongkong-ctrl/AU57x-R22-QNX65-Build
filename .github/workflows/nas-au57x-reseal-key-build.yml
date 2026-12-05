@@ -1,0 +1,67 @@
+name: NAS AU57x revised trial key build only
+on:
+  push:
+    branches: [nas-offline-signature-cloud-review]
+    paths: ['.github/workflows/nas-au57x-reseal-key-build.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  qnx-compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 160
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reuse previous successful test inputs, only update fixed stage source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download 47463790160 -R "$GITHUB_REPOSITORY" -n native-stage-test-input -D stage-review
+          cp nas-review/native_stage_probe.c stage-review/native_stage_probe.c
+          cd stage-review
+          python3 - <<'PY'
+          import pathlib, hashlib
+          p=pathlib.Path('generic_manifest_gate.c')
+          s=p.read_text()
+          for a,b in [('fixture.manifest','CCNN-signature.manifest'),('fixture.sig','CCNN-signature.sig'),('SIGNED-FIXTURE-V1','CCNN-SIGNED-PAYLOAD-V1')]:
+              assert s.count(a)==1
+              s=s.replace(a,b)
+          p.write_text(s)
+          n=bytes.fromhex('e748dc00149d11c03f48d0d3d1da1dc4afb7701fd0a0a92a654f92efe51ebd38db3a86548f6d2b3f49f076f4b85b3583e3e8621ec7c08e9d7de3ca47f54fd84438089fe2ea1ceb26794b8e2564ab34335a79c7277579fbd3f04b5451b168afa7637eccf83ae710fdabe371908e4ea46f73f3be958e3b925f57b7856c0dad993be5fa083b05905afcb58c0e990e89083a9f12f7e1980cd9113dde054b2062206d3332f76312e0d3429107834c0118d621615db63091a70ef9276c41fe248f4cbfa248ad848ca456e195b339815806dba31cd44f02ba1d5053971203eb3f16fd1a0761bbb317d9ef85792b37b1fa23c24ae4660fd8edd2ccf89973fd6ba5025f81d47adab23b5e7d56cc371cd695f4d1e441fa80d46c62e44f50dc7c0bbf7d1f8c1f9502bdc8ddf729b415913aae0122bc77f697b9cfe32a803695248fc32ab43e40d36c7ad25c6a5f16ff60466b4bf1a6cefaff959c814b83d9edb00181e0c98be3de033150061e51463301a208b96f3bfcdd1647197566bcd13e56adc919f88f')
+          assert len(n)==384
+          pathlib.Path('test_public.h').write_text('static const unsigned char pub_n[] = {'+','.join(map(str,n))+'};\nstatic const unsigned char pub_e[] = {1,0,1};\n')
+          pathlib.Path('gate-main.c').write_text('extern int gate_main(int,char **); int main(int argc,char **argv){return gate_main(argc,argv);}\n')
+          PY
+      - name: Reuse QNX ARMv7 toolchain and compile actual new native stage
+        run: |
+          set -euo pipefail
+          mkdir -p stage-review/report
+          tar xzf stage-review/bearssl.tar.gz -C stage-review
+          git clone --depth=1 https://github.com/luka-dev/qnx65-armv7-toolchain.git /tmp/qnx65-toolchain
+          git -C /tmp/qnx65-toolchain rev-parse HEAD > stage-review/report/toolchain-commit.txt
+          docker build --platform linux/amd64 --target base-env --build-arg BASE=base-8.5 -t au57x-qnx65-cc:8.5 /tmp/qnx65-toolchain 2>&1 | tee stage-review/report/toolchain.log
+          docker run --rm --platform linux/amd64 -v "$GITHUB_WORKSPACE/stage-review":/src -w /src au57x-qnx65-cc:8.5 sh -ec '
+            CC=arm-unknown-nto-qnx6.5.0eabi-gcc
+            AR=arm-unknown-nto-qnx6.5.0eabi-ar
+            make -C bearssl-0.6 -j2 CC="$CC" AR="$AR" CFLAGS="-O2 -fPIC -Wall -Wextra -DBR_USE_URANDOM=0 -DBR_USE_UNIX_TIME=0" build/libbearssl.a
+            "$CC" -std=c99 -D_QNX_SOURCE -Wall -Wextra -Werror -O2 -march=armv7-a -mfpu=vfpv3-d16 -mfloat-abi=softfp -Ibearssl-0.6/inc main.c native_stage_probe.c generic_manifest_gate.c bearssl-0.6/build/libbearssl.a -o stage-qnx
+          ' 2>&1 | tee stage-review/report/compile.log
+          # Compile a read-only verifier, with no install command.
+          docker run --rm --platform linux/amd64 -v "$GITHUB_WORKSPACE/stage-review":/src -w /src au57x-qnx65-cc:8.5 sh -ec '
+            arm-unknown-nto-qnx6.5.0eabi-gcc -std=c99 -D_QNX_SOURCE -Wall -Wextra -Werror -O2 -march=armv7-a -mfpu=vfpv3-d16 -mfloat-abi=softfp -Ibearssl-0.6/inc gate-main.c generic_manifest_gate.c bearssl-0.6/build/libbearssl.a -o gate-qnx
+          '
+          file stage-review/stage-qnx stage-review/gate-qnx | tee stage-review/report/file.txt
+          mkdir -p stage-review/report/NO-INSTALL
+          cp stage-review/gate-qnx stage-review/stage-qnx stage-review/test_public.h stage-review/report/NO-INSTALL/
+          (cd stage-review/report/NO-INSTALL; sha256sum gate-qnx stage-qnx test_public.h > SHA256SUMS.txt)
+          printf '%s\n' 'Diagnostic build only. No auto-install, no OEM files, no private signing key. Run only on a verified isolated staging filesystem.' > stage-review/report/NO-INSTALL/README.txt
+          echo 'COMPILE ONLY. Writable QNX private staging filesystem and actual entry still unverified.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nas-au57x-resealed-public-key-build-NO-INSTALL
+          path: stage-review/report
+          if-no-files-found: warn
+          retention-days: 7
