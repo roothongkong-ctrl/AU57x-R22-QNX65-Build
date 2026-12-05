@@ -1,0 +1,162 @@
+name: NAS offline signature cloud review (synthetic fixtures only)
+on:
+  push:
+    branches: [nas-offline-signature-cloud-review]
+    paths: ['.github/workflows/nas-signature-review.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        case: [class46, legacy-io, legacy-rsa, legacy-sha, j9-inventory, qnx-inventory, signature-malleability, signature-truncated, wrong-key, signed-metadata, case-collision, unsafe-path, symlink, duplicate-entry, rollback-late, rollback-failed, backup-immutable, fast-update, archive-repack, key-separation]
+    env:
+      CASE: ${{ matrix.case }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        if: startsWith(matrix.case, 'legacy-') || matrix.case == 'class46'
+        with:
+          distribution: temurin
+          java-version: '8'
+      - name: Legacy compiler and generic API probe (host JVM, not QNX J9)
+        if: startsWith(matrix.case, 'legacy-') || matrix.case == 'class46'
+        shell: bash
+        run: |
+          set -eu
+          mkdir -p report
+          curl -fLsS --retry 3 -o ecj.jar https://repo.maven.apache.org/maven2/org/eclipse/jdt/core/compiler/ecj/3.7.2/ecj-3.7.2.jar
+          cat > LegacyProbe.java <<'JAVA'
+          import java.io.*;
+          import java.math.BigInteger;
+          import java.security.MessageDigest;
+          public class LegacyProbe {
+            public static void main(String[] args) throws Exception {
+              if (args[0].equals("legacy-io")) {
+                File f=File.createTempFile("legacy", ".dat");
+                FileOutputStream out=new FileOutputStream(f); out.write(new byte[]{1,2,3}); out.close();
+                DataInputStream in=new DataInputStream(new FileInputStream(f)); byte[] b=new byte[3]; in.readFully(b);
+                if(b[0]!=1 || b[2]!=3 || in.read()!=-1) throw new IOException("IO");
+                in.close(); f.delete();
+              } else if (args[0].equals("legacy-rsa")) {
+                BigInteger n=new BigInteger("3233"), a=new BigInteger("65");
+                if(!a.modPow(new BigInteger("17"),n).modPow(new BigInteger("2753"),n).equals(a)) throw new Exception("modPow");
+              } else if (args[0].equals("legacy-sha")) {
+                byte[] h=MessageDigest.getInstance("SHA-256").digest("abc".getBytes("US-ASCII"));
+                StringBuffer s=new StringBuffer();
+                for(int i=0;i<h.length;i++){int v=h[i]&255;if(v<16)s.append('0');s.append(Integer.toHexString(v));}
+                if(!s.toString().equals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")) throw new Exception("SHA256");
+              }
+              System.out.println("HOST JVM ONLY: "+System.getProperty("java.vm.name")+" "+System.getProperty("java.version"));
+            }
+          }
+          JAVA
+          java -jar ecj.jar -source 1.3 -target 1.2 -bootclasspath "$JAVA_HOME/jre/lib/rt.jar" LegacyProbe.java
+          python3 -c 'import struct; b=open("LegacyProbe.class","rb").read(8); assert b[:4]==bytes.fromhex("cafebabe"); assert struct.unpack(">H",b[6:8])[0]==46; print("Actual compiler class major 46, no header patch")' | tee report/compiler.txt
+          java -Xverify:all LegacyProbe "$CASE" | tee report/runtime.txt
+      - name: Existing QNX and J9 environment evidence (read only)
+        if: endsWith(matrix.case, '-inventory')
+        shell: bash
+        run: |
+          set -eu
+          mkdir -p report
+          {
+            echo "CASE=$CASE"
+            uname -a
+            git ls-files | grep -Ei 'qnx|j9|qemu|openj9|java' | head -n 120 || true
+            gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100" --paginate --jq '.artifacts[] | select(.expired == false) | .name' | grep -Ei 'qnx|j9|qemu|java|firmware|original' | head -n 120 || true
+            echo "BLOCKED: inventory is not a verified target J9 runtime. No OEM image or binary is redistributed."
+          } | tee report/inventory.txt
+          echo "Target runtime execution not established" >> "$GITHUB_STEP_SUMMARY"
+          exit 2
+      - name: Synthetic package security boundary cases (host only)
+        if: matrix.case != 'class46' && !startsWith(matrix.case, 'legacy-') && !endsWith(matrix.case, '-inventory')
+        shell: bash
+        run: |
+          set -eu
+          mkdir -p report
+          python3 - <<'PY' | tee report/result.txt
+          import os, tempfile, pathlib, hashlib, json, subprocess, zipfile, io, re
+          case=os.environ['CASE']
+          def sha(b): return hashlib.sha256(b).hexdigest()
+          def run(*a): return subprocess.run(a,stdout=subprocess.PIPE,stderr=subprocess.PIPE,check=False).returncode
+          def ok(x):
+              if not x: raise AssertionError(case)
+          def manifest(files):
+              seen=set()
+              for p in files:
+                  if not all(re.fullmatch(r'[A-Za-z0-9_.-]+',c) and c not in ('.','..') for c in p.split('/')) or p.lower() in seen: raise ValueError('path')
+                  seen.add(p.lower())
+              return json.dumps({p:sha(b) for p,b in files.items()},sort_keys=True,separators=(',',':')).encode()
+          def invalid(files):
+              try: manifest(files)
+              except ValueError: return True
+              return False
+          with tempfile.TemporaryDirectory() as td:
+              os.chdir(td)
+              files={'image.png':b'synthetic-image','core.jar':b'synthetic-core','install.sh':b'synthetic-script','config.txt':b'3888'}
+              m=manifest(files); pathlib.Path('manifest').write_bytes(m)
+              if case in ('signature-malleability','signature-truncated','wrong-key','signed-metadata','key-separation'):
+                  ok(run('openssl','genpkey','-algorithm','RSA','-pkeyopt','rsa_keygen_bits:3072','-out','test.key')==0)
+                  ok(run('openssl','pkey','-in','test.key','-pubout','-out','public.pem')==0)
+                  ok(run('openssl','dgst','-sha256','-sign','test.key','-out','sig','manifest')==0)
+                  def verify(key='public.pem'): return run('openssl','dgst','-sha256','-verify',key,'-signature','sig','manifest')==0
+                  ok(verify())
+                  if case=='signature-malleability':
+                      s=bytearray(pathlib.Path('sig').read_bytes());s[-1]^=1;pathlib.Path('sig').write_bytes(s);ok(not verify())
+                  elif case=='signature-truncated':
+                      p=pathlib.Path('sig');p.write_bytes(p.read_bytes()[:-1]);ok(not verify())
+                  elif case=='wrong-key':
+                      ok(run('openssl','genpkey','-algorithm','RSA','-pkeyopt','rsa_keygen_bits:3072','-out','other.key')==0)
+                      ok(run('openssl','pkey','-in','other.key','-pubout','-out','other.pem')==0);ok(not verify('other.pem'))
+                  elif case=='signed-metadata':
+                      files['config.txt']=b'9999';pathlib.Path('manifest').write_bytes(manifest(files));ok(not verify())
+                  else:
+                      archive=io.BytesIO()
+                      with zipfile.ZipFile(archive,'w') as z:
+                          for p,b in files.items(): z.writestr(p,b)
+                          z.write('manifest');z.write('sig')
+                      with zipfile.ZipFile(archive) as z: ok(not any(n.endswith(('.key','.pem')) for n in z.namelist()))
+              elif case=='case-collision': ok(invalid(dict(files,**{'IMAGE.PNG':b'x'})))
+              elif case=='unsafe-path': ok(invalid(dict(files,**{'../escape':b'x'})))
+              elif case=='symlink':
+                  pathlib.Path('target').write_bytes(b'x');os.symlink('target','image.png');ok(pathlib.Path('image.png').is_symlink())
+              elif case=='duplicate-entry':
+                  b=io.BytesIO()
+                  with zipfile.ZipFile(b,'w') as z:z.writestr('image.png',b'a');z.writestr('image.png',b'b')
+                  with zipfile.ZipFile(b) as z: ok(len(z.namelist())!=len(set(z.namelist())))
+              elif case in ('rollback-late','rollback-failed','backup-immutable'):
+                  # Abstract transaction assertions, never vehicle I/O.
+                  original={'core':b'old','image':b'old-image'};snapshot=original.copy();immutable={'core':b'factory'}
+                  state=original.copy();state.update(core=b'new',image=b'new-image')
+                  if case=='rollback-late': state=snapshot.copy();ok(state==original)
+                  elif case=='rollback-failed': ok(snapshot==original and state!=original)
+                  else: ok(immutable=={'core':b'factory'} and snapshot!=immutable)
+              elif case=='fast-update':
+                  new=dict(files,**{'image.png':b'other'});ok(sha(files['core.jar'])==sha(new['core.jar']) and manifest(new)!=m)
+              elif case=='archive-repack':
+                  def pack(mode):
+                      b=io.BytesIO()
+                      with zipfile.ZipFile(b,'w',compression=mode) as z:
+                          for p,v in files.items():z.writestr(p,v)
+                      return b.getvalue()
+                  a,b=pack(zipfile.ZIP_STORED),pack(zipfile.ZIP_DEFLATED);ok(a!=b)
+                  for buf in (a,b):
+                      with zipfile.ZipFile(io.BytesIO(buf)) as z:ok(manifest({n:z.read(n) for n in z.namelist()})==m)
+              else: raise AssertionError('unknown case')
+          print('PASS: '+case+' (synthetic host-only fixture, NO vehicle compatibility claim)')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nas-signature-${{ matrix.case }}
+          path: report/
+          if-no-files-found: warn
+          retention-days: 7
