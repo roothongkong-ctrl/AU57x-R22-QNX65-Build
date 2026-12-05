@@ -1,0 +1,133 @@
+name: MMI3G R12.98 HN+R CN universal profile matcher (NO INSTALL)
+on:
+  push:
+    branches: [mmi3g-qnx632-lab]
+    paths: ['.github/workflows/mmi3g-r1298-universal.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  profile:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        case: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]
+    steps:
+      - name: Match HN+R CN family by observed files and explicit profile
+        env:
+          CASE: ${{ matrix.case }}
+        run: |
+          cat > matcher.py <<'PY'
+          """Offline research only. Never writes firmware or enables installation."""
+          import re, hashlib, struct, json, argparse
+          FAMILY = re.compile(r'HN\+R_CN_AU_[PK][0-9]{4}(?:[-_][0-9]+|[A-Z])?')
+          KEYS = ('jxe','j9','resources')
+          def sha(data): return hashlib.sha256(data).hexdigest()
+          def assess(release, header, hashes, profiles, qnx, platform):
+              def result(status, adapter=None):
+                  return dict(release=release,status=status,adapter=adapter,
+                              safe_to_flash=False,installable=False)
+              if not isinstance(release,str) or not FAMILY.fullmatch(release):
+                  return result('OUTSIDE_FAMILY')
+              if qnx!='6.3.2' or platform!='3GPLUS_AUDI CHINA':
+                  return result('PLATFORM_UNVERIFIED_OR_MISMATCH')
+              if len(header)<52 or header[:7]!=b'\x7fELF\x01\x01\x01':
+                  return result('SH4_HEADER_MISMATCH')
+              t,m,v=struct.unpack_from('<HHI',header,16)
+              if t not in (2,3) or m!=42 or v!=1:
+                  return result('SH4_HEADER_MISMATCH')
+              def valid(h):
+                  return isinstance(h,dict) and set(h)==set(KEYS) and all(
+                      isinstance(x,str) and re.fullmatch('[a-f0-9]{64}',x) for x in h.values())
+              if not valid(hashes): return result('MISSING_OR_INVALID_FINGERPRINT')
+              matches=[]
+              for p in profiles:
+                  if not isinstance(p,dict) or not valid(p.get('hashes')):
+                      return result('INVALID_PROFILE')
+                  if not isinstance(p.get('releases'),list) or not p['releases'] or not all(
+                      isinstance(x,str) and FAMILY.fullmatch(x) for x in p['releases']):
+                      return result('INVALID_PROFILE')
+                  if not isinstance(p.get('adapter'),str) or not re.fullmatch(r'[a-z0-9_-]+',p['adapter']):
+                      return result('INVALID_PROFILE')
+                  if release in p['releases'] and p['hashes']==hashes:
+                      matches.append(p['adapter'])
+              if len(matches)>1:return result('AMBIGUOUS_PROFILE')
+              if not matches:return result('NO_VERIFIED_PROFILE')
+              return result('PROFILE_MATCH_RESEARCH_ONLY',matches[0])
+          def release_from_manifest(raw):
+              txt=raw.decode('utf-8-sig',errors='strict')
+              vals=re.findall(r'(?mi)^[ \t]*release[ \t]*=[ \t]*"([^"\r\n]+)"[ \t]*\r?$',txt)
+              keys=re.findall(r'(?mi)^[ \t]*release[ \t]*=',txt)
+              return vals[0] if len(vals)==len(keys)==1 else None
+          def digest(path):
+              h=hashlib.sha256()
+              with open(path,'rb') as f:
+                  for b in iter(lambda:f.read(1024*1024),b''):h.update(b)
+              return h.hexdigest()
+          if __name__=='__main__':
+              p=argparse.ArgumentParser(description=__doc__)
+              p.add_argument('manifest');p.add_argument('jxe');p.add_argument('j9')
+              p.add_argument('resource_archive');p.add_argument('trusted_profiles')
+              p.add_argument('--qnx',required=True);p.add_argument('--platform',required=True)
+              a=p.parse_args()
+              with open(a.manifest,'rb') as f: raw=f.read(2097153)
+              if len(raw)>2097152:p.error('manifest too large')
+              with open(a.j9,'rb') as f:header=f.read(52)
+              with open(a.trusted_profiles,encoding='utf-8') as f:profiles=json.load(f)
+              if not isinstance(profiles,list):p.error('profiles must be a list')
+              hashes={k:digest(v) for k,v in zip(KEYS,(a.jxe,a.j9,a.resource_archive))}
+              print(json.dumps(assess(release_from_manifest(raw),header,hashes,profiles,a.qnx,a.platform),indent=2))
+          PY
+          cat > test_matcher.py <<'PY'
+          import os,struct,json,copy
+          from matcher import assess,sha,release_from_manifest
+          n=int(os.environ['CASE'])
+          a,b,c='HN+R_CN_AU_P0352','HN+R_CN_AU_P0395','HN+R_CN_AU_K0384'
+          hashes={k:sha(k.encode()) for k in ('jxe','j9','resources')}
+          alt=dict(hashes,jxe=sha(b'alt-jxe'))
+          profiles=[dict(releases=[a,b],adapter='fixture_a',hashes=hashes.copy()),
+                    dict(releases=[c],adapter='fixture_b',hashes=alt.copy())]
+          release=a;qnx='6.3.2';platform='3GPLUS_AUDI CHINA'
+          h=bytearray(52);h[:7]=b'\x7fELF\x01\x01\x01';struct.pack_into('<HHI',h,16,2,42,1)
+          expected='PROFILE_MATCH_RESEARCH_ONLY';adapter='fixture_a'
+          if n==1:release=b
+          if n==2:release=c;hashes=alt;adapter='fixture_b'
+          if n==3:release='HN+R_CN_AU_K0999';expected='NO_VERIFIED_PROFILE'
+          if n==4:release='HN+R_EU_AU_P0352';expected='OUTSIDE_FAMILY'
+          if n==5:release='MHI2_CN_AU57x_K1006_2';expected='OUTSIDE_FAMILY'
+          if n==6:release='HN+_CN_AU_P0352';expected='OUTSIDE_FAMILY'
+          if n==7:qnx='6.5';expected='PLATFORM_UNVERIFIED_OR_MISMATCH'
+          if n==8:platform='MIB2';expected='PLATFORM_UNVERIFIED_OR_MISMATCH'
+          if n==9:struct.pack_into('<H',h,18,40);expected='SH4_HEADER_MISMATCH'
+          if n==10:h[5]=2;expected='SH4_HEADER_MISMATCH'
+          if n==11:hashes=dict(hashes,jxe=sha(b'wrong'));expected='NO_VERIFIED_PROFILE'
+          if n==12:hashes=dict(hashes,j9=sha(b'wrong'));expected='NO_VERIFIED_PROFILE'
+          if n==13:hashes=dict(hashes,resources=sha(b'wrong'));expected='NO_VERIFIED_PROFILE'
+          if n==14:hashes.pop('j9');expected='MISSING_OR_INVALID_FINGERPRINT'
+          if n==15:profiles=[];expected='NO_VERIFIED_PROFILE'
+          if n==16:profiles.append(copy.deepcopy(profiles[0]));expected='AMBIGUOUS_PROFILE'
+          if n==17:profiles[0]['adapter']='../unsafe';expected='INVALID_PROFILE'
+          if n==18:
+              release=release_from_manifest(('release = "'+a+'"\nrelease = "'+b+'"\n').encode())
+              expected='OUTSIDE_FAMILY'
+          if n==19:
+              release=release_from_manifest(('release = "'+b+'"\n').encode());adapter='fixture_a'
+          got=assess(release,h,hashes,profiles,qnx,platform)
+          assert got['status']==expected,got
+          assert got['adapter']==(adapter if expected=='PROFILE_MATCH_RESEARCH_ONLY' else None),got
+          assert got['safe_to_flash'] is False and got['installable'] is False
+          got.update(case=n,evidence='SYNTHETIC_ONLY')
+          print(json.dumps(got,indent=2))
+          open('result.json','w').write(json.dumps(got,indent=2))
+          PY
+          printf '[]\n' > trusted_profiles.json
+          python3 test_matcher.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R12.98-research-case-${{ matrix.case }}
+          path: |
+            matcher.py
+            trusted_profiles.json
+            result.json
