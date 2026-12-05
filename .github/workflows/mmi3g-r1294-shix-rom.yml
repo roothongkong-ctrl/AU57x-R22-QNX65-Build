@@ -1,0 +1,52 @@
+name: MMI3G R12.94 SHIX missing BIOS isolated followup
+on:
+  push:
+    branches: [mmi3g-qnx632-lab]
+    paths: ['.github/workflows/mmi3g-r1294-shix-rom.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  shix-probe:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Install actual SH4 system emulator
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-misc
+      - name: Boot self-authored bare-metal probe and read emulated register
+        run: |
+          cat > probe.py <<'PY'
+          import json,subprocess,time,re,pathlib
+          # Original six-byte bare-metal probe, not OEM firmware or QNX.
+          # mov #42,r0; bra self; nop. Little endian SH4.
+          rom=pathlib.Path('probe-rom.bin').resolve()
+          rom.write_bytes(bytes.fromhex('2ae0feaf0900'))
+          p=subprocess.Popen(['qemu-system-sh4','-M','shix','-bios',str(rom),'-display','none','-serial','none','-monitor','none','-S','-qmp','stdio','-nodefaults'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+          def recv():
+           while True:
+            s=p.stdout.readline()
+            if not s:raise RuntimeError(p.stderr.read())
+            a=json.loads(s)
+            if 'event' not in a:return a
+          def call(cmd,arguments=None):
+           req={'execute':cmd}
+           if arguments is not None:req['arguments']=arguments
+           p.stdin.write(json.dumps(req)+'\n');p.stdin.flush()
+           a=recv();assert 'return' in a,a
+           return a['return']
+          try:
+           assert 'QMP' in recv()
+           call('qmp_capabilities')
+           assert call('query-cpus-fast')
+           call('cont');time.sleep(.2);call('stop')
+           regs=call('human-monitor-command',{'command-line':'info registers'})
+           print(regs)
+           assert re.search(r'\bR0\s*=\s*(?:0x)?0*2a\b',regs,re.I),regs
+           print('SHIX bare-metal CPU execution confirmed, R0=42. NOT QNX or OEM BIOS.')
+           call('quit')
+          finally:
+           if p.poll() is None:p.kill()
+           p.wait()
+          PY
+          timeout 30 python3 probe.py
