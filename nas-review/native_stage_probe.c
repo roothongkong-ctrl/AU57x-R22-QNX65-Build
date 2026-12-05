@@ -51,7 +51,15 @@ static int cleanup(const char *root){DIR *d;struct dirent *e;struct stat st;char
 int stage_probe(const char *src,const char *parent,char *stage){
     struct stat st;Budget b={0,0};char *args[2];int n,ok;
     if(lstat(parent,&st)||!S_ISDIR(st.st_mode)||(st.st_mode&077)||st.st_uid!=geteuid())return 0;
-    n=snprintf(stage,SP,"%s/nas-stage-XXXXXX",parent);if(n<=0||n>=SP||!mkdtemp(stage))return 0;
+    /* Atomic exclusive allocation inside an already verified private parent. */
+    { unsigned i; for(i=0;i<1024;i++){
+        n=snprintf(stage,SP,"%s/nas-stage-%lu-%u",parent,(unsigned long)getpid(),i);
+        if(n<=0||n>=SP)return 0;
+        if(mkdir(stage,0700)==0)break;
+        if(errno!=EEXIST)return 0;
+      }
+      if(i==1024)return 0;
+    }
     args[0]="gate";args[1]=stage;ok=tree(src,stage,0,&b)&&gate_main(2,args)==0;
     if(!ok){if(!cleanup(stage))fprintf(stderr,"SCRATCH_CLEANUP_FAILED\n");stage[0]=0;}
     return ok;
