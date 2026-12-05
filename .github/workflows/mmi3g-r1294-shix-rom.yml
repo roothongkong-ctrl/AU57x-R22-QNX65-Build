@@ -22,6 +22,8 @@ jobs:
           # mov #42,r0; bra self; nop. Little endian SH4.
           rom=pathlib.Path('probe-rom.bin').resolve()
           rom.write_bytes(bytes.fromhex('2ae0feaf0900'))
+          # QEMU SHIX board model mandates a NAND input even when the probe never reads it.
+          pathlib.Path('shix_linux_nand.bin').write_bytes(b'\xff' * (528*32))
           p=subprocess.Popen(['qemu-system-sh4','-M','shix','-bios',str(rom),'-display','none','-serial','none','-monitor','none','-S','-qmp','stdio','-nodefaults'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
           def recv():
            while True:
