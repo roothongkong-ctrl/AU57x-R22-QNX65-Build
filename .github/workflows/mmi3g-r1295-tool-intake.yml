@@ -1,0 +1,53 @@
+name: MMI3G R12.95 offline research tool intake
+on:
+  push:
+    branches: [mmi3g-qnx632-lab]
+    paths: ['.github/workflows/mmi3g-r1295-tool-intake.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  converter:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Obtain public converter source and offline dependencies
+        run: |
+          git clone --depth=1 --filter=blob:none --sparse https://github.com/luka-dev/jxe2jar.git upstream
+          git -C upstream sparse-checkout set src
+          mkdir -p bundle/wheels
+          cp -a upstream/src bundle/src
+          git -C upstream rev-parse HEAD > bundle/upstream-commit.txt
+          for f in LICENSE LICENSE.md COPYING README.md; do
+            if test -f "upstream/$f"; then cp "upstream/$f" bundle/; fi
+          done
+          python -m pip download --only-binary=:all: -d bundle/wheels bitstring
+          python -m pip install --no-index --find-links=bundle/wheels bitstring
+          python bundle/src/jxe2jar.py --help
+          (cd bundle && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R12.95-jxe2jar-offline-tool
+          path: bundle/
+  ifs:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Obtain public IFS read-only extraction sources
+        run: |
+          git clone --depth=1 --filter=blob:none --sparse https://github.com/dspl1236/MMI3G-Toolkit.git upstream
+          git -C upstream sparse-checkout set tools
+          mkdir -p bundle/tools
+          cp upstream/tools/inflate_ifs.py upstream/tools/extract_qnx_ifs.py upstream/tools/qnx_ifs_decompress.c bundle/tools/
+          git -C upstream rev-parse HEAD > bundle/upstream-commit.txt
+          for f in LICENSE LICENSE.md COPYING; do
+            if test -f "upstream/$f"; then cp "upstream/$f" bundle/; fi
+          done
+          python3 bundle/tools/inflate_ifs.py --help
+          python3 bundle/tools/extract_qnx_ifs.py --help
+          (cd bundle && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R12.95-ifs-extraction-tool
+          path: bundle/
