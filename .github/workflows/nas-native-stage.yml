@@ -1,0 +1,164 @@
+name: NAS native staging integration review (no install)
+on:
+  push:
+    branches: [nas-offline-signature-cloud-review]
+    paths: ['.github/workflows/nas-native-stage.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build actual public native stage and gate against BearSSL
+        run: |
+          set -euo pipefail
+          mkdir -p stage-review
+          cd stage-review
+          curl -fLsS --retry 3 https://www.bearssl.org/bearssl-0.6.tar.gz -o bearssl.tar.gz
+          echo '6705bba1714961b41a728dfc5debbe348d2966c117649392f8c8139efc83ff14  bearssl.tar.gz' | sha256sum -c -
+          tar xzf bearssl.tar.gz
+          cp ../nas-review/native_stage_probe.c ../nas-review/generic_manifest_gate.c .
+          python3 - <<'PY'
+          import pathlib, subprocess, hashlib, tempfile
+          p=pathlib.Path
+          with tempfile.TemporaryDirectory() as tmp:
+              key=p(tmp)/'key'
+              subprocess.run(['openssl','genpkey','-algorithm','RSA','-pkeyopt','rsa_keygen_bits:3072','-out',str(key)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+              n=subprocess.check_output(['openssl','rsa','-in',str(key),'-noout','-modulus']).decode().strip().split('=')[1]
+              with open('test_public.h','w') as f:
+                  for name,b in [('pub_n',bytes.fromhex(n)),('pub_e',bytes.fromhex('010001'))]:
+                      f.write('static const unsigned char '+name+'[] = {'+','.join(map(str,b))+'};\n')
+              for label,mode in [('A','3888'),('B','3888'),('R','9999')]:
+                  root=p('fixtures')/label
+                  files={'Swdlautorun.txt':b'', 'package/core.jar':b'fixed-synthetic-core','package/image.png':label.encode()*8192,'package/mode.txt':mode.encode(),'package/recovery/stock.txt':b'not-a-vehicle-backup'}
+                  root.mkdir(parents=True)
+                  for name,b in files.items():
+                      f=root/name;f.parent.mkdir(parents=True,exist_ok=True);f.write_bytes(b)
+                  (root/'fixture.manifest').write_text('SIGNED-FIXTURE-V1\n'+''.join(hashlib.sha256(b).hexdigest()+' '+name+'\n' for name,b in sorted(files.items())))
+                  subprocess.run(['openssl','dgst','-sha256','-sign',str(key),'-out',str(root/'fixture.sig'),str(root/'fixture.manifest')],check=True)
+          PY
+          cat > main.c <<'C'
+          #include <stdio.h>
+          extern int stage_probe(const char *,const char *,char *);
+          int main(int argc,char **argv){char s[1024];if(argc!=3)return 2;if(!stage_probe(argv[1],argv[2],s))return 1;printf("STAGED_OK %s\n",s);return 0;}
+          C
+          make -C bearssl-0.6 -j2 build/libbearssl.a >/dev/null
+          cc -std=c99 -Wall -Wextra -Werror -O2 -Ibearssl-0.6/inc main.c native_stage_probe.c generic_manifest_gate.c bearssl-0.6/build/libbearssl.a -o stage-host
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-stage-test-input
+          path: |
+            stage-review/main.c
+            stage-review/native_stage_probe.c
+            stage-review/generic_manifest_gate.c
+            stage-review/test_public.h
+            stage-review/fixtures
+            stage-review/bearssl.tar.gz
+            stage-review/stage-host
+          retention-days: 3
+  parallel-stage:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        case: [A, B, R, renamed-marker, log, backup, log-backup, empty-card, both-markers, nonempty-marker, log-symlink, backup-symlink, extra-file, extra-dir, changed-core, removed-image, fake-signature, unsigned, unsafe-parent, oversized]
+    env:
+      CASE: ${{ matrix.case }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-stage-test-input
+          path: stage-review
+      - name: Execute native staging and real signed-inventory gate
+        run: |
+          set -euo pipefail
+          cd stage-review
+          chmod +x stage-host
+          mkdir -p report
+          python3 - <<'PY' | tee report/result.txt
+          import os, pathlib, tempfile, shutil, subprocess, hashlib
+          P=pathlib.Path;case=os.environ['CASE'];accept={'A','B','R','renamed-marker','log','backup','log-backup'}
+          with tempfile.TemporaryDirectory() as tmp:
+              t=P(tmp);src=t/'source';parent=t/'private';parent.mkdir(mode=0o700)
+              label=case if case in ('A','B','R') else 'A'
+              shutil.copytree(P('fixtures')/label,src)
+              if case=='renamed-marker':(src/'Swdlautorun.txt').rename(src/'_Swdlautorun.txt')
+              if case in ('log','log-backup'):(src/'CCNN.txt').write_bytes(b'previous log')
+              if case in ('backup','log-backup'):(src/'bf').mkdir();(src/'bf'/'old').write_bytes(b'previous backup')
+              if case=='empty-card':shutil.rmtree(src);src.mkdir()
+              if case=='both-markers':(src/'_Swdlautorun.txt').write_bytes(b'')
+              if case=='nonempty-marker':(src/'Swdlautorun.txt').write_bytes(b'x')
+              if case=='log-symlink':(src/'CCNN.txt').symlink_to('/etc/passwd')
+              if case=='backup-symlink':(src/'bf').symlink_to(t,target_is_directory=True)
+              if case=='extra-file':(src/'extra').write_bytes(b'bad')
+              if case=='extra-dir':(src/'extra').mkdir()
+              if case=='changed-core':(src/'package/core.jar').write_bytes(b'changed')
+              if case=='removed-image':(src/'package/image.png').unlink()
+              if case=='fake-signature':(src/'fixture.sig').write_bytes(bytes(384))
+              if case=='unsigned':(src/'fixture.sig').unlink()
+              if case=='unsafe-parent':parent.chmod(0o755)
+              if case=='oversized':
+                  with (src/'oversize').open('wb') as f:f.truncate(64*1024*1024+1)
+              def snap(root):
+                  result={}
+                  for p in root.rglob('*'):
+                      if p.is_symlink():result[str(p.relative_to(root))]=('link',os.readlink(p))
+                      elif p.is_file():
+                          result[str(p.relative_to(root))]=('file',hashlib.sha256(p.read_bytes()).hexdigest())
+                      elif p.is_dir():result[str(p.relative_to(root))]=('dir',)
+                  return result
+              before=snap(src)
+              r=subprocess.run(['./stage-host',str(src),str(parent)],capture_output=True,text=True,timeout=30)
+              print(r.stdout,r.stderr)
+              assert (r.returncode==0)==(case in accept),(case,r.returncode)
+              assert snap(src)==before,'source modified'
+              dirs=list(parent.iterdir())
+              if case in accept:
+                  assert len(dirs)==1 and dirs[0].is_dir()
+                  stage=dirs[0]
+                  assert snap(stage)==snap(P('fixtures')/label),'staged files differ from signed original'
+              else:assert not dirs,'failed staging left scratch data'
+              print('PASS',case,'native host stage; source untouched; no installer executed')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stage-result-${{ matrix.case }}
+          path: stage-review/report
+          retention-days: 7
+  qnx-compile:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 160
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-stage-test-input
+          path: stage-review
+      - name: Reuse QNX ARMv7 toolchain and compile actual new native stage
+        run: |
+          set -euo pipefail
+          mkdir -p stage-review/report
+          tar xzf stage-review/bearssl.tar.gz -C stage-review
+          git clone --depth=1 https://github.com/luka-dev/qnx65-armv7-toolchain.git /tmp/qnx65-toolchain
+          git -C /tmp/qnx65-toolchain rev-parse HEAD > stage-review/report/toolchain-commit.txt
+          docker build --platform linux/amd64 --target base-env --build-arg BASE=base-8.5 -t au57x-qnx65-cc:8.5 /tmp/qnx65-toolchain 2>&1 | tee stage-review/report/toolchain.log
+          docker run --rm --platform linux/amd64 -v "$GITHUB_WORKSPACE/stage-review":/src -w /src au57x-qnx65-cc:8.5 sh -ec '
+            CC=arm-unknown-nto-qnx6.5.0eabi-gcc
+            AR=arm-unknown-nto-qnx6.5.0eabi-ar
+            make -C bearssl-0.6 -j2 CC="$CC" AR="$AR" CFLAGS="-O2 -fPIC -Wall -Wextra -DBR_USE_URANDOM=0 -DBR_USE_UNIX_TIME=0" build/libbearssl.a
+            "$CC" -std=c99 -D_QNX_SOURCE -Wall -Wextra -Werror -O2 -march=armv7-a -mfpu=vfpv3-d16 -mfloat-abi=softfp -Ibearssl-0.6/inc main.c native_stage_probe.c generic_manifest_gate.c bearssl-0.6/build/libbearssl.a -o stage-qnx
+          ' 2>&1 | tee stage-review/report/compile.log
+          file stage-review/stage-qnx | tee stage-review/report/file.txt
+          echo 'COMPILE ONLY. Writable QNX private staging filesystem and actual entry still unverified.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nas-native-stage-qnx-compile-log
+          path: stage-review/report
+          if-no-files-found: warn
+          retention-days: 7
