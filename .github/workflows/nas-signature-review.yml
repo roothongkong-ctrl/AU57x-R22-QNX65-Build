@@ -50,11 +50,11 @@ jobs:
                 if(!a.modPow(new BigInteger("17"),n).modPow(new BigInteger("2753"),n).equals(a)) throw new Exception("modPow");
               } else if (args[0].equals("legacy-sha")) {
                 byte[] h=MessageDigest.getInstance("SHA-256").digest("abc".getBytes("US-ASCII"));
-                StringBuffer s=new StringBuffer();
-                for(int i=0;i<h.length;i++){int v=h[i]&255;if(v<16)s.append('0');s.append(Integer.toHexString(v));}
-                if(!s.toString().equals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")) throw new Exception("SHA256");
+                int[] expected={0xba,0x78,0x16,0xbf,0x8f,0x01,0xcf,0xea,0x41,0x41,0x40,0xde,0x5d,0xae,0x22,0x23,0xb0,0x03,0x61,0xa3,0x96,0x17,0x7a,0x9c,0xb4,0x10,0xff,0x61,0xf2,0x00,0x15,0xad};
+                if(h.length!=expected.length) throw new Exception("SHA256 length");
+                for(int i=0;i<h.length;i++) if((h[i]&255)!=expected[i]) throw new Exception("SHA256");
               }
-              System.out.println("HOST JVM ONLY: "+System.getProperty("java.vm.name")+" "+System.getProperty("java.version"));
+              System.out.println("HOST JVM ONLY"); System.out.println(System.getProperty("java.vm.name")); System.out.println(System.getProperty("java.version"));
             }
           }
           JAVA
